@@ -223,11 +223,19 @@ def k_tur(a) -> int:
     son = durum_oku().get("son_basarili")
     if son and dt.datetime.fromisoformat(son).date() >= ayar.hafta_basi(simdi.date()) and not a.zorla:
         return 0
-    udid = _udid()
-    if not udid:
-        log("tur: eşleştirme kaydı yok")
+    eslesme = sorted(set(mux.eslesmis().values()))
+    if not eslesme:
+        # beklenen durum: Tuna'nın USB eşleştirme oturumu (`cfv-iphone eslestir`) henüz yapılmadı → sessiz atla
+        print("tur: eşleştirme kaydı yok, atlandı (önce USB'de `cfv-iphone eslestir`)", file=sys.stderr)
+        log("tur: eşleştirme kaydı yok, atlandı")
         durum_yaz(son_hata="eşleştirme yok")
+        return 0
+    if len(eslesme) > 1:
+        print(f"tur: {len(eslesme)} eşleştirme kaydı var, hangi telefon belirsiz", file=sys.stderr)
+        log(f"tur: {len(eslesme)} eşleştirme kaydı, belirsiz")
+        durum_yaz(son_hata="birden fazla eşleştirme")
         return 2
+    udid = eslesme[0]
     son_an = dt.datetime.combine(simdi.date(), ayar.PENCERE_SONU, ayar.TZ)
     neden, deneme = "telefon görünmedi", 0
     while dt.datetime.now(ayar.TZ) < son_an and deneme < 2:
