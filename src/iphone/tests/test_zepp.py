@@ -108,11 +108,31 @@ def test_gecmis_klasoru(tmp_path):
     assert k.name == "gecmis-2026-11-16" and gorulen[0]["from_date"] == ["2019-01-01"]
 
 
-def test_token_yok_uyarisi_tam_komut_gunde_bir(monkeypatch):
+def _a():
+    return zepp.main.__globals__["argparse"].Namespace(gun=3, sabah=False, gecmis=None)
+
+
+def test_token_yoksa_sessiz_atlar_uyari_haftada_bir(monkeypatch):
     gonderilen = []
     monkeypatch.setattr(zepp, "_bp", gonderilen.append)
-    a = zepp.main.__globals__["argparse"].Namespace(gun=3, sabah=False, gecmis=None)
-    assert zepp.k_cek(a) == 2 and zepp.k_cek(a) == 2
-    (m,) = gonderilen                                               # günde en çok bir uyarı
+    t0 = dt.datetime(2026, 11, 16, 6, 30, tzinfo=ayar.TZ)
+    assert zepp.k_cek(_a(), t0) == 0                                  # failed görünmez
+    assert zepp.k_cek(_a(), t0 + dt.timedelta(hours=1)) == 0
+    assert zepp.k_cek(_a(), t0 + dt.timedelta(days=6, hours=23)) == 0
+    (m,) = gonderilen                                                 # 7 günde bir uyarı
     assert m == f"Zepp bulutu: token yok; Tuna sunucu terminalinde girsin: {zepp.GIRIS_KOMUTU}"
     assert zepp.GIRIS_KOMUTU == "cd /srv/cfv/prod/src/iphone && uv run cfv-zepp giris"
+    assert zepp.k_cek(_a(), t0 + dt.timedelta(days=7)) == 0
+    assert len(gonderilen) == 2
+    assert zepp.durum_oku()["token_yok_uyari_at"] == (t0 + dt.timedelta(days=7)).isoformat()
+
+
+def test_token_reddedilirse_hata_gunde_bir_uyari(monkeypatch):
+    gonderilen = []
+    monkeypatch.setattr(zepp, "_bp", gonderilen.append)
+    zepp.token_yaz({"user_id": "42", "app_token": SAHTE_TOKEN, "host": "h.example.com"})
+    gercek_cek = zepp.cek
+    monkeypatch.setattr(zepp, "cek", lambda gun, gecmis=None: gercek_cek(gun, lambda *a, **k: (401, {}, b"")))
+    assert zepp.k_cek(_a()) == 2 and zepp.k_cek(_a()) == 2            # gerçek hata: failed kalır
+    (m,) = gonderilen
+    assert "token geçersiz" in m and zepp.GIRIS_KOMUTU in m

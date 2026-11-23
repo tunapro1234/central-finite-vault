@@ -56,6 +56,10 @@ class TokenHatasi(Exception):
     """Token yok, geçersiz ya da süresi dolmuş (çözüm: GIRIS_KOMUTU)."""
 
 
+class TokenYok(TokenHatasi):
+    """Henüz hiç giriş yapılmadı: beklenen durum, hata değil (servis sessiz atlar)."""
+
+
 def raw() -> Path:
     return ayar.data() / "raw" / "zepp-cloud"
 
@@ -171,7 +175,7 @@ def _token() -> dict:
     try:
         return json.loads(TOKEN.read_text())
     except FileNotFoundError:
-        raise TokenHatasi("token yok")
+        raise TokenYok("token yok") from None
 
 
 def _veri(host: str, yol: str, params: dict, t: dict, istek=_istek) -> tuple[int, bytes]:
@@ -264,15 +268,28 @@ def dun_uykusu_var(klasor: Path, bugun: dt.date) -> bool:
     return False
 
 
-def k_cek(a) -> int:
-    simdi = dt.datetime.now(ayar.TZ)
+TOKEN_YOK_UYARI_ARALIGI = dt.timedelta(days=7)
+
+
+def k_cek(a, simdi: dt.datetime | None = None) -> int:
+    simdi = simdi or dt.datetime.now(ayar.TZ)
     bugun = simdi.date().isoformat()
     d = durum_oku()
     if a.sabah and simdi.hour < 14 and d.get("uyku_geldi_gun") == bugun:   # akşam turu her zaman çeker
         return 0
     try:
         k = cek(a.gun, gecmis=dt.date.fromisoformat(a.gecmis) if a.gecmis else None)
-    except TokenHatasi as e:
+    except TokenYok as e:
+        # beklenen: Tuna henüz `cfv-zepp giris` yapmadı → sessiz atla (0); hatırlatma en çok haftada bir
+        print(f"token yok, atlandı (giriş: {GIRIS_KOMUTU})", file=sys.stderr)
+        log("token yok, atlandı")
+        son = d.get("token_yok_uyari_at")
+        if not son or simdi - dt.datetime.fromisoformat(son) >= TOKEN_YOK_UYARI_ARALIGI:
+            _bp(f"Zepp bulutu: {e}; Tuna sunucu terminalinde girsin: {GIRIS_KOMUTU}")
+            durum_yaz(token_yok_uyari_at=simdi.isoformat(timespec="seconds"))
+        durum_yaz(token_hatasi=str(e))
+        return 0
+    except TokenHatasi as e:                         # token var ama reddedildi/süresi doldu: gerçek hata
         log(f"token: {e}")
         if d.get("token_uyari_gun") != bugun:      # günde en çok bir uyarı
             _bp(f"Zepp bulutu: {e}; Tuna sunucu terminalinde girsin: {GIRIS_KOMUTU}")
