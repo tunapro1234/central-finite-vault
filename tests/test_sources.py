@@ -145,7 +145,7 @@ def test_calendar_gcal_snapshot_and_diff(conn, tmp_path):
     p = tmp_path / "events.json"
     p.write_text(json.dumps({"fetched_at": "2025-03-01T00:00:00Z", "events": ev,
                              "calendars": [{"id": "me@example.com", "summary": "Ben"}]}))
-    assert calendar_gcal.ingest(conn, p) == {"events": 2, "skipped": 2}
+    assert calendar_gcal.ingest(conn, p) == {"events": 2, "skipped": 2, "deleted_kept": 0}
     rows = conn.execute("SELECT local_date, title, time_quality, tz_offset_min, start_utc FROM event "
                         "ORDER BY start_utc").fetchall()
     assert rows[0] == ("2025-03-03", "Robot montaj", "exact", 180, "2025-03-03T15:00:00Z")

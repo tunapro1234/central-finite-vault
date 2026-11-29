@@ -296,3 +296,67 @@ def test_meta_watch_retries_if_nothing_sent(tmp_path, monkeypatch):
     monkeypatch.setattr(meta_watch.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
     assert meta_watch.run(now)["sent"] == []                  # hiçbir bildirim gitmedi → yarın yeniden dener
     assert json.loads((d / "logs" / "meta-watch.json").read_text())["seen"] == []
+
+
+def test_gcal_ingest_keeps_past_deleted(tmp_path, monkeypatch):
+    """Silinen olaylar: silinmeden önce başlamış olan kalır (tag silindi), gelecek tarihli düşer."""
+    from cfv import db
+    from cfv.sources import calendar_gcal
+    monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
+    conn = db.connect(db.init_db(tmp_path / "t.sqlite"))
+    C = "me@example.com"
+
+    def ev(i, start, **kw):
+        return {"CalendarID": C, "id": i, "etag": "1", "summary": f"olay {i}",
+                "start": {"dateTime": start}, "end": {"dateTime": start}, **kw}
+    keep = ev("k1", "2025-03-01T10:00:00+03:00")
+    # haftalık seri: 2 örneği silinmeden önce, 2'si sonra
+    series = [ev(f"s_{d}", f"2025-03-{d}T18:00:00+03:00", recurringEventId="s") for d in ("03", "10", "17", "24")]
+    past_single = ev("p1", "2025-03-05T09:00:00+03:00")
+    future_single = ev("f1", "2025-04-01T09:00:00+03:00")
+    allday_past = {"CalendarID": C, "id": "a1", "summary": "tüm gün", "start": {"date": "2025-03-11"},
+                   "end": {"date": "2025-03-12"}}
+    back = ev("b1", "2025-03-02T09:00:00+03:00")          # silindi, sonra geri geldi
+    holiday = {"CalendarID": "tr#holiday@group.v.calendar.google.com", "id": "h", "summary": "Bayram",
+               "start": {"date": "2025-03-01"}}
+    root = tmp_path / "gc"
+    root.mkdir()
+    (root / "events.json").write_text(json.dumps({"fetched_at": "2025-03-20T00:00:00Z",
+                                                  "calendars": [{"id": C, "summary": "Ben"}],
+                                                  "events": [keep, back]}))
+    removed_at = "2025-03-12T12:00:00Z"
+    (root / "changes.jsonl").write_text(
+        json.dumps({"at": "2025-02-01T00:00:00Z", "added": [], "changed": [], "removed": []}) + "\n"
+        + json.dumps({"at": removed_at, "added": [], "changed": [],
+                      "removed": [*series, past_single, future_single, allday_past, back, holiday]}) + "\n")
+
+    st = calendar_gcal.ingest(conn, root / "events.json")
+    assert st == {"events": 2, "skipped": 1, "deleted_kept": 4}
+    rows = conn.execute("SELECT e.external_id, e.payload, group_concat(t.tag) FROM event e "
+                        "LEFT JOIN tag t ON t.event_id=e.id GROUP BY e.id ORDER BY e.start_utc").fetchall()
+    ids = [r[0].split("/")[1] for r in rows]
+    assert ids == ["k1", "b1", "s_03", "p1", "s_10", "a1"]   # s_17, s_24, f1 düştü
+    tags = {r[0].split("/")[1]: r[2] for r in rows}
+    assert tags["k1"] is None and tags["b1"] is None          # geri gelen olay normal
+    assert all(tags[i] == "silindi" for i in ("s_03", "s_10", "p1", "a1"))
+    pl = {r[0].split("/")[1]: json.loads(r[1]) for r in rows}
+    assert pl["s_10"]["silinme_at"] == removed_at and pl["s_10"]["recurring"] == "s"
+    assert "silinme_at" not in pl["k1"]
+
+
+def test_gcal_ingest_latest_removal_wins(tmp_path, monkeypatch):
+    """Aynı olay iki kez silinmişse son silinme kaydı geçerli."""
+    from cfv import db
+    from cfv.sources import calendar_gcal
+    monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
+    conn = db.connect(db.init_db(tmp_path / "t.sqlite"))
+    e = {"CalendarID": "me@example.com", "id": "x", "summary": "x",
+         "start": {"dateTime": "2025-03-10T10:00:00+00:00"}}
+    root = tmp_path / "gc"
+    root.mkdir()
+    (root / "events.json").write_text(json.dumps({"fetched_at": "2025-04-01T00:00:00Z", "calendars": [], "events": []}))
+    (root / "changes.jsonl").write_text(
+        json.dumps({"at": "2025-03-01T00:00:00Z", "removed": [e]}) + "\n"     # gelecekteyken silindi
+        + json.dumps({"at": "2025-03-20T00:00:00Z", "removed": [e]}) + "\n")  # geri gelip geçmişte silindi
+    assert calendar_gcal.ingest(conn, root / "events.json")["deleted_kept"] == 1
+    assert json.loads(conn.execute("SELECT payload FROM event").fetchone()[0])["silinme_at"] == "2025-03-20T00:00:00Z"
