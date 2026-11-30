@@ -6,7 +6,7 @@
 
 Sıra: çekimler bitene kadar bekle → cfv.sqlite tarihli zstd yedeği → sahne kopyada `cfv ingest all` → kaynak başına
 azalma denetimi (DUR: canlı DB'ye yazmaz, bp msg) → SQLite backup API ile canlıya → timeline yedeği + `cfv tree` →
-gün kapanışı (akis.sqlite) → foto türevleri (değişen dosyalar önce yedeklenir) → buyume.tsv → tazelik denetimi.
+gün kapanışı (akis.sqlite) → worktrack analizi → foto türevleri (değişen dosyalar önce yedeklenir) → buyume.tsv → tazelik denetimi.
 Otomatik silme yok: yedekler birikir, eşikte haber verilir. Toplu işler nice 19 / ionice -c3 / en çok 4 işçi.
 """
 
@@ -37,7 +37,8 @@ UV = shutil.which("uv") or "/root/.local/bin/uv"
 # başlayıp bitmesi beklenir. Timer'lı işlerde After= yetmez; durum systemctl'den okunur. Cmt foto tam tur uzun sürebilir.
 REQUIRED = {"foto": ["cfv-icloudpd@gunluk.service", "cfv-icloudpd@tam.service"],  # hangisi bugün koştuysa
             "gmail": ["cfv-gmail-sync.service"]}
-OPTIONAL = ["cfv-gcal-sync.service", "cfv-foto-ikinci.service"]                  # yalnız çalışıyorsa beklenir
+OPTIONAL = ["cfv-gcal-sync.service", "cfv-foto-ikinci.service",                 # yalnız çalışıyorsa beklenir
+            "cfv-worktrack-cek.service"]
 DAY_START_H = 5
 # borg (server-cfv, 2026-11-10): data/ her gece 03:30'da yedekleniyor → 03:30–04:00 arası cfv.sqlite'a yazma yok.
 # Payla: 03:25–04:05. Elle tur bu pencereye denk gelirse canlıya yazmadan önce bekler.
@@ -435,6 +436,13 @@ def nightly(args) -> int:
     summary["gun"] = {"dun": g["dun"], "kapanan": len(g["kapanan"]), "revize": g["revize"][-50:]}
     log(f"[gün] dün={g['dun']} kapanan={len(g['kapanan'])} revize={len(g['revize'])} "
         f"{','.join(g['revize'][-10:])}")
+
+    # 5b) worktrack analizi (ham kopyalardan processed/worktrack/*.tsv; saniyeler, ham başlık yazmaz)
+    rc, out, s = run([sys.executable, "-m", "cfv.worktrack_analiz"], timeout=1800)
+    summary["sureler"]["worktrack"] = round(s)
+    log(f"[worktrack] rc={rc} {out.splitlines()[-1][:300] if out else ''}")
+    if rc != 0:
+        run_problems.append(f"worktrack analizi rc={rc}: {out.splitlines()[-1][:200] if out else ''}")
 
     # 6) foto türevleri
     if not args.skip_foto:

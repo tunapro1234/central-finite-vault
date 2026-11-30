@@ -1,0 +1,19 @@
+[Unit]
+Description=CFV: worktrack ham kopyası (/srv/worktrack/data/<host>/ salt-okur → raw/worktrack/<tarih>/, ilk tam sonra delta)
+Documentation=file:///srv/cfv/worktrack/PLAN.md
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+# Laptop worktrack-sync.timer 15 dk'da bir tunapro@ rsync ile /srv/worktrack/data/<host>/ altına iter (başka projenin
+# klasörü: yalnız okunur). Kod yalnız commit'lenmiş worktree'den (/srv/cfv/prod). Ingest/analiz cfv-gunluk'ta.
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=/root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.worktrack_cek
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=30min

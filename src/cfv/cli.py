@@ -28,6 +28,7 @@ SOURCES = {
     "zepp-cloud": "zepp_cloud",  # zepp/health'ten sonra: yedeklerin kapsadığı gece/gün buluttan tekrar alınmasın
     "sabah": "sabah",  # health'ten sonra: haftalık yedeğin kapsadığı gün/gece/tartı kestirmeden tekrar alınmasın
     "dream": "dream",
+    "worktrack": "worktrack",  # laptop PC kullanımı (raw/worktrack, cfv.worktrack_cek); bağımsız
 }
 
 

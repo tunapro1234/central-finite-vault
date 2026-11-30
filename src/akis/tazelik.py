@@ -23,7 +23,9 @@ from akis import sayim
 
 DAY = dt.timedelta(days=1)
 HOUR = dt.timedelta(hours=1)
-LIMITS = {"wa-kopru": 1 * DAY, "foto": 5 * DAY, "foto-indirici": 36 * HOUR, "takvim": 1 * DAY, "gmail": 2 * DAY, "iphone": 8 * DAY}
+LIMITS = {"wa-kopru": 1 * DAY, "foto": 5 * DAY, "foto-indirici": 36 * HOUR, "takvim": 1 * DAY, "gmail": 2 * DAY, "iphone": 8 * DAY,
+          "worktrack": 3 * DAY}
+WORKTRACK_BOZUK = 0.01
 LAG = 1 * DAY
 REMIND = 3 * DAY
 BACKUP_DIR_MAX = 20 * 2**30      # processed/yedek + photos/yedek-gunluk toplamı
@@ -202,6 +204,12 @@ def evaluate(cfv_db: Path | None = None, now: dt.datetime | None = None) -> dict
         problems.append(("wa-kopru", f"WhatsApp köprüsü: store'un son mesajı {_fmt_age(_age(now, wa_last))} önce "
                                      "(köprü düşmüş olabilir — server-whatsapp'a bakılsın; cfv yalnız okur)"))
 
+    # --- worktrack: kaynak (/srv/worktrack, laptop rsync; salt-okur) ↔ ham kopya manifest'leri ↔ DB.
+    # İlk ham kopya alınana kadar (raw/worktrack yok) denetlenmez.
+    if (data / "raw" / "worktrack").is_dir():
+        out["worktrack"], wp = _worktrack(data / "raw" / "worktrack", _t(last.get("worktrack")), now)
+        problems += wp
+
     # --- yer: yedek klasörleri ve depo1 boşluğu
     bsize = _dir_size(data / "processed" / "yedek", data / "processed" / "photos" / "yedek-gunluk")
     free = shutil.disk_usage(data.resolve()).free
@@ -211,6 +219,48 @@ def evaluate(cfv_db: Path | None = None, now: dt.datetime | None = None) -> dict
     if free < DISK_FREE_MIN:
         problems.append(("yer-disk", f"depo1 boş alan {free / 2**30:.0f} GB (< 100 GB)"))
     return {"kaynaklar": out, "sorunlar": problems}
+
+
+def _worktrack(root: Path, db_last: dt.datetime | None, now: dt.datetime) -> tuple[dict, list]:
+    from cfv import worktrack_cek as wc
+
+    def ts(x):
+        return dt.datetime.fromtimestamp(x, dt.timezone.utc) if x else None
+
+    man: dict[str, dict] = {}
+    for sd in wc.snapshots(root):
+        for hd in sd.iterdir():
+            m = _json(hd / "manifest.json") if hd.is_dir() else {}
+            if m:
+                man[hd.name] = m
+    problems = []
+    raw_new = max((ts(m.get("en_yeni_start")) for m in man.values() if m.get("en_yeni_start")), default=None)
+    src = {}
+    for h in wc.hosts():
+        try:
+            src[h] = ts((wc.SRC_ROOT / h / wc.ACTIVITY).stat().st_mtime)
+        except OSError:
+            continue
+    for h, sm in src.items():
+        km = ts(man.get(h, {}).get("kaynak_mtime"))
+        if km is None or sm - km > DAY:
+            problems.append((f"worktrack-cekim-{h}", f"worktrack ({h}): kaynak {_d(sm)} güncellenmiş, ham kopya "
+                                                    f"{_d(km)} — cfv-worktrack-cek çalışmıyor"))
+    for h, m in man.items():
+        if m.get("yeniden_yazim"):
+            problems.append((f"worktrack-yeniden-{h}", f"worktrack ({h}): laptop activity.jsonl'ı baştan yazmış "
+                                                      f"({m.get('kaynakta_olmayan', 0)} satır artık kaynakta yok, ham "
+                                                      "kopyada duruyor); o gün tam kopya alındı"))
+        n = m.get("kaynak_satir") or 0
+        if n and (m.get("bozuk") or 0) / n > WORKTRACK_BOZUK:
+            problems.append((f"worktrack-bozuk-{h}", f"worktrack ({h}): bozuk satır {m.get('bozuk')}/{n} (> %1)"))
+    if raw_new and (db_last is None or db_last < raw_new - LAG):
+        problems.append(("worktrack-db", f"worktrack: ham {_d(raw_new)}, DB {_d(db_last)}" if db_last
+                         else "worktrack: ham kopya var, DB'de olay yok"))
+    if raw_new and now - raw_new > LIMITS["worktrack"]:
+        problems.append(("worktrack-eski", f"bilgi: worktrack'te son PC kullanımı {_fmt_age(now - raw_new)} önce "
+                                          "(laptop kullanılmıyor ya da laptop sync'i durmuş olabilir)"))
+    return {"ham_en_yeni": raw_new, "kaynak": src, "db_son_olay": db_last}, problems
 
 
 # --- uyarı ---------------------------------------------------------------------------------------------
@@ -273,6 +323,8 @@ def report(ev: dict) -> str:
         f"wa-köprü store son mesaj {a(k['wa_kopru']['store_son'])} önce · DB son "
         + (f"{a(k['wa_kopru']['db_son_olay'])} önce" if k["wa_kopru"]["db_son_olay"] else "henüz yok"),
         f"iphone   {k['iphone']['extract']} ({k['iphone']['durum']}, {a(k['iphone']['tarih'])} önce)",
+        (f"worktrack ham en yeni {a(k['worktrack']['ham_en_yeni'])} önce · DB son {a(k['worktrack']['db_son_olay'])} önce"
+         if "worktrack" in k else "worktrack henüz ham kopya yok"),
         f"yer      yedekler {k['yer']['yedek_bayt'] / 2**30:.2f} GB · depo1 boş {k['yer']['bos_bayt'] / 2**30:.0f} GB",
     ]
     if ev["sorunlar"]:
