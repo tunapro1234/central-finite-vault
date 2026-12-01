@@ -228,6 +228,10 @@ def make_handler(app: App):
             self.send(200, page, "text/html; charset=utf-8", csp=csp)
 
         def login_post(self):
+            # Şifre ayarlanmamışsa gövdeye bakmadan ret (gövde yalnız bağlantı çerçevesi için okundu).
+            # Şifre yalnız `cfv-site set-password` (terminal/getpass) ile konur; HTTP'den ayarlanamaz.
+            if not app.auth.configured():
+                return self.send(503, NOT_CONFIGURED.encode(), "text/html; charset=utf-8")
             ip = self.client_ip()
             if app.auth.locked(ip):
                 return self.redirect("/login?e=2")
