@@ -9,7 +9,7 @@
   haftalik.tsv         ISO hafta × kategori dk + pay
   saat_gun.tsv         haftanın günü × saat: toplam dk, o haftagününün veri günü başına ortalama dk
   odak_bloklari.tsv    tespit edilen odak blokları + work-mode blokları (örtüşme dk)
-  gece.tsv             00–06 kullanımı; gece, önceki günün tarihiyle anılır
+  gece.tsv             00–06 kullanımı; gece, önceki günün tarihiyle anılır; uzun_tek_pencere_dk = > 1 sa tek pencere payı
   ozet.json            kapsam, toplamlar, "diğer" payı, kural sürümü
 Süreler yerel saat (Europe/Istanbul) gün/saat sınırında bölünür. Aktif = class "" ve "__idle__" dışı satırlar.
 Kategoriler kural tabanlı (KURALLAR, genel işaretler). Kişiye özel ek kurallar repo dışında:
@@ -146,7 +146,8 @@ def _dk(sec: float) -> str:
 
 def focus_blocks(rows: list[dict], cat) -> list[dict]:
     """Tespit edilen odak blokları (kurallar modül başında). Kısa (≤ 2 dk) dikkat dağıtan ara blokta kalır ve payına
-    sayılır; daha uzunu bloğu, başladığı anda bitirir. Blok dikkat dağıtanla başlamaz/bitmez."""
+    sayılır; daha uzunu bloğu, başladığı anda bitirir. Blok dikkat dağıtanla başlamaz/bitmez. 1 saatten uzun tek
+    pencere (girdi sayacı yok, açık kalmış olabilir) odak sayılmaz ve bloğu bitirir."""
     out: list[dict] = []
     cur: dict | None = None
     pend: list[tuple[float, float, str]] = []   # henüz bloğa katılmamış ardışık dikkat dağıtan satırlar
@@ -167,6 +168,10 @@ def focus_blocks(rows: list[dict], cat) -> list[dict]:
             close()
             pend = []
         last_end = e
+        if e - s > wt.LONG_ROW:  # tek pencere > 1 sa: açık kalmış olabilir → odak sayılmaz, bloğu bitirir
+            close()
+            pend = []
+            continue
         if k in DAGITICI:
             pend.append((s, e, k))
             if cur and sum(b - a for a, b, _ in pend) > DAGITICI_KES:
@@ -201,7 +206,8 @@ def analyze(data: dict, cat: Kategorici) -> dict:
                                                     "uzun_sn": 0.0})
     week_cat: dict[str, Counter] = defaultdict(Counter)
     wd_hour: Counter = Counter()
-    nights: dict[str, dict] = defaultdict(lambda: {"sn": 0.0, "ilk": None, "son": None, "cats": Counter()})
+    nights: dict[str, dict] = defaultdict(lambda: {"sn": 0.0, "ilk": None, "son": None, "cats": Counter(),
+                                                    "uzun": 0.0})
     focus_rows, totals = [], Counter()
     hosts = data["hostlar"]
     for host, hv in hosts.items():
@@ -219,8 +225,7 @@ def analyze(data: dict, cat: Kategorici) -> dict:
             if prev_cls is not None and r.get("class") != prev_cls:
                 info["gecis"] += 1
             prev_cls = r.get("class")
-            if e - s > wt.LONG_ROW:
-                info["uzun_sn"] += e - s
+            long_row = e - s > wt.LONG_ROW  # tek pencere > 1 sa: açık kalmış olabilir (girdi sayacı yok)
             for lt, sec in hour_pieces(s, e):
                 d = lt.date().isoformat()
                 day_cat[d][k] += sec
@@ -231,6 +236,8 @@ def analyze(data: dict, cat: Kategorici) -> dict:
                 di["son"] = max(di["son"] or 0, min(e, lt.timestamp() + sec))
                 if r.get("work"):
                     di["is_sn"] += sec
+                if long_row:
+                    di["uzun_sn"] += sec  # güne düşen parçası (gece yarısını aşan satır bölünür)
                 if lt.hour < GECE_BITIS_SAAT:
                     di["gece_sn"] += sec
                     n = nights[(lt.date() - dt.timedelta(days=1)).isoformat()]
@@ -238,6 +245,8 @@ def analyze(data: dict, cat: Kategorici) -> dict:
                     n["ilk"] = lt.timestamp() if n["ilk"] is None else min(n["ilk"], lt.timestamp())
                     n["son"] = max(n["son"] or 0, lt.timestamp() + sec)
                     n["cats"][k] += sec
+                    if long_row:
+                        n["uzun"] += sec
         for grp in wt.sessions(rows):
             day_info[_local(wt.row_span(grp[0])[0]).date().isoformat()]["oturum"] += 1
         bl, _ = wt.block_summaries(hv["events"])
@@ -273,7 +282,7 @@ def analyze(data: dict, cat: Kategorici) -> dict:
     saat = [[wd, h, _dk(wd_hour[(wd, h)]), _dk(wd_hour[(wd, h)] / wd_days[wd]) if wd_days[wd] else "0"]
             for wd in range(1, 8) for h in range(24)]
     gece = [[n, _dk(v["sn"]), _hm(v["ilk"]), _hm(v["son"]),
-             ",".join(f"{k}:{x / 60:.0f}" for k, x in v["cats"].most_common(3))]
+             ",".join(f"{k}:{x / 60:.0f}" for k, x in v["cats"].most_common(3)), _dk(v["uzun"])]
             for n, v in sorted(nights.items())]
     total = sum(totals.values())
     ozet = {
@@ -300,7 +309,7 @@ def analyze(data: dict, cat: Kategorici) -> dict:
         "saat_gun.tsv": (["haftagunu", "saat", "toplam_dk", "ort_dk"], saat),
         "odak_bloklari.tsv": (["tur", "gun", "basla", "bitis", "sure_dk", "aktif_dk", "baskin", "dagitici_pay",
                                "workmode_ortusme_dk", "host"], focus_rows),
-        "gece.tsv": (["gece", "dk", "ilk", "son", "en_cok"], gece),
+        "gece.tsv": (["gece", "dk", "ilk", "son", "en_cok", "uzun_tek_pencere_dk"], gece),
         "ozet.json": ozet,
     }
 

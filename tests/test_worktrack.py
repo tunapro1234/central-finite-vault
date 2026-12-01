@@ -250,9 +250,18 @@ def test_gun_saat_bolme_ve_gece(env):
     assert g["2026-11-10"][1] == "30.0" and g["2026-11-11"][1] == "30.0"
     assert g["2026-11-11"][9] == "30.0"                                              # gece_dk
     gece = res["gece.tsv"][1]
-    assert gece == [["2026-11-10", "30.0", "00:00", "00:30", "terminal:30"]]        # önceki günün gecesi
+    assert gece == [["2026-11-10", "30.0", "00:00", "00:30", "terminal:30", "0.0"]]        # önceki günün gecesi
     saat = {(r[0], r[1]): r[2] for r in res["saat_gun.tsv"][1]}
     assert saat[(2, 23)] == "30.0" and saat[(3, 0)] == "30.0"                      # Sal 23, Çar 00
+
+
+def test_uzun_tek_pencere_gune_bolunur(env):
+    src, _ = env
+    res = _analyze(src, [row(T(10, 22, 0), 5 * 3600, "kitty", "ornek")])            # 22:00–03:00, tek pencere
+    g = {r[0]: r for r in res["gunluk.tsv"][1]}
+    assert g["2026-11-10"][11] == "120.0" and g["2026-11-11"][11] == "180.0"         # uzun_tek_pencere_dk ≤ aktif
+    assert res["gece.tsv"][1][0][5] == "180.0"
+    assert res["ozet.json"]["uzun_tek_pencere_sa"] == 5.0
 
 
 def _work(start, minutes, video_at=None, video_min=0):
@@ -274,6 +283,13 @@ def test_odak_blogu_kisa_ara_kalir_uzun_ara_boler(env):
     res = _analyze(src, _work(T(11, 9), 30, video_at=15, video_min=5))             # 5 dk video: ikiye böler
     blocks = [r for r in res["odak_bloklari.tsv"][1] if r[0] == "tespit" and r[1] == "2026-11-11"]
     assert blocks == []                                                              # 15 dk'lık iki parça < 25
+
+
+def test_uzun_tek_pencere_odak_sayilmaz(env):
+    src, _ = env
+    rows = _work(T(10, 9, 0), 30) + [row(T(10, 9, 30), 3 * 3600, "kitty", "ornek")] + _work(T(10, 12, 30), 30)
+    odak = [r for r in _analyze(src, rows)["odak_bloklari.tsv"][1] if r[0] == "tespit"]
+    assert [(r[2], r[3]) for r in odak] == [("09:00", "09:30"), ("12:30", "13:00")]
 
 
 def test_workmode_ortusmesi(env):
