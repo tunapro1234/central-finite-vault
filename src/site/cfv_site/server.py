@@ -27,10 +27,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from cfv import db
 from cfv_site import auth as authmod
+from cfv_site import saglik
 from cfv_site.data import NotSynthetic, Store
 
 STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css",
+STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css",
                 "d3-force.bundle.min.js": "text/javascript"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
@@ -251,6 +252,10 @@ def make_handler(app: App):
                     return self.send(404, b"yok")
                 return self.send(200, (STATIC / name).read_bytes(), STATIC_FILES[name] + "; charset=utf-8",
                                  cache="private, no-cache")
+            if path == "/saglik":   # sağlık paneli: yalnız burada, giriş arkasında (statik sayfalarda yok)
+                gun = int(q.get("gun", 90)) if q.get("gun", "90").isdigit() else 90
+                return self.send(200, saglik.sayfa(saglik.topla(gun=gun, sentetik_sart=s.require_synthetic)).encode(),
+                                 "text/html; charset=utf-8", cache="private, no-store")
             if path == "/api/meta":
                 return self.json(s.meta())
             if path == "/api/density":

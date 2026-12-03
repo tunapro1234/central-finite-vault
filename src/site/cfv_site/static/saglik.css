@@ -1,0 +1,74 @@
+/* /saglik — sağlık paneli (giriş arkasında). Renkler style.css ile aynı aile; grafik paleti
+   dataviz doğrulayıcısından geçti (koyu zemin #17181c): #6d8cff, #d4803a. */
+:root {
+  color-scheme: dark;
+  --bg: #17181c; --line: #34363e; --line2: #4a4d57; --text: #d8d8dc; --muted: #8b8d96;
+  --accent: #6d8cff; --kahve: #d4803a; --tag: #f0a35e;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+small { color: var(--muted); }
+
+.ust { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px;
+  border-bottom: 1px solid var(--line); }
+.marka { color: var(--text); font-weight: 700; letter-spacing: .04em; }
+.bas { font-weight: 600; }
+.tag { font-size: 11px; font-weight: 500; color: var(--tag); border: 1px solid currentColor; border-radius: 4px;
+  padding: 0 5px; }
+.aralik { margin-left: auto; display: flex; gap: 4px; }
+.aralik a { color: var(--muted); padding: 4px 10px; border: 1px solid transparent; border-radius: 7px; }
+.aralik a.on { color: var(--text); border-color: var(--line); }
+
+main { max-width: 860px; margin: 0 auto; padding: 28px 16px 48px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 28px 24px; margin-bottom: 44px; }
+.kpi-ad { color: var(--muted); font-size: 12px; }
+.kpi-deger { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.kpi-deger small { font-size: 13px; font-weight: 400; margin-left: 4px; }
+.kpi-alt { color: var(--muted); font-size: 12px; }
+
+section { margin-bottom: 48px; }
+h2 { font-size: 16px; margin: 0 0 6px; }
+h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 22px 0 4px; }
+.not { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.dip { margin-top: 24px; }
+
+.gosterge { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); margin: 6px 0 8px; }
+.gosterge span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.gosterge i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.i-duz, .i-cubuk { background: var(--accent); }
+.i-kahve { background: var(--kahve); }
+.i-tahmin { border: 2px solid var(--muted); }
+.i-soluk { background: var(--accent); opacity: .4; }
+.gosterge i.i-cubuk, .gosterge i.i-soluk { border-radius: 2px; }
+.gosterge i.i-bakim { width: 14px; height: 2px; border-radius: 0; background: var(--text); }
+.gosterge i.i-ref { width: 14px; height: 0; border-radius: 0; border-top: 1px dashed var(--line2); }
+
+.grafik { display: block; width: 100%; height: auto; overflow: visible; }
+.grafik.dar { display: none; }
+@media (max-width: 640px) {
+  .grafik.genis { display: none; }
+  .grafik.dar { display: block; }
+  .kpis { grid-template-columns: 1fr 1fr; gap: 22px 16px; }
+  .kpi-deger { font-size: 24px; }
+}
+.izgara { stroke: var(--line); stroke-width: 1; }
+.eksen { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.kilo-cizgi { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.nokta-duz { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.nokta-kahve { fill: var(--kahve); stroke: var(--bg); stroke-width: 2; }
+.kahve-bag { stroke: var(--kahve); stroke-width: 1; stroke-dasharray: 2 2; }
+.nokta-tahmin { fill: var(--bg); stroke: var(--muted); stroke-width: 2; }
+.nokta-bos { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+.cubuk { fill: var(--accent); }
+.cubuk.soluk { opacity: .4; }
+.cubuk:hover, circle:hover { opacity: .75; }
+.bakim { stroke: var(--text); stroke-width: 2; }
+.ref { stroke: var(--line2); stroke-width: 1; stroke-dasharray: 4 3; }
+
+details { margin-top: 12px; font-size: 13px; }
+summary { color: var(--muted); cursor: pointer; }
+table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }

@@ -1,0 +1,11 @@
+# Her sabah 05:45: o günün tahmini (uyku/son kullanım ve 07:00 öncesi takvim bilinir). Kaçarsa açılışta bir kez.
+[Unit]
+Description=CFV tahmin dondurma (05:45)
+
+[Timer]
+OnCalendar=*-*-* 05:45:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

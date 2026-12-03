@@ -73,6 +73,7 @@ def tahmin_oku(p: Path) -> dict:
         "dag": sorted([yo["son7_dagilma"] * dag_k, h["dagilma_payi"]["nokta"] * dag_k]),
         "model_odak": h["odak_dk"]["nokta"],
         "panel": d.get("panel") or {},
+        "uyarilar": d.get("uyarilar") or [],
     }
 
 
@@ -381,10 +382,15 @@ EK_CSS = """
 """
 
 
-def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simdi: dt.datetime, aksam: bool) -> str:
+def sayfa_css() -> str:
+    """site-yap şablon stili, font gömülü (tek dosya)."""
     css = (STIL / "stil.css").read_text()
     font = base64.b64encode((STIL / "hanken-grotesk.woff2").read_bytes()).decode()
-    css = css.replace('url("fonts/hanken-grotesk.woff2")', f'url(data:font/woff2;base64,{font})')
+    return css.replace('url("fonts/hanken-grotesk.woff2")', f'url(data:font/woff2;base64,{font})')
+
+
+def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simdi: dt.datetime, aksam: bool) -> str:
+    css = sayfa_css()
     lo, hi = T["odak"]
     alo, ahi = T["aktif"]
     dlo, dhi = T["dag"]
@@ -428,12 +434,14 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
 <title>Bugün: model vs ben</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%232a6fdb'/%3E%3C/svg%3E">
 <style>{css}{EK_CSS}</style></head><body>
-<header class="top"><span class="brand">CFV · Bugün</span><span class="meta">{e(_tarih(gun))} · güncellendi {e(guncel)}</span></header>
+<header class="top"><span class="brand">CFV · Bugün</span><span class="meta">{e(_tarih(gun))} · güncellendi {e(guncel)} ·
+<a href="boyle-devam-edersen.html">Böyle devam edersen →</a></span></header>
 <main><div class="page">
 <section class="head">
 <h1><span class="dot {dot}"></span>{e(cumle(T, R, aksam))}</h1>
 <p class="sub">{e(best_line)}</p>
 <p class="lede">Tahmin donduruldu: {e(T['uretim'][:16].replace('T', ' '))} · {e(veri)} · sayfa 5 dakikada bir yenilenir</p>
+{"".join(f'<p class="lede"><span class="dot warn"></span>Tahmin eksik girdiyle: {e(u)}</p>' for u in T["uyarilar"])}
 </section>
 <section class="kpis">{k_html}</section>
 <section class="panel"><h2>Birikimli odak <span class="meta">dakika, saat saat</span></h2>

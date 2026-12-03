@@ -146,7 +146,9 @@ def test_lockout(tmp_path):
 
 # ------------------------------------------------------------------ HTTP
 @pytest.fixture
-def server(store, tmp_path):
+def server(store, tmp_path, monkeypatch):
+    monkeypatch.setenv("CFV_SITE_DIET", str(tmp_path / "yok.jsonl"))   # /saglik gerçek yola hiç bakmasın
+    monkeypatch.setenv("CFV_SITE_UYKU", str(tmp_path / "yok.tsv"))
     a = authmod.Auth(tmp_path / "st")
     a.set_password(PW)
     app = App(store, a)
@@ -170,7 +172,8 @@ def req(port, method, path, body=None, headers=None):
 PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static/d3-force.bundle.min.js",
              "/api/meta", "/api/window?from=2024-01-01&to=2024-02-01", "/api/density?from=2024-01-01&to=2024-02-01",
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
-             "/api/matches", "/api/search?q=a", "/api/event/1", "/olmayan"]
+             "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
+             "/olmayan"]
 
 
 def test_nothing_without_session(server):
@@ -345,3 +348,22 @@ def test_sms_http(sms_server, capsys):
     assert req(port, "GET", "/api/meta", headers={"Authorization": f"Bearer {tok}"})[0].status == 401
     log = capsys.readouterr().err
     assert "/ingest/sms 200" in log and "gizli-sentetik-metin" not in log and tok not in log and "900001112233" not in log
+
+
+def test_saglik_http(server, store, tmp_path, monkeypatch):
+    from cfv_site import saglik
+    saglik.sentetik_uret(tmp_path / "sg", seed=5)
+    monkeypatch.setenv("CFV_SITE_DIET", str(tmp_path / "sg" / "diet.jsonl"))
+    monkeypatch.setenv("CFV_SITE_UYKU", str(tmp_path / "sg" / "uyku.tsv"))
+    assert req(server, "GET", "/saglik")[0].status == 401                       # girişsiz: veri yok
+    assert req(server, "GET", "/saglik", headers={"Accept": "text/html"})[0].status == 303   # tarayıcı → /login
+    cookie = login(server)[0].getheader("Set-Cookie").split(";")[0]
+    r, body = req(server, "GET", "/saglik?gun=30", headers={"Cookie": cookie})
+    assert r.status == 200 and "Kilo" in body.decode() and "<script" not in body.decode()
+    assert "no-store" in r.getheader("Cache-Control") and "style-src 'self'" in r.getheader("Content-Security-Policy")
+    # sentetik şartı açık + işaretsiz (gerçek gibi) dosya → 503, gövdede veri yok
+    (tmp_path / "gercek.jsonl").write_text('{"tip": "tarti", "tarih": "2030-01-01", "kg": 80, "kosul": "standart"}\n')
+    monkeypatch.setenv("CFV_SITE_DIET", str(tmp_path / "gercek.jsonl"))
+    monkeypatch.setattr(store, "require_synthetic", True)
+    r, body = req(server, "GET", "/saglik", headers={"Cookie": cookie})
+    assert r.status == 503 and b"80" not in body

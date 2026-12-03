@@ -142,13 +142,24 @@ def _sahte_betikler(kok: Path) -> tuple[Path, Path]:
         "    return 0\n")
     (t / "model.py").write_text(
         "import json, sys\nfrom pathlib import Path\nOUT = VERIM = PROFIL = Path('/YAZMA')\n"
+        "class X:\n    index = [0, 1, 2]\n"
+        "class R:\n    def fit(self, X, y, sample_weight=None):\n        self.w = sample_weight\n        return self\n"
+        "def model(params=None, **kw):\n    return R()\n"
+        "def tablo(hedef):\n"
+        "    return {'tarih': ['2029-12-01', '2029-12-22', '2030-01-04', hedef], 'odak_dk': [1, 2, 3, None]}, {}\n"
         "def main():\n"
         "    assert VERIM.exists() and PROFIL.exists()\n"
         "    h = sys.argv[sys.argv.index('--hedef') + 1]\n"
-        "    (OUT / 'cv-odak_dk.tsv').write_text('tarih\\tgercek\\tmodel\\n2029-12-01\\t210\\t200\\n')\n"
+        "    tablo(h)\n"
+        "    w = model().fit(X(), [1, 2, 3]).w\n"
+        "    (OUT / 'agirlik.json').write_text(json.dumps(w))\n"
+        "    m = 205 if w else 200\n"
+        "    (OUT / 'cv-odak_dk.tsv').write_text(f'tarih\\tgercek\\tmodel\\n2029-12-01\\t210\\t{m}\\n')\n"
         "    (OUT / 'ozellikler.tsv').write_text('tarih\\todak_dk\\n2029-12-01\\t210\\n' + h + '\\t\\n')\n"
-        "    (OUT / 'sonuc.json').write_text(json.dumps({'hedef': h, 'hedefler': {k: {'nokta': 1.0} for k in\n"
-        "        ('odak_dk', 'net_aktif_dk', 'dagilma_payi')}, 'cerci_blok_payi': {'odak': 0.3}}))\n"
+        "    mae = {'model': 5.0 if w else 10.0}\n"
+        "    (OUT / 'sonuc.json').write_text(json.dumps({'hedef': h, 'hedefler': {k: {'nokta': 2.0 if w else 1.0,\n"
+        "        'mae': mae, 'mae_son15': mae} for k in ('odak_dk', 'net_aktif_dk', 'dagilma_payi')},\n"
+        "        'cerci_blok_payi': {'odak': 0.3}}))\n"
         "    return 0\n")
     return v, t
 
@@ -165,7 +176,12 @@ def test_tahmin_dondur_yazar_ve_ustune_yazmaz(tmp_path, monkeypatch):
     p = don / "2030-01-05.json"
     d = json.loads(p.read_text())
     assert d["misafir_blok"] is None and d["dondurma"]["kaynak"] == "cfv_site.tahmin_dondur"
-    assert d["panel"]["cv_odak"] == [["2029-12-01", 210.0, 200.0]]
+    assert d["panel"]["cv_odak"] == [["2029-12-01", 210.0, 205.0]]      # seçilen (ağırlıklı) koşunun CV'si
+    assert d["agirlik"]["secim"]["odak_dk"] == "agirlikli" and d["hedefler"]["odak_dk"]["nokta"] == 2.0
+    assert d["agirlik"]["mae"]["odak_dk"] == {"duz": 10.0, "agirlikli": 5.0}
+    w = json.loads((cal / "tahmin-agirlikli" / "agirlik.json").read_text())
+    assert w == pytest.approx([0.5 ** (34 / 21), 0.5 ** (13 / 21), 1.0])  # en yeni gün 1, yarı ömür 21 gün
+    assert json.loads((cal / "tahmin-duz" / "agirlik.json").read_text()) is None
     assert d["panel"]["gecmis_odak"] == [["2029-12-01", 210.0]]        # hedef satırı (boş) alınmaz
     assert d["panel"]["saat_profili"] == [["EV", 9, 12.5]]
     assert p.stat().st_mode & 0o777 == 0o400
@@ -174,4 +190,17 @@ def test_tahmin_dondur_yazar_ve_ustune_yazmaz(tmp_path, monkeypatch):
     assert td.main(["--hedef", "2030-01-05", "--donmus", str(don), "--calisma", str(cal)]) == 0
     assert p.read_bytes() == eski                                        # ikinci koşu dokunmaz
     # yarışta da (dosya model koşarken oluşmuşsa) üstüne yazılmaz
-    assert td.dondur(cal / "tahmin" / "sonuc.json", {}, "2030-01-05", don, dt.datetime.now(DEFAULT_TZ)) is None
+    assert td.dondur(d, {}, "2030-01-05", don, dt.datetime.now(DEFAULT_TZ)) is None
+
+
+def test_birlestir_hedef_bazinda_secer():
+    from cfv_site import tahmin_dondur as td
+
+    def s(od, ak, dg):
+        return {"hedef": "x", "hedefler": {h: {"nokta": n, "mae": {"model": m}, "mae_son15": {"model": m}}
+                                          for h, (n, m) in zip(td.HEDEFLER, (od, ak, dg))}}
+    d, secim = td.birlestir(s((1, 10), (1, 10), (1, 0.1)), s((2, 9), (2, 11), (2, 0.1)))
+    assert secim == {"odak_dk": "agirlikli", "net_aktif_dk": "duz", "dagilma_payi": "duz"}   # eşitlikte ağırlıksız
+    assert [d["hedefler"][h]["nokta"] for h in td.HEDEFLER] == [2, 1, 1]
+    d, secim = td.birlestir(s((1, 10), (1, 10), (1, 0.1)), None)
+    assert set(secim.values()) == {"duz"} and "agirlikli" not in d["agirlik"]["mae"]["odak_dk"]

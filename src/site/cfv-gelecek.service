@@ -1,5 +1,6 @@
-# cfv-gelecek — "Bugün: model vs ben" statik sayfası (cfv-site, 2026-12-03). Timer: cfv-gelecek.timer (5 dk).
-# Girdiler salt okunur (tahmin/donmus, worktrack activity.jsonl, verim, processed/worktrack); yazılan tek yer çıktı dizini.
+# cfv-gelecek — "Bugün: model vs ben" + "Böyle devam edersen" statik sayfaları (cfv-site, 2026-12-03). Timer: 5 dk.
+# Girdiler salt okunur (tahmin/donmus, worktrack activity.jsonl, verim, processed/worktrack, zihin/uyku/konum tsv);
+# yazılan tek yer çıktı dizini.
 # Yayın: dosya.tunapro.xyz gizli link (aynı dosya güncellenir). Sayfada pencere başlığı/kişi adı yok, yalnız sayılar.
 [Unit]
 Description=CFV gelecek paneli: bugün model vs ben (statik sayfa)
@@ -10,7 +11,9 @@ WorkingDirectory=/srv/cfv/prod
 Environment=PYTHONPATH=/srv/cfv/prod/src/site
 Environment=CFV_DATA=/mnt/depo1/cfv/data
 Environment=CFV_GELECEK_CIKTI=/srv/dosya/g/M4dM7oaGf0v7mtuR/bugun-model-vs-ben.html
+Environment=CFV_GIDIS_CIKTI=/srv/dosya/g/M4dM7oaGf0v7mtuR/boyle-devam-edersen.html
 ExecStart=/srv/cfv/prod/.venv/bin/python -m cfv_site.gelecek
+ExecStart=/srv/cfv/prod/.venv/bin/python -m cfv_site.gidis
 Nice=10
 UMask=0022
 ProtectSystem=strict

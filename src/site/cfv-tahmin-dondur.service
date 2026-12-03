@@ -1,0 +1,27 @@
+# cfv-tahmin-dondur — her sabah o günün verim tahminini üretip dondurur (cfv-site, 2026-12-03). Timer: 05:45.
+# verim.py + model.py kendi dizinlerine DOKUNULMADAN koşar (ara çıktılar /srv/cfv/site/gece); yazılan tek kalıcı dosya
+# /srv/cfv/tahmin/donmus/<gün>.json, O_EXCL ile: varsa üstüne yazılmaz. Takvim için ağ gerekir (gog-ro, salt okur);
+# verim.py `bp status` okuduğu için PrivateTmp yok (tmux soketi /tmp'de).
+[Unit]
+Description=CFV tahmin dondurma: bugünün LightGBM verim tahmini → tahmin/donmus/<gün>.json
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=PYTHONPATH=/srv/cfv/prod/src/site
+Environment=HOME=/root
+# gog token anahtarı cfv-gcal-sync ile aynı yoldan (içerik okunmaz/yazdırılmaz)
+ExecStart=/bin/sh -c '. /root/.config/gogcli/keyring-pass.env && exec /srv/cfv/prod/.venv/bin/python -m cfv_site.tahmin_dondur'
+TimeoutStartSec=45min
+Nice=19
+IOSchedulingClass=idle
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/srv/cfv/tahmin/donmus /srv/cfv/site/gece
+ReadWritePaths=-/root/.config/gogcli -/root/.cache
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
