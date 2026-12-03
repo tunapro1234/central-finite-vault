@@ -38,7 +38,7 @@ UV = shutil.which("uv") or "/root/.local/bin/uv"
 REQUIRED = {"foto": ["cfv-icloudpd@gunluk.service", "cfv-icloudpd@tam.service"],  # hangisi bugün koştuysa
             "gmail": ["cfv-gmail-sync.service"]}
 OPTIONAL = ["cfv-gcal-sync.service", "cfv-foto-ikinci.service",                 # yalnız çalışıyorsa beklenir
-            "cfv-worktrack-cek.service"]
+            "cfv-worktrack-cek.service", "cfv-konum-ip-cek.service"]
 DAY_START_H = 5
 # borg (server-cfv, 2026-11-10): data/ her gece 03:30'da yedekleniyor → 03:30–04:00 arası cfv.sqlite'a yazma yok.
 # Payla: 03:25–04:05. Elle tur bu pencereye denk gelirse canlıya yazmadan önce bekler.
@@ -186,6 +186,23 @@ def sqlite_copy(src: Path, dst: Path) -> None:
     finally:
         d.close()
         s.close()
+
+
+def checkpoint(live: Path, timeout_s: int = 300) -> tuple[int, int, int]:
+    """Yayından sonra canlının WAL'ını ana dosyaya geçir ve sıfırla. Döner (busy, wal_kare, gecirilen); busy=1 →
+    bir okuyucu/yazıcı engelledi, WAL kaldı. (2026-12-03: canlıya hiç checkpoint yapılmıyordu; her yayın tüm DB'yi
+    WAL'a yazdığı için 10 gecede 2,5 GB birikti, ana dosya 23 Kas'ta kalmıştı.) Çağıran .akis.lock'u tutar."""
+    c = sqlite3.connect(live, timeout=timeout_s)
+    try:
+        c.execute(f"PRAGMA busy_timeout={timeout_s * 1000}")
+        return tuple(c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone())
+    finally:
+        c.close()
+
+
+def wal_size(live: Path) -> int:
+    w = live.with_name(live.name + "-wal")
+    return w.stat().st_size if w.exists() else 0
 
 
 def drops(before: dict[str, int], after: dict[str, int], skipped: set[str]) -> list[str]:
@@ -411,6 +428,12 @@ def nightly(args) -> int:
     summary["sureler"]["yayin"] = round(time.time() - t)
     log("canlı cfv.sqlite güncellendi")
     hafif.mark_done(hafif_fp, "gece")
+    t = time.time()
+    ck = checkpoint(live)
+    summary["wal_checkpoint"] = {"sonuc": ck, "wal_bayt": wal_size(live), "sn": round(time.time() - t)}
+    log(f"[wal] checkpoint(TRUNCATE) {ck} · wal {wal_size(live) / 2**20:.0f} MB · {time.time() - t:.0f} sn")
+    if ck[0]:
+        run_problems.append(f"canlı WAL checkpoint tamamlanamadı {ck} (okuyucu engelledi?)")
 
     # 4) timeline
     tl = proc() / "timeline"

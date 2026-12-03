@@ -1,0 +1,19 @@
+[Unit]
+Description=CFV: konum sinyali (sshd journal + nginx erişim logu → raw/konum-ip/<gün>/, saatlik cihaz × IP sınıfı, ham IP yok)
+Documentation=file:///srv/cfv/worktrack/PLAN.md
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+# sshd/nginx logları ~14 günde döner: biten her gün (ilk koşuda logdaki tüm geçmiş) kopyalanır, var olan güne
+# dokunulmaz. Ayar (ev IP) data/config/konum-ip.json. journal + /var/log/nginx okumak için root. Kod /srv/cfv/prod.
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=/root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.konum_ip_cek
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=20min

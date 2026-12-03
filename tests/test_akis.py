@@ -266,3 +266,25 @@ def test_wa_kopru_tazelik(data, monkeypatch):
     assert wa(dt.datetime(2026, 11, 14, 10, tzinfo=UTC)) == ["wa-kopru"]
     monkeypatch.setattr(whatsapp_kopru, "STORE", data / "yok.jsonl")
     assert wa(dt.datetime(2026, 11, 14, 8, tzinfo=UTC)) == ["wa-kopru"]
+
+
+def test_wal_checkpoint_and_alert(data, monkeypatch):
+    """Yayın (backup API) canlının WAL'ını büyütür; checkpoint() sıfırlar, eşiği aşan WAL tazelikte uyarı olur."""
+    from akis import gunluk, tazelik
+    live, stage = data / "live.sqlite", data / "stage.sqlite"
+    _db(live).close()
+    reader = sqlite3.connect(f"file:{live}?mode=ro", uri=True)     # kapanış checkpoint'ini engelleyen okuyucu
+    reader.execute("SELECT count(*) FROM event").fetchone()
+    s = _db(stage)
+    s.executemany("INSERT INTO source(kind, raw_path, imported_at, importer) VALUES (?, ?, 't', 'x')",
+                  [(f"k{i}", f"/r{i}") for i in range(300)])
+    s.commit()
+    s.close()
+    gunluk.sqlite_copy(stage, live)
+    assert gunluk.wal_size(live) > 0
+    monkeypatch.setattr(tazelik, "WAL_MAX", 0)
+    assert "wal-buyuk" in [k for k, _ in tazelik.evaluate(live)["sorunlar"]]
+    reader.close()
+    busy, frames, done = gunluk.checkpoint(live)
+    assert busy == 0 and frames == done and gunluk.wal_size(live) == 0
+    assert "wal-buyuk" not in [k for k, _ in tazelik.evaluate(live)["sorunlar"]]

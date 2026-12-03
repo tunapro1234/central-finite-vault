@@ -1,0 +1,11 @@
+[Unit]
+Description=CFV: konum-ip günlük kopyası — her gün 05:07 (borg 03:25–04:05 dışında, cfv-gunluk 05:30'dan önce)
+Documentation=file:///srv/cfv/worktrack/PLAN.md
+
+[Timer]
+OnCalendar=*-*-* 05:07:00 Europe/Istanbul
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

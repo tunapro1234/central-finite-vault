@@ -226,6 +226,9 @@ def _run(args, fp: dict, changed: list[str]) -> int:
     if sayim.counts(live) != after:
         raise RuntimeError("yayın sonrası canlı DB sayıları sahneyle aynı değil")
     gunluk.rm_sqlite(stage)
+    ck = gunluk.checkpoint(live)
+    if ck[0]:                                                     # uyarıyı gece turu tazelik denetimi verir (wal-buyuk)
+        gunluk.log(f"[hafif] WAL checkpoint tamamlanamadı {ck}")
     g = gun.close_days(live)
     gunluk.log(f"[hafif] canlı güncellendi · gün: kapanan={len(g['kapanan'])} revize={len(g['revize'])} "
                f"{','.join(g['revize'][-10:])} · {time.time() - t0:.0f} sn")

@@ -30,6 +30,7 @@ LAG = 1 * DAY
 REMIND = 3 * DAY
 BACKUP_DIR_MAX = 20 * 2**30      # processed/yedek + photos/yedek-gunluk toplamı
 DISK_FREE_MIN = 100 * 2**30      # depo1 boş alan
+WAL_MAX = 1 * 2**30              # canlı cfv.sqlite-wal
 FOTO_DURUM = Path(os.environ.get("CFV_FOTO_DURUM", "/mnt/depo1/foto/_durum/gunluk.tsv"))
 
 
@@ -210,6 +211,10 @@ def evaluate(cfv_db: Path | None = None, now: dt.datetime | None = None) -> dict
         out["worktrack"], wp = _worktrack(data / "raw" / "worktrack", _t(last.get("worktrack")), now)
         problems += wp
 
+    # --- konum-ip: sshd/nginx logu → raw/konum-ip/<gün>/ (loglar ~2 haftada döner; kaçan gün geri gelmez)
+    out["konum_ip"], kp = _konum_ip(data / "raw" / "konum-ip", now)
+    problems += kp
+
     # --- yer: yedek klasörleri ve depo1 boşluğu
     bsize = _dir_size(data / "processed" / "yedek", data / "processed" / "photos" / "yedek-gunluk")
     free = shutil.disk_usage(data.resolve()).free
@@ -218,6 +223,11 @@ def evaluate(cfv_db: Path | None = None, now: dt.datetime | None = None) -> dict
         problems.append(("yer-yedek", f"yedekler {bsize / 2**30:.1f} GB (> 20 GB); otomatik silme yok, karar gerek"))
     if free < DISK_FREE_MIN:
         problems.append(("yer-disk", f"depo1 boş alan {free / 2**30:.0f} GB (< 100 GB)"))
+    wal = cfv_db.with_name(cfv_db.name + "-wal")
+    out["yer"]["wal_bayt"] = wal.stat().st_size if wal.exists() else 0
+    if out["yer"]["wal_bayt"] > WAL_MAX:            # her yayından sonra TRUNCATE checkpoint yapılır → büyük kalmamalı
+        problems.append(("wal-buyuk", f"cfv.sqlite-wal {out['yer']['wal_bayt'] / 2**30:.1f} GB (> 1 GB): checkpoint "
+                                      "tamamlanmıyor — canlıyı uzun süre açık tutan okuyucu var mı?"))
     return {"kaynaklar": out, "sorunlar": problems}
 
 
@@ -261,6 +271,33 @@ def _worktrack(root: Path, db_last: dt.datetime | None, now: dt.datetime) -> tup
         problems.append(("worktrack-eski", f"bilgi: worktrack'te son PC kullanımı {_fmt_age(now - raw_new)} önce "
                                           "(laptop kullanılmıyor ya da laptop sync'i durmuş olabilir)"))
     return {"ham_en_yeni": raw_new, "kaynak": src, "db_son_olay": db_last}, problems
+
+
+KONUM_IP_GECIKME = 2      # gün: dünün kopyası 05:07'de alınır; bir kaçak gün ertesi tura telafi edilir
+KONUM_IP_IPHONE_MIN = 20  # son 3 günde EV/OKUL'dan bu kadar başka-iOS isteği varken iphone-nginx 0 → UA eskidi
+
+
+def _konum_ip(root: Path, now: dt.datetime) -> tuple[dict, list]:
+    """Son .tamam'lı gün + iPhone UA kuralının hâlâ tuttuğu. İlk çekimden önce (klasör yok) denetlenmez."""
+    from cfv import konum_ip_cek as kc
+    if not root.is_dir():
+        return {}, []
+    days = sorted(p.name for p in root.iterdir() if p.is_dir() and kc.DAY_RE.match(p.name) and (p / kc.DONE).exists())
+    if not days:
+        return {}, []
+    today = now.astimezone(kc.DEFAULT_TZ).date()
+    newest = dt.date.fromisoformat(days[-1])
+    problems = []
+    if (today - newest).days > KONUM_IP_GECIKME:
+        problems.append(("konum-ip-cekim", f"konum-ip: son gün {newest} ({(today - newest).days} gün önce) — "
+                                           "cfv-konum-ip-cek çalışmıyor; loglar ~14 günde döner"))
+    son = [_json(root / d / "manifest.json") for d in days[-3:]]
+    iph = sum((m.get("istek") or {}).get("iphone-nginx", 0) for m in son)
+    diger = sum((m.get("sayac") or {}).get("iphone_diger_surum", 0) for m in son)
+    if iph == 0 and diger >= KONUM_IP_IPHONE_MIN:
+        problems.append(("konum-ip-iphone", f"konum-ip: son 3 günde iPhone isteği 0, başka iOS sürümü {diger} — "
+                                            "iOS güncellenmiş olabilir: data/config/konum-ip.json iphone_ua"))
+    return {"son_gun": newest.isoformat(), "gun": len(days)}, problems
 
 
 # --- uyarı ---------------------------------------------------------------------------------------------
@@ -325,7 +362,10 @@ def report(ev: dict) -> str:
         f"iphone   {k['iphone']['extract']} ({k['iphone']['durum']}, {a(k['iphone']['tarih'])} önce)",
         (f"worktrack ham en yeni {a(k['worktrack']['ham_en_yeni'])} önce · DB son {a(k['worktrack']['db_son_olay'])} önce"
          if "worktrack" in k else "worktrack henüz ham kopya yok"),
-        f"yer      yedekler {k['yer']['yedek_bayt'] / 2**30:.2f} GB · depo1 boş {k['yer']['bos_bayt'] / 2**30:.0f} GB",
+        (f"konum-ip son gün {k['konum_ip']['son_gun']} ({k['konum_ip']['gun']} gün)" if k.get("konum_ip")
+         else "konum-ip henüz kopya yok"),
+        f"yer      yedekler {k['yer']['yedek_bayt'] / 2**30:.2f} GB · depo1 boş {k['yer']['bos_bayt'] / 2**30:.0f} GB"
+        f" · wal {k['yer'].get('wal_bayt', 0) / 2**20:.0f} MB",
     ]
     if ev["sorunlar"]:
         lines.append("SORUN:  " + "\n        ".join(t for _, t in ev["sorunlar"]))
