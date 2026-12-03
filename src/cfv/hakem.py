@@ -179,8 +179,8 @@ def zihin_oku(p: Path) -> dict[str, dict]:
         return {}
     out = {}
     for r in _tsv(p):
-        if not r.get("tarih"):
-            continue
+        if not r.get("tarih") or "yarım" in (r.get("not") or ""):
+            continue  # bitmemiş gün haftayı düşük göstermesin
         d = {k: _f(r.get(f"{k}_dk")) or 0.0 for k in KOVALAR}
         d["yer"] = r.get("yer", "")
         out[r["tarih"]] = d

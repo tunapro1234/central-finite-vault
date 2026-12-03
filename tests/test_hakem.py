@@ -390,3 +390,11 @@ def test_hedefler_dogrulama(tmp_path):
     p.write_text(json.dumps({"hedefler": [{"ad": "x", "olcu": "ders_sa", "taban": 0, "yon": "artir"}]}))
     with pytest.raises(ValueError):
         hk.hedefleri_oku(p)
+
+
+def test_zihin_yarim_gun_atlanir(tmp_path):
+    from cfv import hakem
+    p = tmp_path / "gunluk.tsv"
+    p.write_text("tarih\togrenme_dk\tnot\n2026-01-05\t30\t\n2026-01-06\t5\tbugün-yarım\n", encoding="utf-8")
+    z = hakem.zihin_oku(p)
+    assert "2026-01-05" in z and "2026-01-06" not in z
