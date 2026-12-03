@@ -74,7 +74,31 @@ def tahmin_oku(p: Path) -> dict:
         "model_odak": h["odak_dk"]["nokta"],
         "panel": d.get("panel") or {},
         "uyarilar": d.get("uyarilar") or [],
+        "dogruluk": dogruluk_notu(d),
     }
+
+
+def dogruluk_notu(d: dict) -> str | None:
+    """Odak tahmininin dürüst karnesi: model ile "son 7 günün ortalaması" tabanının zaman sıralı CV hatası (MAE, dk/gün).
+    Fark %5'ten azsa "başabaş"; son 15 gün ayrıca yazılır (yakın dönemde taban önde olabilir)."""
+    h = (d.get("hedefler") or {}).get("odak_dk") or {}
+    mae, m15 = h.get("mae") or {}, h.get("mae_son15") or {}
+    m, t = mae.get("model"), mae.get("son7")
+    if m is None or t is None or t <= 0:
+        return None
+    fark = (t - m) / t
+    hukum = ("başabaş" if abs(fark) < 0.05 else f"model %{fark * 100:.0f} daha iyi" if fark > 0
+             else f"taban %{-fark * 100:.0f} daha iyi")
+    ag = d.get("agirlik") or {}
+    yontem = ""
+    if ag:
+        yontem = (" Model zaman ağırlıklı (yarı ömür {:.0f} gün)." if (ag.get("secim") or {}).get("odak_dk") == "agirlikli"
+                  else " Model ağırlıksız (ağırlıklı koşu daha kötüydü).").format(ag.get("yari_omur_gun") or 21)
+    s15 = ""
+    if m15.get("model") is not None and m15.get("son7") is not None:
+        s15 = f" Son 15 günde model {m15['model']:.0f}, taban {m15['son7']:.0f} dk."
+    return (f"Dürüst not: odak tahmininin geçmiş hatası ortalama {m:.0f} dk/gün, \"son 7 günün ortalaması\" "
+            f"{t:.0f} dk/gün; {hukum}.{s15}{yontem}")
 
 
 def _tsv(p: Path) -> list[dict]:
@@ -442,6 +466,7 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
 <p class="sub">{e(best_line)}</p>
 <p class="lede">Tahmin donduruldu: {e(T['uretim'][:16].replace('T', ' '))} · {e(veri)} · sayfa 5 dakikada bir yenilenir</p>
 {"".join(f'<p class="lede"><span class="dot warn"></span>Tahmin eksik girdiyle: {e(u)}</p>' for u in T["uyarilar"])}
+{f'<p class="lede">{e(T["dogruluk"])}</p>' if T.get("dogruluk") else ""}
 </section>
 <section class="kpis">{k_html}</section>
 <section class="panel"><h2>Birikimli odak <span class="meta">dakika, saat saat</span></h2>

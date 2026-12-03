@@ -19,6 +19,7 @@ import html
 import json
 import os
 import random
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -46,9 +47,18 @@ ZIHIN = [("ogrenme", "Öğrenme + ders", ("ogrenme_dk", "ders_dk")), ("uretim", 
 # hedefe hizalı odak (/srv/cfv/hedefler.md taslağı, server-cfv 2026-12-04). Odak bloğu baskın kategorisine göre:
 #   PC'de doğrudan hedef işi olan kategoriler → o kova; agent/terminal/ai blokları → o günün prompt dikkat payıyla
 #   (zihin: öğrenme, ders, üretim, operasyon; review/bürokrasi/meta/kişisel hizasız) bölünür; diğerleri hizasız.
+#   Operasyon (server-cfv kararı 2026-12-03, Tuna değiştirebilir): Probot üretim operasyonu (baskı, stok, plaket, teslim)
+#   hizalı = hedef 3; sunucu/agent bakımı ve altyapı hedef dışı (meta). Ayrım prompt etiketinin AGENT KÖKÜYLE yapılır
+#   (zihin/.ara/etiketli.jsonl: yalnız gun, kova, kok, dk okunur; metin alanları okunmaz). Kökü ikisine de uymayan ya da
+#   etiket dosyası yoksa operasyon "yarı hizalı": ayrı çubuk, hizalı toplama KATILMAZ.
 HEDEF_KOVA = [("ogrenme", "Öğrenme", "#6a4ce2"), ("ders", "Ders", "#008a17"),
-              ("uretim", "Üretim (Probot, projeler)", "#257de0"), ("operasyon", "Operasyon (Probot yürütme)", "#84b9f3")]
+              ("uretim", "Üretim (Probot, projeler)", "#257de0"),
+              ("operasyon", "Probot operasyonu (baskı, stok, teslim)", "#84b9f3")]
 HIZASIZ_RENK, BILINMEZ_RENK = "#d9d9d4", "#ececea"
+YARI = ("yari", "Yarı hizalı (operasyon, ayrılamadı)")
+YARI_DOLGU = "repeating-linear-gradient(135deg,#84b9f3 0 3px,#fff 3px 6px)"     # HTML; SVG'de aynı desen <pattern>
+OPS_PROBOT = re.compile(r"^(probot|server-3dprinter|3dprinter|sticker|uretim|kitap)(\b|-|$)")
+OPS_ALTYAPI = re.compile(r"^(server-|blueprint|bp\b|bp-|bptest|worktrack|usage|gitea|tuck|op-main|dizin:|cfv|akis|phone$)")
 PC_HEDEF = {"is-probot": "uretim", "cad-3d": "uretim"}
 AGENT_BLOK = {"agent", "terminal", "ai"}
 ZIHIN_HIZA = {"ogrenme": ("ogrenme_dk",), "ders": ("ders_dk",), "uretim": ("uretim_dk",), "operasyon": ("operasyon_dk",)}
@@ -121,21 +131,55 @@ def zihin_oku(p: Path) -> dict[str, dict]:
     return out
 
 
-def zihin_paylari(p: Path) -> dict[str, dict[str, float]]:
-    """Gün → hedef kovası payı (prompt dikkat süresi içinde). Prompt yoksa gün yok."""
+def operasyon_bolumu(p: Path) -> dict[str, dict[str, float]]:
+    """Gün → OPERASYON prompt dakikasının agent köküne göre payları {probot, altyapi, belirsiz}.
+    Yalnız gun/kova/kok/dk alanları kullanılır; satırın geri kalanı (metin vb.) tutulmaz."""
     if not p.is_file():
         return {}
+    dk: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    with p.open(encoding="utf-8") as fh:
+        for satir in fh:
+            if '"OPERASYON"' not in satir:
+                continue
+            try:
+                r = json.loads(satir)
+            except ValueError:
+                continue
+            if r.get("kova") != "OPERASYON" or not r.get("gun"):
+                continue
+            kok, sure = str(r.get("kok") or ""), float(r.get("dk") or 0.0)
+            sinif = "probot" if OPS_PROBOT.match(kok) else "altyapi" if OPS_ALTYAPI.match(kok) else "belirsiz"
+            dk[r["gun"]][sinif] += sure
+    out = {}
+    for g, t in dk.items():
+        top = sum(t.values())
+        if top > 0:
+            out[g] = {k: t.get(k, 0.0) / top for k in ("probot", "altyapi", "belirsiz")}
+    return out
+
+
+def zihin_paylari(p: Path, ops: dict[str, dict[str, float]] | None = None) -> dict[str, dict[str, float]]:
+    """Gün → hedef kovası payı (prompt dikkat süresi içinde). Prompt yoksa gün yok.
+    Operasyon payı ops ile bölünür: probot → "operasyon" (hizalı), altyapı → pay dışı (hedef dışı), belirsiz → "yari".
+    O gün için bölüm yoksa operasyonun tamamı "yari"."""
+    if not p.is_file():
+        return {}
+    ops = ops or {}
     out = {}
     for r in gl._tsv(p):
         top = sum(_f(r.get(c)) or 0.0 for c in ZIHIN_TUM)
         if top <= 0:
             continue
-        out[r["tarih"]] = {k: sum(_f(r.get(c)) or 0.0 for c in cols) / top for k, cols in ZIHIN_HIZA.items()}
+        z = {k: sum(_f(r.get(c)) or 0.0 for c in cols) / top for k, cols in ZIHIN_HIZA.items()}
+        op, b = z.pop("operasyon"), ops.get(r["tarih"])
+        z["operasyon"], z["yari"] = (op * b["probot"], op * b["belirsiz"]) if b else (0.0, op)
+        out[r["tarih"]] = z
     return out
 
 
 def hizali_odak(bloklar: Path, paylar: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
-    """Gün → {kova: dk, 'hizasiz': dk, 'bilinmez': dk}. 'bilinmez' = o gün prompt kaydı olmayan agent odağı."""
+    """Gün → {kova: dk, 'yari': dk, 'hizasiz': dk, 'bilinmez': dk}. 'bilinmez' = o gün prompt kaydı olmayan agent odağı;
+    'yari' hizalı toplama katılmaz (çağıran HEDEF_KOVA anahtarlarını toplar)."""
     out: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for r in gl._tsv(bloklar) if bloklar.is_file() else []:
         if r.get("tur") != "tespit":
@@ -208,7 +252,7 @@ def son_tahmin(donmus: Path) -> dict | None:
     else:
         p = donmus.parent / "cv-odak_dk.tsv"
         err = gl.hatalar(p) if p.is_file() else []
-    return {"gun": d["hedef"], "nokta": nokta, "err": err} if err else None
+    return {"gun": d["hedef"], "nokta": nokta, "err": err, "not": gl.dogruluk_notu(d)} if err else None
 
 
 def yelpaze(gunler: dict[str, dict], son: str, model: dict | None, seed: int) -> list[dict]:
@@ -324,12 +368,16 @@ def svg_hizali(D: list[dict], W: int, Hh: int, fs: int, cls: str) -> str:
     L, R, T, B = fs * 3.2, 8, fs, fs * 2
     n = len(D)
     bw = (W - L - R) / n
-    sira = [(k, a, r) for k, a, r in HEDEF_KOVA] + [("hizasiz", "Hedef dışı odak", HIZASIZ_RENK),
+    sira = [(k, a, r) for k, a, r in HEDEF_KOVA] + [(YARI[0], YARI[1], f"url(#yari-{cls})"),
+                                                    ("hizasiz", "Hedef dışı odak", HIZASIZ_RENK),
                                                     ("bilinmez", "Prompt kaydı yok", BILINMEZ_RENK)]
     top = max([sum((d.get("hz") or {}).values()) for d in D] + [60.0])
     ih = Hh - T - B
     o = [f'<svg class="{cls}" viewBox="0 0 {W} {Hh}" role="img" aria-label="gün gün hedefe hizalı odak" '
          f'style="font-size:{fs}px">',
+         f'<defs><pattern id="yari-{cls}" width="6" height="6" patternUnits="userSpaceOnUse" '
+         f'patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/>'
+         f'<rect width="3" height="6" fill="#84b9f3"/></pattern></defs>',
          f'<line class="grid" x1="{L}" x2="{W - R}" y1="{T + ih:.1f}" y2="{T + ih:.1f}"/>',
          f'<line class="grid" x1="{L}" x2="{W - R}" y1="{T}" y2="{T}" stroke-dasharray="2 3"/>',
          f'<text class="axis" x="{L - 6}" y="{T + fs * .35:.1f}" text-anchor="end">{top:.0f}</text>',
@@ -489,12 +537,15 @@ son 7 gün: {ctx['zn7']} gün veri. Çizgi: son 7 günün temposu.</p></section>
                       f'yere gidiyor olabilir.</p>')
         bilesim = "".join(
             f'<li><i style="background:{r}"></i>{e(a)} <b class="nw">{h30[k]:.0f} dk</b></li>' for k, a, r in HEDEF_KOVA)
+        if h30.get("yari", 0) >= 1:
+            bilesim += (f'<li><i style="background:{YARI_DOLGU}"></i>{e(YARI[1])} '
+                        f'<b class="nw">{h30["yari"]:.0f} dk</b></li>')
         bilesim += (f'<li><i style="background:{HIZASIZ_RENK}"></i>Hedef dışı <b class="nw">{h30["hizasiz"]:.0f} dk</b></li>'
                     + (f'<li><i style="background:{BILINMEZ_RENK};outline:1px solid #d9d9d4"></i>Prompt kaydı yok '
                        f'<b class="nw">{h30["bilinmez"]:.0f} dk</b></li>' if h30["bilinmez"] >= 1 else ""))
         seg = "".join(f'<b style="width:{100 * h30[k] / tum(h30):.2f}%;background:{r}" title="{e(a)}"></b>'
-                      for k, a, r in HEDEF_KOVA + [("hizasiz", "Hedef dışı", HIZASIZ_RENK),
-                                                   ("bilinmez", "Prompt kaydı yok", BILINMEZ_RENK)] if h30[k] > 0)
+                      for k, a, r in HEDEF_KOVA + [(YARI[0], YARI[1], YARI_DOLGU), ("hizasiz", "Hedef dışı", HIZASIZ_RENK),
+                                                   ("bilinmez", "Prompt kaydı yok", BILINMEZ_RENK)] if h30.get(k, 0) > 0)
         gunler_hz = [d for d in ctx["gunler"]]
         hz_sec = f"""<section class="panel"><h2>Hedefe hizalı odak <span class="meta">son 30 gün, günlük ortalama</span></h2>
 <div class="yigin">{seg}</div>
@@ -502,8 +553,9 @@ son 7 gün: {ctx['zn7']} gün veri. Çizgi: son 7 günün temposu.</p></section>
 {isaret}
 <div class="chart">{svg_hizali(gunler_hz, 1000, 220, 13, 'genis')}{svg_hizali(gunler_hz, 400, 190, 11, 'dar')}</div>
 <p class="note">Bu tempoyla 1 yılda {_n(_sa(hiz(h30), 365))} saat hizalı odak. Eşleme: Probot/CAD pencereleri doğrudan üretim;
-agent ve terminal odağı o günün prompt dikkat payına göre öğrenme, ders, üretim ve operasyona bölünür; review, bürokrasi, meta
-ve diğer pencereler hedef dışı. Hedefler: /srv/cfv/hedefler.md (taslak).</p></section>"""
+agent ve terminal odağı o günün prompt dikkat payına göre öğrenme, ders, üretim ve operasyona bölünür; operasyon agent köküne
+göre ayrılır: Probot üretimi (baskı, stok, teslim) hizalı, sunucu/agent bakımı hedef dışı, ayrılamayan kısım "yarı hizalı" (toplama
+katılmaz). Review, bürokrasi, meta ve diğer pencereler hedef dışı. Hedefler: /srv/cfv/hedefler.md (taslak).</p></section>"""
         for k, a, _ in HEDEF_KOVA:
             tab.insert(-1, f"<tr><td>{e(a)} (hizalı odak)</td>" + "".join(f"<td>{_n(_sa(h30[k], u))}</td>" for u in UFUK)
                        + "".join(f"<td>{_n(_sa(h7[k], u))}</td>" for u in UFUK) + "</tr>")
@@ -542,6 +594,7 @@ haftalarda laptop kaydı yok{f" ya da çok seyrek ({ctx['h_atilan']} hafta çık
 {yelpaze_html(Y)}
 <p class="note">Her senaryo {SIM} kez 30 gün çekildi (bootstrap). "Dağılma 5 puan azalsa": dağıtıcıya giden aktif sürenin %5'i
 odağa geçer varsayımı, yani üst sınır.</p>
+{f'<p class="note"><span class="dot warn"></span> {e(ctx["model_not"])}</p>' if ctx.get("model_not") else ""}
 </section>
 {gun_sec}
 <section class="panel"><details><summary>Tablo: 30 / 90 / 365 gün</summary><div class="body tablo">{''.join(tab)}
@@ -571,11 +624,12 @@ def topla(bugun: dt.date, simdi: dt.datetime) -> dict:
         ctx["z7"], ctx["zn7"] = tempo(Z, zs, 7, zk)
         ctx["z30"], ctx["zn30"] = tempo(Z, zs, 30, zk)
     O = {d: v for d, v in odak_gunleri(wt / "gunluk.tsv").items() if d < bugun.isoformat()}
-    zp = zihin_paylari(_p("CFV_ZIHIN", "/srv/cfv/zihin") / "gunluk.tsv")
+    zdir = _p("CFV_ZIHIN", "/srv/cfv/zihin")
+    zp = zihin_paylari(zdir / "gunluk.tsv", operasyon_bolumu(_p("CFV_ZIHIN_ETIKET", str(zdir / ".ara" / "etiketli.jsonl"))))
     if zp:
         HZ = {d: v for d, v in hizali_odak(wt / "odak_bloklari.tsv", zp).items() if d < bugun.isoformat()}
         ctx["hizali"] = HZ
-        kovalar = [k for k, *_ in HEDEF_KOVA] + ["hizasiz", "bilinmez"]
+        kovalar = [k for k, *_ in HEDEF_KOVA] + [YARI[0], "hizasiz", "bilinmez"]
         for n in (7, 30):
             t, c = tempo(HZ, son, n, kovalar)
             ctx[f"hz{n}"], ctx[f"hzn{n}"] = t, c
@@ -584,6 +638,7 @@ def topla(bugun: dt.date, simdi: dt.datetime) -> dict:
         ctx["hz_onceki7"], _ = tempo(HZ, onceki_son, 7, kovalar)
     model = son_tahmin(_p("CFV_TAHMIN", "/srv/cfv/tahmin") / "donmus")
     ctx["yelpaze"] = yelpaze(O, son, model, seed=int(bugun.strftime("%Y%m%d")))
+    ctx["model_not"] = (model or {}).get("not")
     # gün gün (son 42 takvim günü)
     kp = _p("CFV_KONUM", "/srv/cfv/konum") / "gunler.tsv"
     yer = {r["tarih"]: r["karar"] for r in gl._tsv(kp)} if kp.is_file() else {}

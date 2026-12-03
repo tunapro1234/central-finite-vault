@@ -128,6 +128,44 @@ def test_sayfada_hizali_odak(ortam):
         f"tespit\t{(BUGUN - dt.timedelta(days=k)).isoformat()}\t09:00\t11:00\t120\t100\tagent" for k in range(1, 31)]
     (wt / "odak_bloklari.tsv").write_text("\n".join(rows) + "\n")
     html = gd.sayfa(gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ)))
-    # zihin fixture: öğrenme 10, ders 20, üretim 30, operasyon 5, review 15, meta 6 → hizalı 65/86
-    assert "Hedefe hizalı odak" in html and ">76<small>dk/gün" in html
-    assert GIZLI not in html
+    # zihin fixture: öğrenme 10, ders 20, üretim 30, operasyon 5, review 15, meta 6. Etiket dosyası yok → operasyon
+    # "yarı hizalı" (toplama katılmaz): hizalı 60/86 × 100 = 69.8
+    assert "Hedefe hizalı odak" in html and ">70<small>dk/gün" in html
+    assert "Yarı hizalı" in html and GIZLI not in html
+
+
+def test_operasyon_agent_kokuyle_bolunur(ortam):
+    wt = ortam / "data" / "processed" / "worktrack"
+    rows = ["tur\tgun\tbasla\tbitis\tsure_dk\taktif_dk\tbaskin"] + [
+        f"tespit\t{(BUGUN - dt.timedelta(days=k)).isoformat()}\t09:00\t11:00\t120\t100\tagent" for k in range(1, 31)]
+    (wt / "odak_bloklari.tsv").write_text("\n".join(rows) + "\n")
+    ara = ortam / "zihin" / ".ara"
+    ara.mkdir()
+    sat = []
+    for k in range(1, 31):
+        g = (BUGUN - dt.timedelta(days=k)).isoformat()
+        for kok, dk in (("probot", 3.0), ("server-main", 1.0), ("zaganos", 1.0)):     # probot %60, altyapı %20, belirsiz %20
+            sat.append(json.dumps({"gun": g, "kova": "OPERASYON", "kok": kok, "dk": dk, "metin": GIZLI}))
+        sat.append(json.dumps({"gun": g, "kova": "URETIM", "kok": "server-main", "dk": 9.0, "metin": GIZLI}))
+    (ara / "etiketli.jsonl").write_text("\n".join(sat) + "\n")
+    ctx = gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ))
+    h = ctx["hz30"]
+    # günlük 100 dk agent odağı; operasyon payı 5/86 → probot 0.6, belirsiz 0.2, altyapı 0.2 (hedef dışına)
+    assert h["operasyon"] == pytest.approx(100 * 5 / 86 * 0.6)
+    assert h["yari"] == pytest.approx(100 * 5 / 86 * 0.2)
+    assert h["hizasiz"] == pytest.approx(100 * (21 / 86 + 5 / 86 * 0.2))
+    html = gd.sayfa(ctx)
+    hiz = 100 * (60 + 3) / 86
+    assert f">{hiz:.0f}<small>dk/gün" in html and GIZLI not in html
+
+
+def test_model_durust_notu(ortam):
+    t = ortam / "tahmin" / "donmus"
+    (t / "2030-02-28.json").write_text(json.dumps({
+        "hedef": "2030-02-28", "hedefler": {"odak_dk": {"nokta": 240.0, "mae": {"model": 107.6, "son7": 108.2},
+                                                         "mae_son15": {"model": 77.6, "son7": 67.9}}},
+        "agirlik": {"yari_omur_gun": 21.0, "secim": {"odak_dk": "agirlikli"}},
+        "panel": {"cv_odak": [["x", 250.0, 240.0], ["y", 230.0, 240.0]]}}))
+    html = gd.sayfa(gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ)))
+    assert "Dürüst not" in html and "başabaş" in html and "108 dk/gün" in html
+    assert "Son 15 günde model 78, taban 68 dk" in html and "zaman ağırlıklı" in html

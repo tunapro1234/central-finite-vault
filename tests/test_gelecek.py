@@ -204,3 +204,13 @@ def test_birlestir_hedef_bazinda_secer():
     assert [d["hedefler"][h]["nokta"] for h in td.HEDEFLER] == [2, 1, 1]
     d, secim = td.birlestir(s((1, 10), (1, 10), (1, 0.1)), None)
     assert set(secim.values()) == {"duz"} and "agirlikli" not in d["agirlik"]["mae"]["odak_dk"]
+
+
+def test_dogruluk_notu():
+    from cfv_site import gelecek as g
+    d = {"hedefler": {"odak_dk": {"mae": {"model": 90.0, "son7": 120.0}}}}
+    assert "model %25 daha iyi" in g.dogruluk_notu(d)
+    d = {"hedefler": {"odak_dk": {"mae": {"model": 130.0, "son7": 100.0}}}, "agirlik": {"secim": {"odak_dk": "duz"}}}
+    n = g.dogruluk_notu(d)
+    assert "taban %30 daha iyi" in n and "ağırlıksız" in n
+    assert g.dogruluk_notu({"hedefler": {"odak_dk": {}}}) is None
