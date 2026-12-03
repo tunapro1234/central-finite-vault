@@ -55,7 +55,6 @@ def ortam(tmp_path, monkeypatch):
     monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("CFV_ZIHIN", str(z))
     monkeypatch.setenv("CFV_TAHMIN", str(tmp_path / "tahmin"))
-    monkeypatch.setenv("CFV_UYKU", str(tmp_path / "yok"))
     monkeypatch.setenv("CFV_KONUM", str(tmp_path / "yok"))
     return tmp_path
 
@@ -70,7 +69,22 @@ def test_tempo_ve_projeksiyon(ortam):
     html = gd.sayfa(ctx)
     assert "1 yılda 1.460 saat agent ve terminal, 365 saat video, agentlarla 182 saat öğrenme." in html
     assert GIZLI not in html and "<script" not in html
-    assert "Uyku" not in html and "uyku" not in html and "inir" not in html     # sağlık/ruh hali verisi statik sayfada yok
+    # sağlık/ruh hali verisi gizli linkli statik sayfada ASLA yok (uyku, kilo, kalori, sinir) — 'Gün gün' dahil
+    low = html.lower()
+    for yasak in ("uyku", "uyudu", "kilo", "kalori", "kcal", "protein", "sinir", "öfke"):
+        assert yasak not in low, yasak
+    gun_gun = html.split("Gün gün")[1].split("</section>")[0]
+    assert "Odak" in gun_gun and "sa<" not in gun_gun
+
+
+def test_saglik_kaynagi_okunmaz(ortam, monkeypatch):
+    """Uyku dosyası ortamda olsa bile gidis onu hiç okumaz (env adı da yok)."""
+    u = ortam / "uyku.tsv"
+    u.write_text("gece\tuyuma\tuyanma\tsüre_sa\n2030-02-27\t2030-02-27T23:00\t2030-02-28T07:00\t8.00\n")
+    monkeypatch.setenv("CFV_UYKU", str(u))
+    html = gd.sayfa(gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ)))
+    assert "uyku" not in html.lower() and "8 sa" not in html
+    assert "CFV_UYKU" not in Path(gd.__file__).read_text()
 
 
 def test_yelpaze_senaryolari(ortam):

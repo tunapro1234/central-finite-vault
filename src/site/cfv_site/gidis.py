@@ -304,16 +304,9 @@ def svg_gunler(D: list[dict], W: int, fs: int, cls: str) -> str:
             if v is None:
                 continue
             x = L + i * bw
-            tip = f'{gl._gun_ad(d["gun"])}: {v:.0f}' + (" dk" if key == "odak" else " sa" if key == "uyku" else "/10")
-            if key == "sinir":
-                cy = y0 + h - min(v, top) / top * h
-                o.append(f'<circle cx="{x + bw / 2:.1f}" cy="{cy:.1f}" r="{max(3.0, min(bw * .32, 4.5)):.1f}" '
-                         f'fill="#73736c" stroke="#fff" stroke-width="1.5"><title>{e(tip)}</title></circle>')
-                continue
+            tip = f'{gl._gun_ad(d["gun"])}: {v:.0f} dk · {d.get("yer") or "?"}'
             bh = max(min(v, top) / top * h, 1.0)
-            c = YER_RENK.get(d.get("yer") or "", "#c4c4bd") if key == "odak" else "#9dc8f7"
-            if key == "odak":
-                tip += f' · {d.get("yer") or "?"}'
+            c = YER_RENK.get(d.get("yer") or "", "#c4c4bd")
             o.append(f'<rect x="{x + 1:.1f}" y="{y0 + h - bh:.1f}" width="{max(bw - 2, 1):.1f}" height="{bh:.1f}" '
                      f'rx="{min(2, bw / 4):.1f}" fill="{c}"><title>{e(tip)}</title></rect>')
         y0 += h
