@@ -144,6 +144,37 @@ def test_lockout(tmp_path):
     assert a.login("8.8.8.8", PW)  # başka IP etkilenmez
 
 
+
+def test_unconfigured_auth_rejects_everything(tmp_path, monkeypatch):
+    st = tmp_path / "durum"
+    monkeypatch.setenv("CFV_SITE_STATE", str(st))  # varsayılan kök env'den gelsin, gerçek /var/lib'e değil
+    a = authmod.Auth()
+    assert a.root == st and not a.configured()
+    for pw in ("", " ", PW, "x" * 2000):
+        assert a.login("1.2.3.4", pw) is None
+    assert not a.pw_file.exists()  # giriş denemesi şifre koymaz (ilk gelen şifreyi belirlemez)
+    assert not a.locked("1.2.3.4")  # ayarlanmamışken deneme sayılmaz bile
+    st.mkdir()
+    for junk in ("", "\n", "   \n"):  # boş / yalnız boşluk özet dosyası = ayarlanmamış
+        a.pw_file.write_text(junk)
+        assert not a.configured()
+        assert a.login("1.2.3.4", "") is None and a.login("1.2.3.4", PW) is None
+
+
+def test_empty_password_never_matches(tmp_path, monkeypatch):
+    monkeypatch.setenv("CFV_SITE_STATE", str(tmp_path / "durum"))
+    assert not authmod.check_hash("", authmod.make_hash(""))
+    assert not authmod.check_hash(PW, "")
+    a = authmod.Auth()
+    a.set_password(PW)
+    assert a.login("1.2.3.4", "") is None
+    # dosyaya elle boş şifrenin özeti yazılmış olsa bile boş şifre girmez
+    a.pw_file.write_text(authmod.make_hash("") + "\n")
+    assert a.configured()
+    assert a.login("5.6.7.8", "") is None
+    assert a.login("5.6.7.8", PW) is None
+
+
 # ------------------------------------------------------------------ HTTP
 @pytest.fixture
 def server(store, tmp_path, monkeypatch):
@@ -193,6 +224,43 @@ def login(port, pw=PW, origin=None):
     origin = origin or f"http://127.0.0.1:{port}"
     return req(port, "POST", "/login", urlencode({"password": pw}),
                {"Origin": origin, "Content-Type": "application/x-www-form-urlencoded"})
+
+
+
+@pytest.fixture
+def bare_server(store, tmp_path, monkeypatch):
+    """Şifresi AYARLANMAMIŞ sunucu; durum dizini env ile geçici dizinde."""
+    monkeypatch.setenv("CFV_SITE_STATE", str(tmp_path / "bos-durum"))
+    app = App(store, authmod.Auth())
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = httpd.server_address[1]
+    app.origins = {f"http://127.0.0.1:{port}"}
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield port, app.auth
+    httpd.shutdown()
+
+
+def test_unconfigured_login_rejected_over_http(bare_server):
+    port, a = bare_server
+    assert req(port, "GET", "/login")[0].status == 503
+    for pw in (PW, "", "a" * 64):
+        r, data = login(port, pw=pw)
+        assert r.status == 503 and not r.getheader("Set-Cookie") and "Şifre ayarlanmamış".encode() in data, pw
+    # gövde hiç ayrıştırılmadan reddedilir: bozuk gövde de aynı 503
+    hdr = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/x-www-form-urlencoded"}
+    r, _ = req(port, "POST", "/login", b"\xff\xfe%%%password", hdr)
+    assert r.status == 503 and not r.getheader("Set-Cookie")
+    # HTTP'den şifre koyan bir yol yok (first-request-sets-password / setup ucu)
+    for path in ("/setup", "/set-password", "/api/password", "/api/setup", "/register", "/login/setup"):
+        r, _ = req(port, "POST", path, urlencode({"password": PW, "password2": PW}), hdr)
+        assert r.status in (401, 403, 404, 503), path
+    assert not a.pw_file.exists() and not a.configured()
+    assert req(port, "GET", "/api/meta", headers={"Cookie": f"{authmod.COOKIE}=uydurma"})[0].status == 401
+
+
+def test_empty_password_rejected_over_http(server):
+    r, _ = login(server, pw="")
+    assert r.status == 303 and r.getheader("Location").endswith("e=1") and not r.getheader("Set-Cookie")
 
 
 def test_login_flow(server):
