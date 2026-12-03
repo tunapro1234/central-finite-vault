@@ -1,0 +1,23 @@
+[Unit]
+Description=CFV: odak uyarısı (worktrack son 45 dk dağınıksa laptop-notify + server-cfv'ye kopya)
+Documentation=file:///srv/cfv/prod/src/cfv/odak_uyari.py
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+# Kaynak /srv/worktrack/data/tunarch/activity.jsonl (salt okunur). Durum data/processed/worktrack/odak-uyari.json.
+# Sessiz saat, saatte 1 / günde 5, boşta ve takvim kontrolü kodun içinde. Takvim gog-ro (salt-okur) ile okunur.
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+Environment=CFV_GOG=/srv/cfv/prod/src/gsync/gog-ro
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+# laptop-notify gönderen adı; bp msg servis imzası, hedef server-cfv
+Environment=BP_AGENT=cfv-odak-uyari
+Environment=BP_OWNER=server-cfv
+UMask=0077
+# gog anahtarlık şifresi kabukta yüklenir (bkz. cfv-gcal-sync.service); içerik hiçbir yere yazılmaz
+ExecStart=/bin/sh -c '. /root/.config/gogcli/keyring-pass.env && exec /root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.odak_uyari'
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3min

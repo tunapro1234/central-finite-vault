@@ -1,0 +1,10 @@
+[Unit]
+Description=CFV: odak uyarısı, 5 dk'da bir (23:30–06:30 kod içinde sessiz)
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=false
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target
