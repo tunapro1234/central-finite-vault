@@ -50,6 +50,12 @@ def ortam(tmp_path, monkeypatch):
         {"tip": "tarti", "tarih": "2030-02-28", "kg": 9999, "kosul": "standart"},       # aykırı: atılır
     ])
     u = _uyku(tmp_path / "uyku.tsv")
+    z = tmp_path / "zihin.tsv"
+    z.write_text("# synthetic=1\ntarih\ttemalar\tag_sinir\tag_sinir_sebep\tin_sinir\tin_sinir_baglam\n"
+                 f"2030-02-27\t{GIZLI}\t3.0\t{GIZLI}\t1.0\t{GIZLI}\n"
+                 f"2030-02-28\t{GIZLI}\t5.0\t{GIZLI}\t\t{GIZLI}\n"
+                 f"2030-02-26\t{GIZLI}\t42\t{GIZLI}\tx\t{GIZLI}\n", encoding="utf-8")   # aralık dışı / sayı değil: atılır
+    monkeypatch.setenv("CFV_SITE_ZIHIN", str(z))
     monkeypatch.setenv("CFV_SITE_DIET", str(d))
     monkeypatch.setenv("CFV_SITE_UYKU", str(u))
     return tmp_path
@@ -81,7 +87,7 @@ def test_sayfa_serbest_metin_yok(ortam):
     html = sg.sayfa(sg.topla(BUGUN, 90, sentetik_sart=True))
     assert GIZLI not in html and "öğle" not in html and "<script" not in html and " style=" not in html
     assert "kahve öncesi" in html and "79,6" in html and "örnek veri" in html
-    assert html.count('class="grafik genis"') == html.count('class="grafik dar"') == 4   # kilo, kalori, protein, uyku
+    assert html.count('class="grafik genis"') == html.count('class="grafik dar"') == 5   # kilo, kalori, protein, uyku, sinir
 
 
 def test_sentetik_isareti_yoksa_reddeder(ortam, monkeypatch):
@@ -110,3 +116,48 @@ def test_sentetik_uretici(tmp_path, monkeypatch):
     ctx = sg.topla(BUGUN, 90, sentetik_sart=True)
     assert ctx["kilo"] and ctx["kalori"] and ctx["uyku"]
     assert {"kahve_oncesi", "standart"} <= {r["kosul"] for r in ctx["kilo"]}
+
+
+def test_sinir_skoru(ortam):
+    ctx = sg.topla(BUGUN, 90, sentetik_sart=True)
+    assert [(r["tarih"], r["ag"], r["in"]) for r in ctx["ruh"]] == [("2030-02-27", 3.0, 1.0), ("2030-02-28", 5.0, None)]
+    assert ctx["kpi"]["sinir"]["ag"] == pytest.approx(4.0) and ctx["kpi"]["sinir"]["in"] == pytest.approx(1.0)
+    html = sg.sayfa(ctx)
+    assert "Sinir skoru" in html and GIZLI not in html
+
+
+def test_sinir_sentetik_sarti(ortam, monkeypatch):
+    (ortam / "z-gercek.tsv").write_text("tarih\tag_sinir\n2030-02-27\t3\n")
+    monkeypatch.setenv("CFV_SITE_ZIHIN", str(ortam / "z-gercek.tsv"))
+    with pytest.raises(NotSynthetic):
+        sg.topla(BUGUN, 90, sentetik_sart=True)
+
+
+def test_agirlikli_yuzdelik():
+    assert sg._agirlikli_yuzdelik([1, 2, 3], [1, 1, 1], (0.5,)) == [2]
+    # yakın gün (ağırlık büyük) medyanı kendine çeker
+    assert sg._agirlikli_yuzdelik([5, 9], [1, 9], (0.5,))[0] > 7
+
+
+def test_uyku_tahmini_ve_geri_test():
+    bas = dt.date(2030, 1, 1)
+    rs = [{"gece": (bas + dt.timedelta(days=i)).isoformat(),
+           "uyuma": f"{(bas + dt.timedelta(days=i + 1)).isoformat()}T0{i % 2}:00", "uyanma": "x",
+           "sure_sa": 6.0 if i < 40 else 8.0, "guven": "orta"} for i in range(60)]
+    t = sg.uyku_tahmini(rs, bas + dt.timedelta(days=60))
+    assert t["gece"] == "2030-03-02" and t["n"] == 60
+    assert t["sure"][0] <= t["sure"][1] <= t["sure"][2]
+    assert t["sure"][1] > 7.0                      # son 20 gece 8 sa: yarı ömür 21 gün → medyan 8'e yakın
+    assert "00:00" <= t["yatis"][1] <= "01:00"      # 00:00/01:00 yatışlar: gece yarısını aşan medyan (18:00 tabanı)
+    assert t["n_test"] == 30 and t["mae"] is not None and t["mae_son7"] is not None
+    assert sg.uyku_tahmini(rs, bas + dt.timedelta(days=90)) is None      # bayat veri: tahmin yok
+
+
+def test_sayfada_uyku_tahmini(tmp_path, monkeypatch):
+    sg.sentetik_uret(tmp_path / "s", seed=4, bugun=BUGUN)
+    for env, ad in (("CFV_SITE_DIET", "diet.jsonl"), ("CFV_SITE_UYKU", "uyku.tsv"), ("CFV_SITE_ZIHIN", "zihin.tsv")):
+        monkeypatch.setenv(env, str(tmp_path / "s" / ad))
+    ctx = sg.topla(BUGUN, 30, sentetik_sart=True)
+    html = sg.sayfa(ctx)
+    assert ctx["tahmin"] and ctx["tahmin"]["gece"] == BUGUN.isoformat()     # seed 4: son gece dün
+    assert "gecesi tahmini" in html and 'class="tahmin"' in html and ctx["d1"] == BUGUN

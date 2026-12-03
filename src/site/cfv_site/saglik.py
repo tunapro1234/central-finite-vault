@@ -4,13 +4,16 @@ gizli linkli statik sayfalara (gelecek/gidis) sağlık verisi KONMAZ (server-cfv
 Kaynaklar (salt okunur, yalnız okunur):
     CFV_SITE_DIET  diet.jsonl  (gerçeği /mnt/depo1/cfv/diet/diet.jsonl, cfv-diet yazar)
     CFV_SITE_UYKU  uyku.tsv    (gerçeği /srv/cfv/uyku/uyku.tsv)
+    CFV_SITE_ZIHIN zihin.tsv   (gerçeği /srv/cfv/zihin/gunluk.tsv; YALNIZ tarih, ag_sinir, in_sinir sütunları okunur)
 Varsayılan: <CFV_DATA>/processed/saglik/{diet.jsonl,uyku.tsv}; serviste CFV_DATA=mock-data → sentetik.
 
 CFV_SITE_REQUIRE_SYNTHETIC=1 iken dosyanın İÇİNDE sentetik işareti yoksa NotSynthetic (503) — gerçek dosyaya
 yol çevrilse bile sunulmaz: diet.jsonl'de {"tip": "meta", "synthetic": true} satırı, uyku.tsv'de ilk satır
-"# synthetic=1". Gerçek veriye geçiş Tuna onayı + şifre ister.
+"# synthetic=1" (zihin.tsv de aynı). Gerçek veriye geçiş Tuna onayı + şifre ister.
 
-Serbest metin alanları (yiyecek, not, kilo_not, ogun) hiç okunmaz/basılmaz; yalnız tarih, sayı ve koşul kodu.
+Serbest metin alanları (yiyecek, not, kilo_not, ogun, ag_sinir_sebep, in_sinir_baglam, temalar) hiç okunmaz/basılmaz; yalnız tarih, sayı ve koşul kodu.
+Uyku tahmini: sonraki gece için zaman ağırlıklı (yarı ömür 21 gün, gelecek paneliyle aynı) medyan ve p10–p90;
+geçmiş 30 gecede geri test (yalnız o geceden önceki veriyle) ve son-7-gece ortalamasıyla kıyas sayfada yazar.
 kilo_kosul: "kahve_oncesi" ölçümleri ≈ +1.4 kg okur (server-cfv); grafikte ham ve düzeltilmiş (−1.4) ayrı gösterilir.
 
     python -m cfv_site.saglik sentetik <dizin> [--seed 7] [--bugun YYYY-AA-GG]   # sentetik örnek veri üretir
@@ -31,6 +34,7 @@ from cfv import db
 from cfv.timeutil import DEFAULT_TZ
 from cfv_site.data import NotSynthetic
 
+YARI_OMUR = 21.0                                   # gün; tahmin_dondur ile aynı
 KAHVE_FARK = 1.4                                   # kahve_oncesi − standart, kg (server-cfv)
 KOSULLAR = ("standart", "kahve_oncesi", "tahmin", "bilinmiyor")
 KOSUL_AD = {"standart": "standart", "kahve_oncesi": "kahve öncesi", "tahmin": "tahmin", "bilinmiyor": "koşul yok"}
@@ -103,6 +107,38 @@ def diet_oku(p: Path, sentetik_sart: bool) -> dict:
     return out
 
 
+def _tsv(p: Path, sentetik_sart: bool) -> tuple[list[str], list[list[str]]]:
+    if not p.is_file():
+        return [], []
+    satirlar = p.read_text(encoding="utf-8").splitlines()
+    sentetik = bool(satirlar) and satirlar[0].replace(" ", "") == "#synthetic=1"
+    if sentetik_sart and not sentetik:
+        raise NotSynthetic(str(p))
+    satirlar = [s for s in satirlar if not s.startswith("#")]
+    if not satirlar:
+        return [], []
+    return satirlar[0].split("\t"), [s.split("\t") for s in satirlar[1:]]
+
+
+def ruh_oku(p: Path, sentetik_sart: bool) -> list[dict]:
+    """→ [{tarih, ag, in}] sinir skorları 0–10 (agentlara / insanlara). Yalnız bu üç sütun okunur."""
+    bas, rs = _tsv(p, sentetik_sart)
+    if "tarih" not in bas:
+        return []
+    it = bas.index("tarih")
+    ia, ii = (bas.index(k) if k in bas else None for k in ("ag_sinir", "in_sinir"))
+    out = []
+    for c in rs:
+        t = _tarih(c[it]) if len(c) > it else None
+        if not t:
+            continue
+        a, i = (_sayi(c[j]) if j is not None and len(c) > j and c[j] != "" else None for j in (ia, ii))
+        a, i = (v if v is not None and 0 <= v <= 10 else None for v in (a, i))
+        if a is not None or i is not None:
+            out.append({"tarih": t, "ag": a, "in": i})
+    return sorted(out, key=lambda r: r["tarih"])
+
+
 def uyku_oku(p: Path, sentetik_sart: bool) -> list[dict]:
     """→ [{gece, uyuma, uyanma, sure_sa, guven}]; uyuma/uyanma 'YYYY-AA-GGTHH:MM'."""
     if not p.is_file():
@@ -160,6 +196,67 @@ def ort_saat(saatler: list[str], kayma: int) -> str | None:
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
+def _agirlikli_yuzdelik(degerler: list[float], agirlik: list[float], qs=(0.1, 0.5, 0.9)) -> list[float]:
+    """Ağırlıklı yüzdelik (kümülatif ağırlığın orta noktasında doğrusal ara değer)."""
+    ikili = sorted(zip(degerler, agirlik))
+    top = sum(w for _, w in ikili)
+    noktalar, kum = [], 0.0
+    for v, w in ikili:
+        noktalar.append(((kum + w / 2) / top, v))
+        kum += w
+    out = []
+    for q in qs:
+        if q <= noktalar[0][0]:
+            out.append(noktalar[0][1])
+        elif q >= noktalar[-1][0]:
+            out.append(noktalar[-1][1])
+        else:
+            for (p0, v0), (p1, v1) in zip(noktalar, noktalar[1:]):
+                if p0 <= q <= p1:
+                    out.append(v0 + (v1 - v0) * (q - p0) / (p1 - p0) if p1 > p0 else v0)
+                    break
+    return out
+
+
+def _tahmin_gece(gecmis: list[dict], hedef: dt.date, pencere: int = 120):
+    """hedef geceden ÖNCEKİ son `pencere` gün → (süre p10/p50/p90, yatış dk p10/p50/p90 [18:00 tabanlı], n)."""
+    rs = [r for r in gecmis if hedef - dt.timedelta(days=pencere) <= dt.date.fromisoformat(r["gece"]) < hedef]
+    if len(rs) < 7:
+        return None
+    w = [0.5 ** ((hedef - dt.date.fromisoformat(r["gece"])).days / YARI_OMUR) for r in rs]
+    sure = _agirlikli_yuzdelik([r["sure_sa"] for r in rs], w)
+    yat = [((_saat_dk(r["uyuma"]) or 0) - 18 * 60) % 1440 for r in rs]
+    return sure, _agirlikli_yuzdelik(yat, w), len(rs)
+
+
+def _dk_saat(dk_18: float) -> str:
+    m = round(dk_18 + 18 * 60) % 1440
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def uyku_tahmini(uyku: list[dict], bugun: dt.date) -> dict | None:
+    """Sonraki gece için tahmin + geçmiş 30 gecede geri test (ağırlıklı medyan vs son 7 gece ortalaması, MAE sa)."""
+    if not uyku:
+        return None
+    hedef = dt.date.fromisoformat(uyku[-1]["gece"]) + dt.timedelta(days=1)
+    if hedef < bugun - dt.timedelta(days=2):          # veri bayat: tahmin gösterme
+        return None
+    t = _tahmin_gece(uyku, hedef)
+    if not t:
+        return None
+    (s10, s50, s90), (y10, y50, y90), n = t
+    hata_m, hata_7 = [], []
+    for r in uyku[-30:]:
+        g = dt.date.fromisoformat(r["gece"])
+        tt = _tahmin_gece(uyku, g)
+        once = [x["sure_sa"] for x in uyku if dt.date.fromisoformat(x["gece"]) < g][-7:]
+        if tt and len(once) == 7:
+            hata_m.append(abs(tt[0][1] - r["sure_sa"]))
+            hata_7.append(abs(sum(once) / 7 - r["sure_sa"]))
+    return {"gece": hedef.isoformat(), "sure": (s10, s50, s90), "yatis": tuple(map(_dk_saat, (y10, y50, y90))),
+            "n": n, "mae": _ort(hata_m), "mae_son7": _ort(hata_7), "n_test": len(hata_m)}
+
+
 def topla(bugun: dt.date | None = None, gun: int = 90, sentetik_sart: bool | None = None) -> dict:
     bugun = bugun or dt.datetime.now(DEFAULT_TZ).date()
     if sentetik_sart is None:
@@ -168,9 +265,11 @@ def topla(bugun: dt.date | None = None, gun: int = 90, sentetik_sart: bool | Non
     d0 = (bugun - dt.timedelta(days=gun)).isoformat()
     diet = diet_oku(kaynak("CFV_SITE_DIET", "diet.jsonl"), sentetik_sart)
     uyku = uyku_oku(kaynak("CFV_SITE_UYKU", "uyku.tsv"), sentetik_sart)
+    ruh = ruh_oku(kaynak("CFV_SITE_ZIHIN", "zihin.tsv"), sentetik_sart)
     kilo = [r for r in diet["kilo"] if r["tarih"] >= d0]
     kal = [r for r in diet["gun"] if r["tarih"] >= d0]
     uy = [r for r in uyku if r["gece"] >= d0]
+    rh = [r for r in ruh if r["tarih"] >= d0]
     d7, d30 = ((bugun - dt.timedelta(days=k)).isoformat() for k in (7, 30))
 
     kpi = {}
@@ -192,11 +291,16 @@ def topla(bugun: dt.date | None = None, gun: int = 90, sentetik_sart: bool | Non
     u30 = [r for r in uyku if r["gece"] >= d30]
     if u30:
         kpi.setdefault("uyku", {})["sure30"] = _ort(r["sure_sa"] for r in u30)
-    ilk = [r[0]["tarih"] for r in (kilo, kal) if r] + ([uy[0]["gece"]] if uy else [])
+    r7 = [r for r in ruh if r["tarih"] >= d7]
+    if r7:
+        kpi["sinir"] = {"ag": _ort(r["ag"] for r in r7), "in": _ort(r["in"] for r in r7), "n": len(r7)}
+    tahmin = uyku_tahmini(uyku, bugun)
+    ilk = [r[0]["tarih"] for r in (kilo, kal, rh) if r] + ([uy[0]["gece"]] if uy else [])
     eksen0 = max(dt.date.fromisoformat(d0), dt.date.fromisoformat(min(ilk)) - dt.timedelta(days=1)) if ilk \
         else dt.date.fromisoformat(d0)                  # boş sol alan olmasın; grafikler ortak başlangıçla hizalı
-    return {"bugun": bugun, "gun": gun, "d0": eksen0, "kilo": kilo, "kalori": kal,
-            "uyku": uy, "kpi": kpi, "sentetik": sentetik_sart}
+    d1 = max(bugun, dt.date.fromisoformat(tahmin["gece"])) if tahmin else bugun
+    return {"bugun": bugun, "gun": gun, "d0": eksen0, "d1": d1, "kilo": kilo, "kalori": kal,
+            "uyku": uy, "ruh": rh, "tahmin": tahmin, "kpi": kpi, "sentetik": sentetik_sart}
 
 
 # ------------------------------------------------------------------ çizim
@@ -218,7 +322,7 @@ def _e(s) -> str:
     return html.escape(str(s), quote=True)
 
 
-H, SOL, SAG, UST, ALT = 220, 44, 10, 10, 24
+H, SOL, SAG, UST, ALT = 220, 44, 14, 10, 24
 GENIS, DAR = 720, 380
 
 
@@ -289,7 +393,7 @@ def svg_kilo(ctx: dict, w: int = GENIS) -> str:
     vals = [r["kg"] for r in rs] + [duzelt(r) for r in rs]
     lo, hi = min(vals), max(vals)
     pay = max(0.4, (hi - lo) * 0.12)
-    e = Eksen(ctx["d0"], ctx["bugun"], lo - pay, hi + pay, w)
+    e = Eksen(ctx["d0"], ctx["d1"], lo - pay, hi + pay, w)
     ic = [_izgara(e, _adimlar(e.y0, e.y1), lambda v: _ond(v, 0 if v == int(v) else 1))]
     cizgi = [(e.x(r["tarih"]), e.y(duzelt(r))) for r in rs if r["kosul"] != "tahmin"]
     if len(cizgi) > 1:
@@ -317,7 +421,7 @@ def svg_cubuklar(ctx: dict, satirlar: list[dict], anahtar: str, tarih: str, ref:
     if not rs:
         return ""
     ust = max([ust_min] + [r[anahtar] for r in rs] + [r.get("bakim_kcal") or 0 for r in rs if anahtar == "kcal"])
-    e = Eksen(ctx["d0"], ctx["bugun"], 0, ust * 1.08, w)
+    e = Eksen(ctx["d0"], ctx["d1"], 0, ust * 1.08, w)
     gw = e.gun_genislik()
     bw = max(1.0, gw - (2 if gw > 4 else 0.5))
     taban = e.y(0)
@@ -331,10 +435,38 @@ def svg_cubuklar(ctx: dict, satirlar: list[dict], anahtar: str, tarih: str, ref:
         if anahtar == "kcal" and r.get("bakim_kcal"):
             yb = e.y(r["bakim_kcal"])
             ic.append(f'<line class="bakim" x1="{x - 1:.1f}" x2="{x + bw + 1:.1f}" y1="{yb:.1f}" y2="{yb:.1f}"/>')
+    t = ctx.get("tahmin") if anahtar == "sure_sa" else None
+    if t:                                           # sonraki gece: p10–p90 bıyık + medyan halkası
+        x = e.x(t["gece"])
+        y10, y50, y90 = (e.y(v) for v in t["sure"])
+        bas = (f'{_gun_ad(t["gece"])} gecesi tahmini: {_ond(t["sure"][1])} sa '
+               f'(%80 aralık {_ond(t["sure"][0])}–{_ond(t["sure"][2])}), yatış ~{t["yatis"][1]}')
+        ic.append(f'<g class="tahmin"><title>{_e(bas)}</title>'
+                  f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{y90:.1f}" y2="{y10:.1f}"/>'
+                  f'<line x1="{x - 4:.1f}" x2="{x + 4:.1f}" y1="{y90:.1f}" y2="{y90:.1f}"/>'
+                  f'<line x1="{x - 4:.1f}" x2="{x + 4:.1f}" y1="{y10:.1f}" y2="{y10:.1f}"/>'
+                  f'<circle cx="{x:.1f}" cy="{y50:.1f}" r="4.5"/></g>')
     if ref is not None:
         y = e.y(ref)
         ic.append(f'<line class="ref" x1="{SOL}" x2="{w - SAG}" y1="{y:.1f}" y2="{y:.1f}"><title>{_e(ref_ad)}</title></line>')
     return _svg("".join(ic), etiket, w)
+
+
+def svg_sinir(ctx: dict, w: int = GENIS) -> str:
+    rs = ctx["ruh"]
+    if not rs:
+        return ""
+    e = Eksen(ctx["d0"], ctx["d1"], 0, 10, w)
+    ic = [_izgara(e, [0, 2.5, 5, 7.5, 10], lambda v: _ond(v, 0 if v == int(v) else 1))]
+    for k, sinif, ad in (("in", "sinir-in", "insanlara"), ("ag", "sinir-ag", "agentlara")):
+        pts = [(e.x(r["tarih"]), e.y(r[k]), r) for r in rs if r[k] is not None]
+        if len(pts) > 1:
+            ic.append(f'<polyline class="{sinif}-cizgi" points="'
+                      + " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in pts) + '"/>')
+        for x, y, r in pts:
+            ic.append(f'<circle class="{sinif}" cx="{x:.1f}" cy="{y:.1f}" r="3.5">'
+                      f'<title>{_gun_ad(r["tarih"])} · {ad}: {_ond(r[k])}/10</title></circle>')
+    return _svg("".join(ic), "Sinir skoru, 0–10", w)
 
 
 def _kpi(deger: str, birim: str, ad: str, alt: str = "") -> str:
@@ -399,8 +531,27 @@ def sayfa(ctx: dict) -> str:
                                 f'({r["uyuma"][11:]}–{r["uyanma"][11:]}, güven {r["guven"]})',
                       "Gece uyku süresi", ust_min=9, ref_ad="7 saat")
     if uy:
-        bolum.append('<section><h2>Uyku</h2>' + _gosterge(("i-cubuk", "süre, sa"), ("i-soluk", "düşük güven"), ("i-ref", "7 sa"))
-                     + uy + "</section>")
+        t, tnot = ctx["tahmin"], ""
+        if t:
+            tnot = (f'<p class="not"><b>{_gun_ad(t["gece"])} gecesi tahmini {_ond(t["sure"][1])} sa</b> '
+                    f'(%80 aralık {_ond(t["sure"][0])}–{_ond(t["sure"][2])}), yatış ~{t["yatis"][1]} '
+                    f'({t["yatis"][0]}–{t["yatis"][2]}). Son {t["n"]} gece, yakın geceler ağır basar.')
+            if t["n_test"]:
+                tnot += (f' Geçmiş {t["n_test"]} gecede ortalama hata {_ond(t["mae"])} sa; '
+                         f'"son 7 gece ortalaması" {_ond(t["mae_son7"])} sa.')
+            tnot += "</p>"
+        bolum.append('<section><h2>Uyku</h2>' + tnot
+                     + _gosterge(("i-cubuk", "süre, sa"), ("i-soluk", "düşük güven"), ("i-ref", "7 sa"))
+                     + (_gosterge(("i-tahmin-uyku", "tahmin, %80 aralık")) if t else "") + uy + "</section>")
+    sn = iki(svg_sinir, ctx)
+    if sn:
+        ks = ctx["kpi"].get("sinir", {})
+        ozet = " · ".join(p for p in (
+            f"agentlara {_ond(ks['ag'])}" if ks.get("ag") is not None else "",
+            f"insanlara {_ond(ks['in'])}" if ks.get("in") is not None else "") if p)
+        bolum.append('<section><h2>Sinir skoru</h2>'
+                     + (f'<p class="not">Son {ks["n"]} gün ortalaması: {ozet} (0 sakin, 10 çok sinirli).</p>' if ozet else "")
+                     + _gosterge(("i-duz", "agentlara"), ("i-kahve", "insanlara")) + sn + "</section>")
     if not bolum:
         bolum.append('<section><p class="not">Bu aralıkta sağlık verisi yok.</p></section>')
     etiket = '<span class="tag">örnek veri</span>' if ctx["sentetik"] else ""
@@ -410,12 +561,12 @@ def sayfa(ctx: dict) -> str:
 <header class="ust"><a class="marka" href="/">CFV</a><span class="bas">Sağlık</span>{etiket}
 <nav class="aralik" aria-label="Aralık">{araliklar}</nav></header>
 <main><div class="kpis">{"".join(kpis)}</div>{"".join(bolum)}
-<p class="not dip">Yalnız sayı ve koşul kodu; yemek adı ve notlar gösterilmez.</p></main></body></html>"""
+<p class="not dip">Yalnız sayı ve koşul kodu; yemek adı, notlar ve mesaj metinleri gösterilmez.</p></main></body></html>"""
 
 
 # ------------------------------------------------------------------ sentetik örnek veri
 def sentetik_uret(dizin: Path, seed: int = 7, bugun: dt.date | None = None, gun: int = 120) -> None:
-    """Gerçek veriyle ilgisi olmayan, rastgele örnek diet.jsonl + uyku.tsv (içlerinde sentetik işareti)."""
+    """Gerçek veriyle ilgisi olmayan, rastgele örnek diet.jsonl + uyku.tsv + zihin.tsv (içlerinde sentetik işareti)."""
     rng = random.Random(seed)
     bugun = bugun or dt.datetime.now(DEFAULT_TZ).date()
     dizin.mkdir(parents=True, exist_ok=True)
@@ -442,6 +593,14 @@ def sentetik_uret(dizin: Path, seed: int = 7, bugun: dt.date | None = None, gun:
             kalk = yat + dt.timedelta(hours=sure)
             uyku.append(f"{d.isoformat()}\t{yat:%Y-%m-%dT%H:%M}\t{kalk:%Y-%m-%dT%H:%M}\t{sure:.2f}\twa\twa\t"
                         + rng.choices(["orta", "düşük", "yüksek"], [6, 3, 1])[0])
+    zihin = ["# synthetic=1", "tarih\ttemalar\tag_sinir\tag_sinir_sebep\tin_sinir\tin_sinir_baglam"]
+    for i in range(gun, 0, -1):
+        d = bugun - dt.timedelta(days=i)
+        if rng.random() < 0.85:
+            ag = min(10.0, max(0.0, rng.gauss(2.5, 1.6)))
+            ins = "" if rng.random() < 0.3 else f"{min(10.0, max(0.0, rng.gauss(1.0, 1.0))):.1f}"
+            zihin.append(f"{d.isoformat()}\t\t{ag:.1f}\t\t{ins}\t")
+    (dizin / "zihin.tsv").write_text("\n".join(zihin) + "\n", encoding="utf-8")
     (dizin / "diet.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in diet), encoding="utf-8")
     (dizin / "uyku.tsv").write_text("\n".join(uyku) + "\n", encoding="utf-8")
 

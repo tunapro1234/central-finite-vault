@@ -72,3 +72,11 @@ summary { color: var(--muted); cursor: pointer; }
 table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; }
+.tahmin line { stroke: var(--text); stroke-width: 2; }
+.tahmin circle { fill: var(--bg); stroke: var(--text); stroke-width: 2; }
+.gosterge i.i-tahmin-uyku { background: var(--bg); border: 2px solid var(--text); }
+.sinir-ag { fill: var(--accent); stroke: var(--bg); stroke-width: 1.5; }
+.sinir-in { fill: var(--kahve); stroke: var(--bg); stroke-width: 1.5; }
+.sinir-ag-cizgi { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; opacity: .55; }
+.sinir-in-cizgi { fill: none; stroke: var(--kahve); stroke-width: 2; stroke-linejoin: round; opacity: .55; }
+.not b { color: var(--text); font-weight: 600; }
