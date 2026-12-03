@@ -75,6 +75,8 @@ Durum anahtarı: ⬜ bekleniyor · 🟨 kısmi/sürüyor · 🟩 ham veri hazır
 - **`extract-*/` yedekteki dosyalara HARDLINK'tir.** Bir dosyaya yazmak yedeği de bozar →
   SQLite'lar yalnızca `file:...?mode=ro&immutable=1` URI'si ile açılır; WAL/journal oluşturulmaz.
 - YouTube ve BeReal uygulama önbellekleri yedekte var ama tam geçmiş değil → Takeout / GDPR şart.
+- **Zepp saat dilimi:** saatin dakikaları saatin yerel gününe göre; varsayılan Europe/Istanbul. Yurt dışı dönemleri
+  `data/config/zepp-tz.json` (git dışı, 600; `[{"from","to","tz"}]`, uçlar dahil, uyanılan güne göre) ile verilir; `cfv.sources.zepp@2`.
 
 ## Güncelleme kaydı
 
