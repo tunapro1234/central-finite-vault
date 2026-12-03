@@ -7,8 +7,14 @@ Sıra (hiçbir paylaşılan dosyanın üstüne yazılmaz; ara çıktılar --cali
   2. model.py   (/srv/cfv/tahmin, kendi venv) iki kez: ağırlıksız (<calisma>/tahmin-duz) ve zaman ağırlıklı
                 (<calisma>/tahmin-agirlikli; sample_weight = 0.5 ** (gün_farkı / 21), Tuna isteği 2026-12-04).
                 VERIM/PROFIL → 1. adımın çıktısı. Her hedef için CV MAE'si düşük olan koşunun tahmini seçilir.
-  3. sonuc + panel ekleri → donmus/<gün>.json, O_EXCL ile (dosya varsa DOKUNMAZ), salt okunur (0400).
-Panel ekleri, donmuş dosyayı kendi kendine yeter kılar: CV hataları, geçmiş günlerin odak toplamı, saat profili.
+  3. BİRİNCİL tahmin = son 7 geçerli günün ortalaması (yoksa dün, o da yoksa son gözlem); aralık son7'nin zaman
+     sıralı CV kalıntılarından. LightGBM (ağırlıksız + ağırlıklı) aynı dosyaya "golge" olarak yazılır. Gece deneyi
+     (2026-12-03, deney/sonuc/tablolar.txt): hiçbir sabah modeli son7'yi anlamlı geçmedi, LightGBM dağılmada
+     anlamlı kötü. Geçiş ölçütü (hedef başına): son ≤ GECIS_GUN CV gününde eşleştirilmiş fark |model| − |son7|'nin
+     %95 blok-bootstrap aralığının üst sınırı < 0 VE en az GECIS_GUN gün → o hedefte birincil LightGBM olur.
+  4. sonuc + panel ekleri → donmus/<gün>.json, O_EXCL ile (dosya varsa DOKUNMAZ), salt okunur (0400).
+Panel ekleri, donmuş dosyayı kendi kendine yeter kılar: birincilin CV hataları, geçmiş günlerin odak toplamı,
+saat profili.
 Bu gece için misafir bloğu varsayılmaz ("misafir_blok": null). Hedef günün yeri model.py'de EV varsayılır.
 """
 from __future__ import annotations
@@ -16,7 +22,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -24,9 +32,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Europe/Istanbul")
-SURUM = 2
+SURUM = 3                            # 3: birincil son7 + golge LightGBM + gecis
+GECIS_GUN = 90                       # geçiş için gereken eşleştirilmiş CV günü (Tuna/server-cfv, 2026-12-03)
 YARI_OMUR = 21.0                     # gün; geçmişe azalan ağırlık (yarı ömür 3 hafta)
 HEDEFLER = ("odak_dk", "net_aktif_dk", "dagilma_payi")
+KISA = {"odak_dk": "odak", "net_aktif_dk": "aktif", "dagilma_payi": "dagilma"}     # yarin_ozellik son7_*/dun_*
 # betiği dosyasına dokunmadan yükleyip yamalayan koşucu (hedef venv'de çalışır)
 KOSUCU = Path(__file__).with_name("model_kosucu.py")
 
@@ -54,10 +64,134 @@ def _tsv(p: Path) -> list[dict]:
     return [dict(zip(head, ln.split("\t"))) for ln in lines[1:] if ln.strip()]
 
 
-def ekler(tahmin: Path, verim: Path) -> dict:
-    """Panelin gün boyunca kullandığı, dondurma anındaki yardımcı veriler (yalnız sayı)."""
-    cv = [[r["tarih"], round(float(r["gercek"]), 1), round(float(r["model"]), 1)]
-          for r in _tsv(tahmin / "cv-odak_dk.tsv")]
+def _sayi(x) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def nicelik(xs: list[float], q: float) -> float:
+    """numpy.quantile (doğrusal) ile aynı."""
+    s = sorted(xs)
+    i = q * (len(s) - 1)
+    k = int(i)
+    return s[k] + (s[min(k + 1, len(s) - 1)] - s[k]) * (i - k)
+
+
+def blok_bootstrap_ort(x: list[float], B: int = 4000, blok: int = 5, seed: int = 11) -> tuple[float, float]:
+    """Ortalamanın %95 hareketli blok-bootstrap aralığı (deney/ortak.py ci_fark ile aynı kurgu, saf Python)."""
+    n = len(x)
+    if n < 2:
+        return (float("nan"), float("nan"))
+    b = min(blok, n)
+    k = -(-n // b)
+    rng = random.Random(seed)
+    ort = []
+    for _ in range(B):
+        top = 0.0
+        say = 0
+        for _ in range(k):
+            j = rng.randrange(0, n - b + 1)
+            for t in range(j, j + b):
+                if say == n:
+                    break
+                top += x[t]
+                say += 1
+        ort.append(top / n)
+    return (nicelik(ort, 0.025), nicelik(ort, 0.975))
+
+
+def cv_satirlari(tahmin: Path, h: str) -> list[dict]:
+    """cv-<hedef>.tsv: zaman sıralı CV günleri (tarih, gercek, model, son7, dun, ...) sayıya çevrilmiş."""
+    out = []
+    for r in _tsv(tahmin / f"cv-{h}.tsv"):
+        g = _sayi(r.get("gercek"))
+        if g is None:
+            continue
+        out.append({"tarih": r["tarih"], "gercek": g, "model": _sayi(r.get("model")), "son7": _sayi(r.get("son7")),
+                    "dun": _sayi(r.get("dun"))})
+    return out
+
+
+def son_gozlem(tahmin: Path, h: str, hedef: str) -> float | None:
+    """ozellikler.tsv'de hedef günden önceki en son gözlenmiş değer (son yedek)."""
+    son = None
+    for r in _tsv(tahmin / "ozellikler.tsv"):
+        v = _sayi(r.get(h))
+        if v is not None and r["tarih"] < hedef:
+            son = v
+    return son
+
+
+def gecis(cv: list[dict], n_gun: int = GECIS_GUN) -> dict:
+    """LightGBM'in birincil olabilmesi: son ≤ n_gun CV gününde fark_i = |model−gerçek| − |son7−gerçek|,
+    ortalamanın %95 aralığı; üst sınır < 0 ve en az n_gun gün ise "gecer"."""
+    fark = [abs(r["model"] - r["gercek"]) - abs(r["son7"] - r["gercek"])
+            for r in cv if r["model"] is not None and r["son7"] is not None][-n_gun:]
+    if not fark:
+        return {"n": 0, "gerekli_n": n_gun, "fark": None, "aralik_95": None, "gecer": False}
+    a, b = blok_bootstrap_ort(fark)
+    return {"n": len(fark), "gerekli_n": n_gun, "fark": round(sum(fark) / len(fark), 3),
+            "aralik_95": [round(a, 3), round(b, 3)] if math.isfinite(b) else None,
+            "gecer": len(fark) >= n_gun and math.isfinite(b) and b < 0}
+
+
+def son7_birincil(d: dict, tahmin: Path, h: str) -> dict:
+    """Hedef h için birincil tahmin: son7 (yoksa dün, yoksa son gözlem); aralık son7'nin CV kalıntılarından."""
+    yo = d.get("yarin_ozellik") or {}
+    k = KISA[h]
+    adaylar = (("son7", _sayi(yo.get(f"son7_{k}"))), ("dun", _sayi(yo.get(f"dun_{k}"))),
+               ("son_gozlem", son_gozlem(tahmin, h, d["hedef"])))
+    yontem, nokta = next(((a, v) for a, v in adaylar if v is not None), ("yok", None))
+    cv = cv_satirlari(tahmin, h)
+    res = [r["gercek"] - r["son7"] for r in cv if r["son7"] is not None]
+    lg = d["hedefler"][h]
+    b = {"yontem": yontem, "nokta": nokta, "kalinti_n": len(res),
+         "mae": lg.get("mae"), "mae_son15": lg.get("mae_son15"), "cv_gun": lg.get("cv_gun"),
+         "taban_yarin": lg.get("taban_yarin")}
+    if nokta is not None and len(res) >= 5:
+        alt = 0.0 if h == "dagilma_payi" else (0.0 if nokta >= 0 else None)
+        for ad, (q1, q2) in (("cv_aralik_10_90", (0.1, 0.9)), ("cv_aralik_25_75", (0.25, 0.75))):
+            ar = [nokta + nicelik(res, q1), nokta + nicelik(res, q2)]
+            if alt is not None:
+                ar[0] = max(ar[0], alt)
+            b[ad] = ar
+    return b
+
+
+def birincil_yap(d: dict, golge_kaynak: Path) -> dict:
+    """d (birleştirilmiş LightGBM sonucu) → birincil son7 hedefleri + "golge" + "gecis" + "birincil".
+    Bir hedefte geçiş ölçütü sağlanırsa o hedefin birincili LightGBM olur (seçilen ağırlık koşusu)."""
+    d = json.loads(json.dumps(d))
+    lg = d["hedefler"]
+    yeni, yontem, gc = {}, {}, {}
+    for h in HEDEFLER:
+        gc[h] = gecis(cv_satirlari(golge_kaynak, h))
+        if gc[h]["gecer"]:
+            yeni[h] = dict(lg[h], yontem="lightgbm")
+        else:
+            yeni[h] = son7_birincil(d, golge_kaynak, h)
+            if yeni[h]["nokta"] is None:            # hiç taban yok (veri boş): LightGBM'e düş, uyar
+                yeni[h] = dict(lg[h], yontem="lightgbm_yedek")
+                d.setdefault("uyarilar", []).append(f"{h}: son7/dün/son gözlem yok, birincil LightGBM")
+        yontem[h] = yeni[h]["yontem"]
+    d["golge"] = {"aciklama": "LightGBM, birincil değil; geçiş ölçütü sağlanınca birincil olur",
+                  "secilen": lg, "secim": (d.get("agirlik") or {}).get("secim")}
+    d["hedefler"] = yeni
+    d["gecis"] = gc
+    d["birincil"] = {"yontem": yontem, "gecis_gun": GECIS_GUN,
+                     "gerekce": "gece deneyi 2026-12-03: hiçbir sabah modeli son7'yi anlamlı geçmedi"}
+    return d
+
+
+def ekler(tahmin: Path, verim: Path, birincil: str = "model") -> dict:
+    """Panelin gün boyunca kullandığı, dondurma anındaki yardımcı veriler (yalnız sayı).
+    cv_odak = [tarih, gerçek, birincil tahmin] (birincil son7 ise son7 sütunu): gerçek − tahmin = birincilin hatası."""
+    sut = "son7" if birincil in ("son7", "dun", "son_gozlem") else "model"
+    cv = [[r["tarih"], round(r["gercek"], 1), round(r[sut], 1)]
+          for r in cv_satirlari(tahmin, "odak_dk") if r[sut] is not None]
     gec = [[r["tarih"], round(float(r["odak_dk"]), 1)]
            for r in _tsv(tahmin / "ozellikler.tsv") if r.get("odak_dk") not in (None, "", "nan")]
     pro = [[r["yer"], int(r["saat"]), float(r["odak_dk_ort"])] for r in _tsv(verim / "saat-profili.tsv")]
@@ -158,7 +292,11 @@ def main(argv: list[str] | None = None) -> int:
     d, secim = birlestir(duz, agir)
     if agir is None:
         d.setdefault("uyarilar", []).append("ağırlıklı model koşmadı; yalnız ağırlıksız")
-    p = dondur(d, ekler(ca if secim["odak_dk"] == "agirlikli" else ct, cv), hedef, donmus, simdi)
+    kaynak = ca if secim["odak_dk"] == "agirlikli" else ct
+    d = birincil_yap(d, kaynak)
+    d["golge"]["duz"] = duz["hedefler"]
+    d["golge"]["agirlikli"] = agir["hedefler"] if agir else None
+    p = dondur(d, ekler(kaynak, cv, d["birincil"]["yontem"]["odak_dk"]), hedef, donmus, simdi)
     if p is None:
         print(f"{hedef}: bu arada biri dondurmuş, dokunulmadı")
         return 0
@@ -166,7 +304,9 @@ def main(argv: list[str] | None = None) -> int:
     h = d["hedefler"]
     for u in d.get("uyarilar", []):
         print(f"UYARI: {u}", file=sys.stderr)
-    print(f"seçim: {secim} (yarı ömür {YARI_OMUR:.0f} gün)")
+    print(f"birincil: {d['birincil']['yontem']} · gölge LightGBM seçimi: {secim} (yarı ömür {YARI_OMUR:.0f} gün)")
+    for hh, g in d["gecis"].items():
+        print(f"geçiş {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}")
     print(f"{hedef}: donduruldu → {p} (odak {h['odak_dk']['nokta']:.0f} dk, aktif {h['net_aktif_dk']['nokta']:.0f} dk, "
           f"dağılma %{100 * h['dagilma_payi']['nokta']:.0f})")
     return 2 if d.get("uyarilar") else 0     # dosya yazıldı ama eksik girdiyle: servis "failed" görünsün

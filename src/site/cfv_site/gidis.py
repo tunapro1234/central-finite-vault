@@ -252,7 +252,9 @@ def son_tahmin(donmus: Path) -> dict | None:
     else:
         p = donmus.parent / "cv-odak_dk.tsv"
         err = gl.hatalar(p) if p.is_file() else []
-    return {"gun": d["hedef"], "nokta": nokta, "err": err, "not": gl.dogruluk_notu(d)} if err else None
+    yontem = ((d.get("birincil") or {}).get("yontem") or {}).get("odak_dk")
+    ad = {"son7": "Tahmin (son 7 gün)", "dun": "Tahmin (dün)", "son_gozlem": "Tahmin (son gözlem)"}.get(yontem, "Model")
+    return {"gun": d["hedef"], "nokta": nokta, "err": err, "not": gl.dogruluk_notu(d), "ad": ad} if err else None
 
 
 def yelpaze(gunler: dict[str, dict], son: str, model: dict | None, seed: int) -> list[dict]:
@@ -267,7 +269,7 @@ def yelpaze(gunler: dict[str, dict], son: str, model: dict | None, seed: int) ->
     iyi = [gunler[d] for d in en_iyi_hafta(gunler)]
     sen = []
     if model:
-        sen.append(("Model", f"son tahmin {model['nokta']:.0f} dk/gün + geçmiş hatası",
+        sen.append((model.get("ad", "Model"), f"son tahmin {model['nokta']:.0f} dk/gün + geçmiş hatası",
                     lambda: max(0.0, model["nokta"] + rng.choice(model["err"]))))
     if son30:
         sen.append(("Son 30 gün gibi", f"{len(son30)} günden örnekleme", lambda: rng.choice(son30)["odak"]))

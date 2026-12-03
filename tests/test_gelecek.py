@@ -93,7 +93,7 @@ def test_yuzdelik_ve_turkce_ek():
 
 def test_sayfa_aksam_ve_gizlilik(ortam):
     html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(22, 30), DEFAULT_TZ))
-    assert "Model 120–180 dk dedi, sen 90 dk yaptın" in html
+    assert "Model 180, son 7 gün 120 dedi, sen 90 dk yaptın" in html     # eski biçim: ikisi de, blok düşülmüş
     assert GIZLI not in html and "rush" not in html and "YouTube" not in html
     assert 'http-equiv="refresh" content="300"' in html and "<script" not in html
 
@@ -154,12 +154,13 @@ def _sahte_betikler(kok: Path) -> tuple[Path, Path]:
         "    w = model().fit(X(), [1, 2, 3]).w\n"
         "    (OUT / 'agirlik.json').write_text(json.dumps(w))\n"
         "    m = 205 if w else 200\n"
-        "    (OUT / 'cv-odak_dk.tsv').write_text(f'tarih\\tgercek\\tmodel\\n2029-12-01\\t210\\t{m}\\n')\n"
+        "    (OUT / 'cv-odak_dk.tsv').write_text(f'tarih\\tgercek\\tmodel\\tson7\\n2029-12-01\\t210\\t{m}\\t190\\n')\n"
         "    (OUT / 'ozellikler.tsv').write_text('tarih\\todak_dk\\n2029-12-01\\t210\\n' + h + '\\t\\n')\n"
         "    mae = {'model': 5.0 if w else 10.0}\n"
         "    (OUT / 'sonuc.json').write_text(json.dumps({'hedef': h, 'hedefler': {k: {'nokta': 2.0 if w else 1.0,\n"
         "        'mae': mae, 'mae_son15': mae} for k in ('odak_dk', 'net_aktif_dk', 'dagilma_payi')},\n"
-        "        'cerci_blok_payi': {'odak': 0.3}}))\n"
+        "        'cerci_blok_payi': {'odak': 0.3}, 'yarin_ozellik': {'son7_odak': 150.0, 'son7_aktif': None,\n"
+        "        'dun_aktif': 300.0, 'son7_dagilma': None, 'dun_dagilma': None}}))\n"
         "    return 0\n")
     return v, t
 
@@ -172,12 +173,19 @@ def test_tahmin_dondur_yazar_ve_ustune_yazmaz(tmp_path, monkeypatch):
     monkeypatch.setenv("CFV_VERIM_PY", sys.executable)
     monkeypatch.setenv("CFV_TAHMIN_PY", sys.executable)
     don, cal = tmp_path / "donmus", tmp_path / "calisma"
-    assert td.main(["--hedef", "2030-01-05", "--donmus", str(don), "--calisma", str(cal)]) == 0
+    # dağılmada hiç taban yok → LightGBM'e düşer ve uyarır: dosya yazılır, çıkış 2 (servis "failed" görünsün)
+    assert td.main(["--hedef", "2030-01-05", "--donmus", str(don), "--calisma", str(cal)]) == 2
     p = don / "2030-01-05.json"
     d = json.loads(p.read_text())
     assert d["misafir_blok"] is None and d["dondurma"]["kaynak"] == "cfv_site.tahmin_dondur"
-    assert d["panel"]["cv_odak"] == [["2029-12-01", 210.0, 205.0]]      # seçilen (ağırlıklı) koşunun CV'si
-    assert d["agirlik"]["secim"]["odak_dk"] == "agirlikli" and d["hedefler"]["odak_dk"]["nokta"] == 2.0
+    assert d["panel"]["cv_odak"] == [["2029-12-01", 210.0, 190.0]]      # birincil son7'nin CV'si (gerçek − son7)
+    assert d["agirlik"]["secim"]["odak_dk"] == "agirlikli"
+    # birincil: son7 → yoksa dün → yoksa son gözlem; LightGBM gölgede (seçilen ağırlıklı, ikisi de duruyor)
+    assert d["birincil"]["yontem"] == {"odak_dk": "son7", "net_aktif_dk": "dun", "dagilma_payi": "lightgbm_yedek"}
+    assert d["hedefler"]["odak_dk"]["nokta"] == 150.0 and d["hedefler"]["net_aktif_dk"]["nokta"] == 300.0
+    assert d["golge"]["secilen"]["odak_dk"]["nokta"] == 2.0
+    assert d["golge"]["duz"]["odak_dk"]["nokta"] == 1.0 and d["golge"]["agirlikli"]["odak_dk"]["nokta"] == 2.0
+    assert d["gecis"]["odak_dk"]["n"] == 1 and d["gecis"]["odak_dk"]["gecer"] is False
     assert d["agirlik"]["mae"]["odak_dk"] == {"duz": 10.0, "agirlikli": 5.0}
     w = json.loads((cal / "tahmin-agirlikli" / "agirlik.json").read_text())
     assert w == pytest.approx([0.5 ** (34 / 21), 0.5 ** (13 / 21), 1.0])  # en yeni gün 1, yarı ömür 21 gün
@@ -214,3 +222,131 @@ def test_dogruluk_notu():
     n = g.dogruluk_notu(d)
     assert "taban %30 daha iyi" in n and "ağırlıksız" in n
     assert g.dogruluk_notu({"hedefler": {"odak_dk": {}}}) is None
+
+
+# ------------------------------------------------------------------ son7 birincil, gölge, geçiş ölçütü
+def _cv_dizin(tmp_path, n, model_fark, gurultu=0.0, seed=1):
+    import random
+    rng = random.Random(seed)
+    t = tmp_path / f"cv{n}-{model_fark}-{gurultu}"
+    t.mkdir()
+    sat = ["tarih\tgercek\tmodel\tson7\tdun"]
+    for i in range(n):
+        gercek = 200 + 50 * ((i * 7) % 5 - 2)
+        son7 = gercek + (40 if i % 2 else -40)                  # |son7 hatası| = 40
+        model = gercek + (40 - model_fark + rng.uniform(-gurultu, gurultu)) * (1 if i % 3 else -1)
+        sat.append(f"{(dt.date(2029, 1, 1) + dt.timedelta(days=i)).isoformat()}\t{gercek}\t{model}\t{son7}\t{gercek}")
+    for h in ("odak_dk", "net_aktif_dk", "dagilma_payi"):
+        (t / f"cv-{h}.tsv").write_text("\n".join(sat) + "\n")
+    (t / "ozellikler.tsv").write_text("tarih\todak_dk\n2029-01-01\t111\n")
+    return t
+
+
+def test_gecis_olcutu(tmp_path):
+    from cfv_site import tahmin_dondur as td
+    iyi = td.gecis(td.cv_satirlari(_cv_dizin(tmp_path, 120, 10), "odak_dk"))
+    assert iyi["n"] == 90 and iyi["fark"] == pytest.approx(-10) and iyi["aralik_95"][1] < 0 and iyi["gecer"]
+    az = td.gecis(td.cv_satirlari(_cv_dizin(tmp_path, 38, 10), "odak_dk"))
+    assert az["n"] == 38 and not az["gecer"]                      # aralık < 0 ama gün yetmiyor
+    belirsiz = td.gecis(td.cv_satirlari(_cv_dizin(tmp_path, 90, 2, gurultu=30), "odak_dk"))
+    assert belirsiz["aralik_95"][0] < 0 < belirsiz["aralik_95"][1] and not belirsiz["gecer"]
+    assert td.gecis([])["gecer"] is False
+
+
+def test_birincil_son7_aralik_ve_gecis(tmp_path):
+    from cfv_site import tahmin_dondur as td
+    lg = {h: {"nokta": 999.0, "mae": {"model": 1.0, "son7": 2.0}, "mae_son15": {}, "cv_gun": 38} for h in td.HEDEFLER}
+    d = {"hedef": "2029-06-01", "hedefler": lg, "agirlik": {"secim": {h: "duz" for h in td.HEDEFLER}},
+         "yarin_ozellik": {"son7_odak": 200.0, "son7_aktif": None, "dun_aktif": None, "son7_dagilma": 0.1}}
+    b = td.birincil_yap(d, _cv_dizin(tmp_path, 38, 10))
+    o = b["hedefler"]["odak_dk"]
+    assert o["yontem"] == "son7" and o["nokta"] == 200.0 and o["kalinti_n"] == 38
+    assert o["cv_aralik_10_90"] == pytest.approx([160.0, 240.0])   # kalıntılar ±40
+    assert b["hedefler"]["net_aktif_dk"]["yontem"] == "son_gozlem" or b["hedefler"]["net_aktif_dk"]["nokta"] is not None
+    assert b["golge"]["secilen"]["odak_dk"]["nokta"] == 999.0 and b["birincil"]["gecis_gun"] == td.GECIS_GUN
+    # 120 günde model anlamlı iyi → o hedefte birincil LightGBM
+    b2 = td.birincil_yap(d, _cv_dizin(tmp_path, 120, 10))
+    assert b2["birincil"]["yontem"]["odak_dk"] == "lightgbm" and b2["hedefler"]["odak_dk"]["nokta"] == 999.0
+
+
+def _yeni_bicim():
+    d = _tahmin(cerci=False)
+    d["misafir_blok"] = None
+    d["golge"] = {"secilen": d["hedefler"]}
+    d["hedefler"] = {"odak_dk": {"nokta": 200.0, "cv_aralik_25_75": [170.0, 230.0], "cv_aralik_10_90": [120.0, 280.0],
+                                 "mae": {"model": 110.0, "son7": 100.0}},
+                     "net_aktif_dk": {"nokta": 400.0}, "dagilma_payi": {"nokta": 0.15}}
+    d["birincil"] = {"yontem": {"odak_dk": "son7"}, "gecis_gun": 90}
+    d["gecis"] = {"odak_dk": {"n": 38, "gerekli_n": 90, "fark": 6.0, "aralik_95": [-26.0, 31.0], "gecer": False}}
+    return d
+
+
+def test_yeni_bicim_sayfa(ortam):
+    (ortam / "tahmin" / "donmus" / f"{GUN}.json").write_text(json.dumps(_yeni_bicim()))
+    T = g.tahmin_oku(ortam / "tahmin" / "donmus" / f"{GUN}.json")
+    assert T["yeni"] and T["odak"] == [170.0, 230.0] and T["nokta"] == 200.0 and T["model_odak"] == 300.0
+    assert [k[0] for k in T["kiyas"]] == ["Son 7 gün (birincil)", "LightGBM (gölge)"]
+    html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(22, 30), DEFAULT_TZ))
+    assert "Son 7 gün 200, LightGBM 300 dedi, sen 90 dk yaptın" in html
+    assert "LightGBM gölgede" in html and "Tahminler" in html and ">+110<" in html and ">+210<" in html
+    sabah = g.uret(GUN, dt.datetime.combine(GUN, dt.time(5, 0), DEFAULT_TZ))
+    assert "Tahmin bugün için 170–230 dk odak diyor" in sabah and "LightGBM 300" in sabah.replace("<br>", " ")
+
+
+def test_eski_bicim_son7_yaninda(ortam):
+    html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(9, 0), DEFAULT_TZ))
+    assert "model 300 · son7 200" in html and "Ham tahminler model 300, son 7 gün 200 dk" in html
+
+
+# ------------------------------------------------------------------ gün içi güncelleme (deney/saat_deney.py yöntemi)
+def _blok_satirlari(gun, bas, bitis, sinif="kitty"):
+    d0 = dt.datetime.combine(gun, dt.time(), DEFAULT_TZ).timestamp()
+    return [{"start": d0 + m * 60, "end": d0 + (m + 1) * 60, "dur": 60, "class": sinif, "title": GIZLI}
+            for m in range(int(bas * 60), int(bitis * 60))]
+
+
+def test_bilinen_odak_yalniz_25dk_dolmus_blok():
+    rows = _blok_satirlari(GUN, 11.0, 12.5) + _blok_satirlari(GUN, 13.0, 13.25)   # ikincisi 15 dk: hiç blok değil
+    bl = g.odak_bloklari(rows, wa.Kategorici([]))
+    d0 = g._gun0(GUN)
+    assert g.bilinen_odak(bl, d0, d0 + 12 * 3600, d0 + 12 * 3600) == pytest.approx(60, abs=1)   # 11–12, kalanı sonra
+    assert g.bilinen_odak(bl, d0, d0 + 11.3 * 3600, d0 + 11.3 * 3600) == 0       # 18 dk: henüz odak değil
+    bl2 = g.odak_bloklari(_blok_satirlari(GUN, 11.75, 12.5), wa.Kategorici([]))
+    assert g.bilinen_odak(bl2, d0, d0 + 12 * 3600, d0 + 12 * 3600) == 0          # 11:45'te başlayan: 12:00'de 15 dk
+
+
+def test_gun_ici_tahmin(tmp_path):
+    cat = wa.Kategorici([])
+    rows = []
+    for k in range(1, 8):                                       # geçmiş 7 gün: 14–16 arası 120 dk odak
+        rows += _blok_satirlari(GUN - dt.timedelta(days=k), 14.0, 16.0)
+    rows += _blok_satirlari(GUN - dt.timedelta(days=3), 20.0, 20.5)   # tek gün 30 dk → ortalamada 30/7
+    rows += _blok_satirlari(GUN, 9.0, 11.0)                    # bugün 120 dk
+    bl = g.odak_bloklari(rows, cat)
+    gecerli = g.gecerli_gunler(rows, [GUN - dt.timedelta(days=k) for k in range(1, 8)])
+    assert len(gecerli) == 7
+    s7 = g.son7_saat(bl, GUN, gecerli)
+    assert s7[14] == pytest.approx(60, abs=0.5) and s7[20] == pytest.approx(30 / 7, abs=0.5)
+    gi = g.gun_ici(bl, s7, GUN, 16.5, 16.4)
+    assert [x["saat"] for x in gi] == [12, 16]
+    assert gi[0]["tahmin"] == pytest.approx(120 + 120 + 30 / 7, abs=1)     # bilinen 120 + 14–16 + 20:00
+    assert gi[1]["tahmin"] == pytest.approx(120 + 30 / 7, abs=1)
+    assert g.gun_ici(bl, s7, GUN, 12.1, 11.9) == []              # 12:00 verisi henüz gelmedi: bekle
+    assert len(g.gun_ici(bl, s7, GUN, 12.6, 11.9)) == 1          # yarım saat sonra yine de göster
+    # misafir bloğu kalan saatleri sıfırlar
+    assert g.gun_ici(bl, s7, GUN, 13, 13, (10.5, 16.5))[0]["kalan"] == pytest.approx(30 / 7, abs=0.5)
+    # kısa gün (net aktif < 60) son7'ye girmez
+    az = _blok_satirlari(GUN - dt.timedelta(days=1), 14.0, 14.5)
+    assert GUN - dt.timedelta(days=1) not in g.gecerli_gunler(az, [GUN - dt.timedelta(days=1)])
+
+
+def test_sayfada_gun_ici(ortam):
+    a = ortam / "activity.jsonl"
+    rows = []
+    for k in range(1, 8):
+        rows += _blok_satirlari(GUN - dt.timedelta(days=k), 14.0, 16.0)
+    eski = a.read_text()
+    a.write_text("".join(json.dumps(r) + "\n" for r in rows) + eski)
+    html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(12, 40), DEFAULT_TZ))
+    assert "12:00 güncel" in html and "16:00 güncel" not in html.split("<details>")[0]
+    assert GIZLI not in html

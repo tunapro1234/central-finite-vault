@@ -51,9 +51,19 @@ def aktivite_path() -> Path:
 
 
 # ------------------------------------------------------------------------------------------- tahmin
+def _f(x) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and abs(v) != float("inf") else None
+
+
 def tahmin_oku(p: Path) -> dict:
-    """Dondurulmuş JSON → panelin kullandığı aralıklar. "Dürüst" aralık = [son 7 gün tabanı, model noktası],
-    misafir bloğu varsa ikisinden de o bloğun payı (cerci_blok_payi) düşülür (SONUC.md'deki hesap).
+    """Dondurulmuş JSON → panelin kullandığı aralıklar.
+    Eski biçim (4 Ara, "birincil" yok): birincil LightGBM; "dürüst" aralık = [son 7 gün tabanı, model noktası].
+    Yeni biçim (surum 3): birincil son7 (yedek dün → son gözlem); iç bant %25–75, dış bant %10–90 son7 CV kalıntısından;
+    LightGBM "golge"de. Misafir bloğu varsa hepsinden o bloğun payı (cerci_blok_payi) düşülür (SONUC.md'deki hesap).
     Gece dondurması "misafir_blok": null yazar (blok yok); anahtar hiç yoksa (4 Ara elle dondurulan) eski varsayım."""
     d = json.loads(p.read_text())
     h, yo = d["hedefler"], d["yarin_ozellik"]
@@ -64,18 +74,55 @@ def tahmin_oku(p: Path) -> dict:
     c = (d.get("cerci_blok_payi") or {}) if misafir else {}
     ko, ka, kd = 1 - c.get("odak", 0), 1 - c.get("aktif", 0), 1 - c.get("dag", 0)
     dag_k = kd / ka if ka else 1.0
-    return {
+    son7 = _f(yo.get("son7_odak"))
+    T = {
         "gun": d["hedef"], "uretim": d.get("uretim", ""), "egitim_gun": d.get("egitim_gun"),
         "yer": "OKUL" if yo.get("yer_okul") else "EV",
         "misafir": misafir,
-        "odak": sorted([yo["son7_odak"] * ko, h["odak_dk"]["nokta"] * ko]),
-        "aktif": sorted([yo["son7_aktif"] * ka, h["net_aktif_dk"]["nokta"] * ka]),
-        "dag": sorted([yo["son7_dagilma"] * dag_k, h["dagilma_payi"]["nokta"] * dag_k]),
-        "model_odak": h["odak_dk"]["nokta"],
         "panel": d.get("panel") or {},
         "uyarilar": d.get("uyarilar") or [],
         "dogruluk": dogruluk_notu(d),
     }
+    bir = d.get("birincil")
+    lg_ham = ((((d.get("golge") or {}).get("secilen") or {}).get("odak_dk") or {}).get("nokta") if bir
+              else h["odak_dk"]["nokta"])
+    T["ham"] = {"birincil": h["odak_dk"]["nokta"], "son7": son7, "lightgbm": lg_ham, "ko": ko}
+    if not bir:                                   # eski biçim: birincil LightGBM
+        T.update({
+            "yeni": False, "ad": "Model",
+            "odak": sorted([yo["son7_odak"] * ko, h["odak_dk"]["nokta"] * ko]),
+            "aktif": sorted([yo["son7_aktif"] * ka, h["net_aktif_dk"]["nokta"] * ka]),
+            "dag": sorted([yo["son7_dagilma"] * dag_k, h["dagilma_payi"]["nokta"] * dag_k]),
+            "model_odak": h["odak_dk"]["nokta"],
+            "kiyas": [("Model (LightGBM)", h["odak_dk"]["nokta"] * ko, "birincil", "model"),
+                      ("Son 7 gün", son7 * ko if son7 is not None else None, "taban", "son 7 gün")],
+        })
+        T["nokta"] = sum(T["odak"]) / 2
+        return T
+    # yeni biçim: birincil (son7 ya da geçişten sonra LightGBM) + gölge
+    def bant(hh, k, ad="cv_aralik_25_75"):
+        x = h[hh]
+        a = x.get(ad) or [x["nokta"], x["nokta"]]
+        return sorted([a[0] * k, a[1] * k])
+    yontem = (bir.get("yontem") or {}).get("odak_dk", "son7")
+    g = d.get("golge") or {}
+    lg = ((g.get("secilen") or {}).get("odak_dk") or {}).get("nokta")
+    nokta = h["odak_dk"]["nokta"] * ko
+    ADLAR = {"son7": "Son 7 gün", "dun": "Dün", "son_gozlem": "Son gözlem"}
+    ad = ADLAR.get(yontem, "LightGBM")
+    kiyas = [(ad + " (birincil)", nokta, "birincil", ad.lower() if yontem in ADLAR else ad)]
+    if yontem not in ("lightgbm", "lightgbm_yedek") and lg is not None:
+        kiyas.append(("LightGBM (gölge)", lg * ko, "golge", "LightGBM"))
+    elif son7 is not None:
+        kiyas.append(("Son 7 gün", son7 * ko, "taban", "son 7 gün"))
+    T.update({
+        "yeni": True, "ad": "Tahmin", "yontem": yontem,
+        "odak": bant("odak_dk", ko), "dis": bant("odak_dk", ko, "cv_aralik_10_90"),
+        "aktif": bant("net_aktif_dk", ka), "dag": bant("dagilma_payi", dag_k),
+        "nokta": nokta, "model_odak": lg,
+        "kiyas": kiyas,
+    })
+    return T
 
 
 def dogruluk_notu(d: dict) -> str | None:
@@ -86,6 +133,17 @@ def dogruluk_notu(d: dict) -> str | None:
     m, t = mae.get("model"), mae.get("son7")
     if m is None or t is None or t <= 0:
         return None
+    gc = (d.get("gecis") or {}).get("odak_dk")
+    if d.get("birincil") and gc:
+        bir = (d["birincil"].get("yontem") or {}).get("odak_dk")
+        ar = gc.get("aralik_95")
+        ar_s = f" [{ar[0]:+.0f}, {ar[1]:+.0f}]" if ar else ""
+        if bir in ("lightgbm", "lightgbm_yedek"):
+            bas = "Birincil tahmin LightGBM (geçiş ölçütünü geçti)."
+        else:
+            bas = "Birincil tahmin son 7 günün ortalaması; LightGBM gölgede."
+        return (f"{bas} Geçmiş hata: LightGBM {m:.0f}, son 7 gün {t:.0f} dk/gün. LightGBM − son7 farkı "
+                f"{gc['fark']:+.0f} dk{ar_s}, {gc['n']} gün; geçiş için {gc['gerekli_n']} günde üst sınır 0'ın altında olmalı.")
     fark = (t - m) / t
     hukum = ("başabaş" if abs(fark) < 0.05 else f"model %{fark * 100:.0f} daha iyi" if fark > 0
              else f"taban %{-fark * 100:.0f} daha iyi")
@@ -154,10 +212,11 @@ def nicelik(orneklem: list[float], q: float) -> float:
 
 
 # ------------------------------------------------------------------------------------------- gerçekleşen
-def bugun_satirlari(p: Path, gun: dt.date, kuyruk: int = 4 << 20) -> list[dict]:
-    """activity.jsonl'den yalnız günün (ve gece yarısını aşan önceki) satırları. Önce dosyanın sonuna bakar."""
-    t0 = dt.datetime.combine(gun, dt.time(), DEFAULT_TZ).timestamp() - 6 * 3600
-    t1 = t0 + 30 * 3600
+def bugun_satirlari(p: Path, gun: dt.date, kuyruk: int = 4 << 20, onceki: int = 0) -> list[dict]:
+    """activity.jsonl'den yalnız günün (ve gece yarısını aşan önceki) satırları; onceki > 0 ise o kadar gün öncesinden
+    başlayarak (son 7 günün saat profili için). Önce dosyanın sonuna bakar."""
+    t1 = dt.datetime.combine(gun, dt.time(), DEFAULT_TZ).timestamp() + 24 * 3600
+    t0 = t1 - 30 * 3600 - onceki * 86400
     size = p.stat().st_size
     with p.open("rb") as fh:
         fh.seek(max(0, size - kuyruk))
@@ -167,7 +226,7 @@ def bugun_satirlari(p: Path, gun: dt.date, kuyruk: int = 4 << 20) -> list[dict]:
         lines = lines[1:]  # yarım satır
         try:
             if json.loads(lines[0])["start"] > t0:
-                return bugun_satirlari(p, gun, kuyruk * 4) if kuyruk < size else []
+                return bugun_satirlari(p, gun, kuyruk * 4, onceki) if kuyruk < size else []
         except (ValueError, KeyError, IndexError):
             pass
     out = []
@@ -224,6 +283,108 @@ def gerceklesen(rows: list[dict], gun: dt.date, cat) -> dict:
             "son": (son - d0) / 3600 if son else None}
 
 
+# ------------------------------------------------------------------------------------------- gün içi güncelleme
+GUN_ICI = (12, 16)       # saat c'de: bilinen odak + son 7 geçerli günün c..23 saatlerindeki ortalaması
+GECERLI_DK = 60          # model.py KISMI_DK: net aktifi bundan az gün "kısmi", son7'ye girmez
+
+
+def odak_bloklari(rows: list[dict], cat) -> list[tuple[float, float, float]]:
+    """(başla, bitir, oran): blok aktif süresi blok boyunca düzgün yayılır (deney/veri.py BLOKLAR ile aynı)."""
+    rows = sorted(rows, key=lambda r: float(r["start"]))      # focus_blocks zaman sıralı satır bekler
+    return [(b["start"], b["end"], b["active"] / (b["end"] - b["start"]))
+            for b in wa.focus_blocks(rows, cat) if b["end"] > b["start"]]
+
+
+def bilinen_odak(bloklar: list[tuple], a: float, b: float, t: float) -> float:
+    """[a, b) aralığındaki odak dk, t anında BİLİNDİĞİ kadarıyla: yalnız t'ye kadar 25 dk'yı doldurmuş blokların
+    t'den önceki kısmı (deney/veri.py bilinen_odak'ın aynısı; süren ve henüz 25 dk olmamış blok sayılmaz)."""
+    b = min(b, t)
+    top = 0.0
+    for s, e, oran in bloklar:
+        if s + wa.ODAK_MIN > t or e <= a or s >= b:
+            continue
+        top += max(0.0, min(e, b) - max(s, a)) * oran
+    return top / 60
+
+
+def _gun0(gun: dt.date) -> float:
+    return dt.datetime.combine(gun, dt.time(), DEFAULT_TZ).timestamp()
+
+
+def saat_odak(bloklar: list[tuple], gun: dt.date) -> list[float]:
+    """Günün 24 saatinin her birindeki odak dk (blok o saatle örtüştüğü kadar)."""
+    d0 = _gun0(gun)
+    out = [0.0] * 24
+    for s, e, oran in bloklar:
+        if e <= d0 or s >= d0 + 86400:
+            continue
+        for hh in range(max(0, int((s - d0) // 3600)), min(24, int((e - d0) // 3600) + 1)):
+            out[hh] += wa._overlap(s, e, d0 + hh * 3600, d0 + (hh + 1) * 3600) * oran / 60
+    return out
+
+
+def net_aktif_gun(rows: list[dict], gun: dt.date) -> float:
+    """Günün net aktif dk'sı (1 saatten uzun tek pencere hariç) — gunluk-verim.tsv yoksa yedek."""
+    d0 = _gun0(gun)
+    top = 0.0
+    for r in rows:
+        if not wt.is_active(r):
+            continue
+        s, e = wt.row_span(r)
+        if e - s <= wt.LONG_ROW:
+            top += wa._overlap(s, e, d0, d0 + 86400)
+    return top / 60
+
+
+def gecerli_gunler(rows: list[dict], gunler: list[dt.date], verim_tsv: Path | None = None) -> set[dt.date]:
+    """net_aktif_dk ≥ 60 olan günler (model.py/veri.py ile aynı süzgeç). Önce verim'in gunluk-verim.tsv'si."""
+    tablo = {}
+    if verim_tsv and verim_tsv.is_file():
+        for r in _tsv(verim_tsv):
+            v = _f(r.get("net_aktif_dk"))
+            if v is not None:
+                tablo[r["tarih"]] = v
+    out = set()
+    for g in gunler:
+        v = tablo.get(g.isoformat())
+        if v is None:
+            v = net_aktif_gun(rows, g)
+        if v >= GECERLI_DK:
+            out.add(g)
+    return out
+
+
+def son7_saat(bloklar: list[tuple], gun: dt.date, gecerli: set[dt.date]) -> list[float] | None:
+    """Son 7 takvim gününden geçerli olanların saat başı odak ortalaması (veri.py son7_saat_odak)."""
+    gecmis = [gun - dt.timedelta(days=k) for k in range(1, 8)]
+    gecmis = [g for g in gecmis if g in gecerli]
+    if not gecmis:
+        return None
+    sa = [saat_odak(bloklar, g) for g in gecmis]
+    return [sum(x[hh] for x in sa) / len(sa) for hh in range(24)]
+
+
+def gun_ici(bloklar: list[tuple], s7: list[float] | None, gun: dt.date, t: float, son: float | None,
+            misafir: tuple[float, float] | None = None) -> list[dict]:
+    """Saat c (12, 16) geçtiyse güncellenmiş günlük tahmin = bilinen_odak(00:00, c, c) + Σ s7[c:].
+    c'ye kadarki veri gelmemişse (laptop senkronu 15 dk) yarım saat beklenir. Misafir bloğu varsa o saatlerin
+    son7 payı sıfırlanır (profil() ile aynı varsayım)."""
+    if s7 is None:
+        return []
+    if misafir:
+        a, b = misafir
+        s7 = [v * (1 - max(0.0, min(hh + 1, b) - max(hh, a))) for hh, v in enumerate(s7)]
+    d0 = _gun0(gun)
+    out = []
+    for c in GUN_ICI:
+        if t < c or (t < c + 0.5 and (son is None or son < c)):
+            continue
+        bil = bilinen_odak(bloklar, d0, d0 + c * 3600, d0 + c * 3600)
+        kalan = sum(s7[c:])
+        out.append({"saat": c, "bilinen": bil, "kalan": kalan, "tahmin": bil + kalan})
+    return out
+
+
 def birikim(saatlik: list[float]) -> list[float]:
     c = [0.0]
     for v in saatlik:
@@ -259,7 +420,7 @@ def gecmis(ozellik: Path | list, bloklar: Path, gun: dt.date, n: int = GECMIS_GU
 # ------------------------------------------------------------------------------------------- hesap
 def hesapla(T: dict, F: list[float], G: dict, past: list[dict], err: list[float], simdi: float, aksam: bool) -> dict:
     lo, hi = T["odak"]
-    mid = (lo + hi) / 2
+    mid = T.get("nokta", (lo + hi) / 2)
     orneklem = [max(0.0, mid + e) for e in err]
     c_odak, c_akt, c_dag = birikim(G["odak"]), birikim(G["aktif"]), birikim(G["dag"])
     t = simdi if G["son"] is None else min(simdi, max(G["son"], 0.0))
@@ -316,21 +477,74 @@ def _gun_ad(iso: str) -> str:
     return f"{g.day} {AYLAR[g.month - 1]}"
 
 
+def _kiyas_metni(T: dict) -> str:
+    """'model 328, son 7 gün 228' (birincil önce)."""
+    return ", ".join(f"{k[3]} {k[1]:.0f}" for k in T.get("kiyas", []) if k[1] is not None)
+
+
 def cumle(T: dict, R: dict, aksam: bool) -> str:
     lo, hi = T["odak"]
     x = R["odak"]
+    ad = T.get("ad", "Model")
     if aksam:
-        s = f"Model {lo:.0f}–{hi:.0f} dk dedi, sen {x:.0f} dk yaptın"
+        km = _kiyas_metni(T)
+        s = (km[0].upper() + km[1:] + f" dedi, sen {x:.0f} dk yaptın") if km else f"{ad} {lo:.0f}–{hi:.0f} dk dedi, sen {x:.0f} dk yaptın"
         if R["gecmis_yuzdelik_gun"] is not None:
             s += f": geçmiş günlerin {pct_ek(R['gecmis_yuzdelik_gun'])} iyi"
         if R["en_iyi"] and x > R["en_iyi"]["odak"]:
             s += " — geçmişin en iyi gününü geçtin"
         return s + "."
     if R["f"] < 0.05:
-        return f"Model bugün için {lo:.0f}–{hi:.0f} dk odak diyor; gün henüz başlamadı."
+        return f"{ad} bugün için {lo:.0f}–{hi:.0f} dk odak diyor; gün henüz başlamadı."
     a, b = R["beklenen"]
-    durum = "modelin üstündesin" if x > b else ("modelin altındasın" if x < a else "model aralığındasın")
+    kim = ad.lower() if ad != "Model" else "model"
+    durum = (f"{kim}in üstündesin" if x > b else (f"{kim}in altındasın" if x < a else f"{kim} aralığındasın"))
     return f"{_hm(R['t'])} itibarıyla {x:.0f} dk odak; bu saatte beklenen {a:.0f}–{b:.0f}: {durum}."
+
+
+def svg_kiyas(T: dict, R: dict, aksam: bool, W: int = 1000, fs: int = 13, cls: str = "", kisa: bool = False) -> str:
+    """Tahminler yan yana: her satır bir tahmin (birincil, gölge/taban, 12:00/16:00 güncel), dikey çizgi = gerçek
+    (akşam) ya da şimdiye kadarki odak. Akşam sağda hata (tahmin − gerçek)."""
+    rows = [(k[3] if kisa else k[0], k[1], k[2]) for k in T.get("kiyas", []) if k[1] is not None]
+    rows += [(f"{g['saat']:02d}:00 güncel", g["tahmin"], "gunici") for g in R.get("gun_ici", [])]
+    if not rows:
+        return ""
+    x = R["odak"]
+    L = (10.2 if kisa else 15.5) * fs
+    Rm = 3.6 * fs if aksam else 1.2 * fs
+    satir, ust, alt = 2.3 * fs, 1.9 * fs, 2.0 * fs
+    H = ust + satir * len(rows) + alt
+    vmax = max([v for _, v, _ in rows] + [x, 100])
+    vmax = 100 * (int(vmax // 100) + 1)
+
+    def X(v):
+        return L + v / vmax * (W - L - Rm)
+
+    o = [f'<svg class="{cls}" viewBox="0 0 {W} {H:.0f}" role="img" style="font-size:{fs}px" '
+         f'aria-label="Günlük odak tahminleri ve gerçek">']
+    adim = 100 if vmax <= 500 else 200
+    for v in range(0, vmax + 1, adim):
+        o.append(f'<line class="grid" x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{ust:.1f}" y2="{H - alt:.1f}"/>'
+                 f'<text class="axis" x="{X(v):.1f}" y="{H - 0.5 * fs:.1f}" text-anchor="middle">{v}</text>')
+    hatalar_ = [abs(v - x) for _, v, _ in rows]
+    for i, (ad, v, rol) in enumerate(rows):
+        y = ust + satir * (i + 0.5)
+        o.append(f'<text class="kl" x="0" y="{y + 0.35 * fs:.1f}">{html.escape(ad)}</text>'
+                 f'<text class="kv" x="{L - 0.9 * fs:.1f}" y="{y + 0.35 * fs:.1f}" text-anchor="end">{v:.0f}</text>')
+        o.append(f'<line class="ks" x1="{X(0):.1f}" x2="{X(v):.1f}" y1="{y:.1f}" y2="{y:.1f}"/>')
+        o.append(f'<circle class="kd {rol}" cx="{X(v):.1f}" cy="{y:.1f}" r="{0.42 * fs:.1f}"><title>{html.escape(ad)}: '
+                 f'{v:.0f} dk</title></circle>')
+        if aksam:
+            en = hatalar_[i] == min(hatalar_)
+            o.append(f'<text class="ke{" en" if en else ""}" x="{W}" y="{y + 0.35 * fs:.1f}" text-anchor="end">'
+                     f'{v - x:+.0f}</text>')
+    etiket = f"gerçek {x:.0f}" if aksam else f"şimdi {x:.0f}"
+    o.append(f'<line class="kg" x1="{X(x):.1f}" x2="{X(x):.1f}" y1="{ust - 0.3 * fs:.1f}" y2="{H - alt:.1f}"/>'
+             f'<text class="kgt" x="{X(x):.1f}" y="{ust - 0.6 * fs:.1f}" text-anchor="middle">{etiket}</text>')
+    if aksam:
+        o.append(f'<text class="axis" x="{W}" y="{ust - 0.6 * fs:.1f}" text-anchor="end">hata</text>')
+    o.append("</svg>")
+    return "".join(o)
 
 
 def svg(T: dict, F: list[float], R: dict, past: list[dict], W: int = 1000, H: int = 400, fs: int = 13,
@@ -397,6 +611,14 @@ EK_CSS = """
 .chart .axis{font-size:inherit}.chart svg.dar{display:none}
 @media (max-width:640px){.chart svg.genis{display:none}.chart svg.dar{display:block}.kpi:last-child{grid-column:1/-1}}
 .nw{white-space:nowrap}
+.chart .kl{fill:var(--text)}.chart .kv{fill:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.chart .ks{stroke:var(--border);stroke-width:2}
+.chart .kd{stroke-width:2;stroke:var(--accent);fill:#fff}.chart .kd.birincil{fill:var(--accent)}
+.chart .kd.gunici{fill:var(--text);stroke:var(--text)}
+.chart .kg{stroke:var(--text);stroke-width:2}.chart .kgt{fill:var(--text);font-weight:600}
+.chart .ke{fill:var(--muted);font-variant-numeric:tabular-nums}.chart .ke.en{fill:var(--text);font-weight:600}
+.legend i.d{width:10px;height:10px;border:2px solid var(--accent);border-radius:50%;background:#fff}
+.legend i.d.f{background:var(--accent)}.legend i.d.k{background:var(--text);border-color:var(--text)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13.5px;color:var(--muted);margin:0;padding:0;list-style:none}
 .legend li{display:flex;align-items:center;gap:8px}.legend i{display:inline-block;width:18px;height:0;border-top:2.6px solid var(--text)}
 .legend i.b{border:0;height:10px;background:var(--accent);opacity:.3}.legend i.p{border-top:1.5px dashed #73736c}
@@ -432,12 +654,29 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
     veri = "bugün için veri yok" if R["son"] is None else f"son veri {_hm(R['son'])}"
     misafir = (f'<li><i class="m"></i>PC başında değil varsayımı {_hm(T["misafir"][0])}–{_hm(T["misafir"][1])}</li>'
                if T["misafir"] else "")
+    aralik_not = ("Tahmin: son 7 geçerli günün ortalaması (gece deneyi: hiçbir sabah modeli bunu anlamlı geçmedi). İç bant "
+                  "geçmiş hatalarının %25–75'i, dış bant %10–90. LightGBM gölgede tutuluyor"
+                  if T.get("yeni") else "Model aralığı: son 7 günün temposu ile LightGBM noktası arasında")
     blok_not = ("; PC başında olunmayan blok için ikisinden de o saatlerin geçmiş payı düşüldü" if T["misafir"] else "")
+    ad = T.get("ad", "Model").lower()
+    ham = T.get("ham") or {}
+    if not T.get("yeni") and ham.get("son7") is not None:     # eski biçim: "model 328 · son7 228" (ham, blok düşülmeden)
+        odak_alt = f"model {ham['birincil']:.0f} · son7 {ham['son7']:.0f}"
+        if T["misafir"]:
+            odak_alt += f"\nblok düşülünce {lo:.0f}–{hi:.0f}"
+    else:
+        odak_alt = f"{ad} {lo:.0f}–{hi:.0f}"
+        if ham.get("lightgbm") is not None and T.get("yeni"):
+            odak_alt += f"\nLightGBM {ham['lightgbm'] * ham.get('ko', 1):.0f}"
+    gi = R.get("gun_ici") or []
+    if gi and not aksam:
+        odak_alt += f"\n{gi[-1]['saat']:02d}:00 güncel {gi[-1]['tahmin']:.0f}"
+    elif R["f"] >= 0.05 and not aksam:
+        odak_alt += f"\nbu saatte {a:.0f}–{b:.0f}"
     kpis = [
-        ("Odak", f"{x:.0f}<small>dk</small>",
-         f"model {lo:.0f}–{hi:.0f}" + (f"\nbu saatte {a:.0f}–{b:.0f}" if R["f"] >= 0.05 and not aksam else "")),
-        ("Net aktif", f"{R['aktif']:.0f}<small>dk</small>", f"model {alo:.0f}–{ahi:.0f}"),
-        ("Dağılma", f"%{R['dag_pay'] * 100:.0f}", f"model %{dlo * 100:.0f}–{dhi * 100:.0f}"),
+        ("Odak", f"{x:.0f}<small>dk</small>", odak_alt),
+        ("Net aktif", f"{R['aktif']:.0f}<small>dk</small>", f"{ad} {alo:.0f}–{ahi:.0f}"),
+        ("Dağılma", f"%{R['dag_pay'] * 100:.0f}", f"{ad} %{dlo * 100:.0f}–{dhi * 100:.0f}"),
         ("Şaşkınlık", _pct(my) if my is not None else "–",
          "tahmin dağılımında\nyüzdelik" if my is not None else "gün başlayınca"),
         ("Geçmişe göre", _pct(gy) if gy is not None else "–",
@@ -447,6 +686,27 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
     k_html = "".join(f'<div class="kpi"><h3>{e(h)}</h3><div class="v">{v}</div><div class="f">'
                      + "<br>".join(f'<span class="nw">{e(x_)}</span>' for x_ in f.split("\n")) + "</div></div>"
                      for h, v, f in kpis)
+    k_w, k_d = svg_kiyas(T, R, aksam, 1000, 13, "genis"), svg_kiyas(T, R, aksam, 400, 12, "dar", kisa=True)
+    ham_not = ""
+    if T["misafir"] and ham.get("son7") is not None:
+        hk = [f"model {ham['birincil']:.0f}" if not T.get("yeni") else f"{ad} {ham['birincil']:.0f}", f"son 7 gün {ham['son7']:.0f}"]
+        ham_not = (f" Ham tahminler {', '.join(hk)} dk; PC başında olunmayan {_hm(T['misafir'][0])}–{_hm(T['misafir'][1])} "
+                   f"bloğunun geçmiş payı (%{(1 - ham.get('ko', 1)) * 100:.0f}) düşüldü.")
+    gi_not = ""
+    if gi:
+        g = gi[-1]
+        gi_not = (f" {g['saat']:02d}:00 güncel: o saate kadar bilinen {g['bilinen']:.0f} dk + son 7 günün kalan saatleri "
+                  f"{g['kalan']:.0f} dk.")
+    elif not aksam:
+        gi_not = " 12:00 ve 16:00'da güncellenmiş tahmin eklenir."
+    leg = ('<li><i class="d f"></i>birincil</li><li><i class="d"></i>'
+           + ("gölge" if T.get("yeni") else "son 7 gün") + '</li>'
+           + ('<li><i class="d k"></i>gün içi güncel</li>' if gi else ""))
+    kiyas_html = (f'''<section class="panel"><h2>Tahminler <span class="meta">günlük odak, dk{" · sağda hata" if aksam else ""}</span></h2>
+<div class="chart">{k_w}{k_d}</div>
+<ul class="legend">{leg}<li><i></i>{"gerçek" if aksam else "şimdiye kadar"}</li></ul>
+<p class="lede">{e((gi_not + ham_not).strip())}</p>
+</section>''' if k_w else "")
     best_line = (f"Geçmiş {len(past)} günün en iyisi {best['odak']:.0f} dk ({_gun_ad(best['gun'])}). "
                  + ("Bugün onu geçtin." if best and x > best["odak"] else
                     f"Geçmek için {best['odak'] - x:.0f} dk daha." if best else "")) if best else ""
@@ -471,12 +731,14 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
 <section class="kpis">{k_html}</section>
 <section class="panel"><h2>Birikimli odak <span class="meta">dakika, saat saat</span></h2>
 <div class="chart">{svg(T, F, R, past, 1000, 420, 13, "genis")}{svg(T, F, R, past, 400, 300, 12, "dar")}</div>
-<ul class="legend"><li><i></i>bugün</li><li><i class="b"></i>model aralığı</li><li><i class="p"></i>en iyi gün</li>
+<ul class="legend"><li><i></i>bugün</li><li><i class="b"></i>{e(ad)} aralığı{" (%50 / %80)" if T.get("yeni") else ""}</li><li><i class="p"></i>en iyi gün</li>
 <li><i class="g"></i>geçmiş günler</li>{misafir}</ul>
 </section>
+{kiyas_html}
 <section class="panel"><details><summary>Nasıl hesaplanıyor</summary><div class="body">
-<p>Model aralığı: son 7 günün temposu ile LightGBM noktası arasında{blok_not}. Saatlere dağılım geçmiş {e(T['yer'])} günlerinin
-saat profilinden.</p>
+<p>{e(aralik_not)}{blok_not}. Saatlere dağılım geçmiş {e(T['yer'])} günlerinin saat profilinden.</p>
+<p>12:00 / 16:00 güncel tahmin: o saate kadar bilinen odak (25 dk'yı doldurmuş blokların o ana kadarki kısmı) + son 7 geçerli
+günün kalan saatlerindeki ortalama odak. Gece deneyinde (38 gün) günlük hatayı 12:00'de 23, 16:00'da 29 dk azalttı.</p>
 <p>Şaşkınlık: model aralığının ortasına modelin geçmiş hatalarını ({e(str(T.get('egitim_gun') or ''))} günlük eğitim, zaman sıralı CV)
 ekleyip bu saate ölçekledim; gerçek değer o dağılımın hangi yüzdeliğinde. Açık bant %10–90.</p>
 <p>Odak: en az 25 dk süren, dağıtıcı payı %10'un altındaki blok (cfv.worktrack_analiz). Net aktif: 1 saatten uzun tek pencere hariç.</p>
@@ -493,8 +755,13 @@ def uret(gun: dt.date, simdi: dt.datetime) -> str:
     P = T["panel"]                    # gece dondurması: dondurma anının profili/geçmişi/CV hatası (yoksa güncel dosyalar)
     F = profil(P.get("saat_profili") or verim_dir() / "saat-profili.tsv", T["yer"], T["misafir"])
     cat = wa.Kategorici(wa.load_extra())
-    rows = bugun_satirlari(aktivite_path(), gun)
+    tum = bugun_satirlari(aktivite_path(), gun, onceki=8)          # son 7 günün saat profili için 8 gün geriden
+    d0 = _gun0(gun)
+    rows = [r for r in tum if float(r["start"]) >= d0 - 6 * 3600]
     G = gerceklesen(rows, gun, cat)
+    bl = odak_bloklari(tum, cat)
+    gecmis7 = [gun - dt.timedelta(days=k) for k in range(1, 8)]
+    s7 = son7_saat(bl, gun, gecerli_gunler(tum, gecmis7, verim_dir() / "gunluk-verim.tsv"))
     past = gecmis(P.get("gecmis_odak") or tahmin_dir() / "ozellikler.tsv", wa.out_dir() / "odak_bloklari.tsv", gun)
     err = ([g - m for _, g, m in P["cv_odak"]] if P.get("cv_odak") else hatalar(tahmin_dir() / "cv-odak_dk.tsv"))
     if simdi.date() > gun:
@@ -505,6 +772,7 @@ def uret(gun: dt.date, simdi: dt.datetime) -> str:
         t = simdi.hour + simdi.minute / 60
         aksam = simdi.hour >= AKSAM_SAAT
     R = hesapla(T, F, G, past, err, t, aksam)
+    R["gun_ici"] = gun_ici(bl, s7, gun, t, G["son"], T["misafir"])
     return sayfa(T, F, R, past, gun, simdi, aksam)
 
 

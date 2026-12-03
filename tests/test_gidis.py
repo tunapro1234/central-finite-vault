@@ -169,3 +169,14 @@ def test_model_durust_notu(ortam):
     html = gd.sayfa(gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ)))
     assert "Dürüst not" in html and "başabaş" in html and "108 dk/gün" in html
     assert "Son 15 günde model 78, taban 68 dk" in html and "zaman ağırlıklı" in html
+
+
+def test_son_tahmin_yeni_bicim_adi(tmp_path):
+    import json as _j
+    don = tmp_path / "donmus"
+    don.mkdir()
+    (don / "2030-01-05.json").write_text(_j.dumps({
+        "hedef": "2030-01-05", "hedefler": {"odak_dk": {"nokta": 200.0, "mae": {"model": 110, "son7": 100}}},
+        "birincil": {"yontem": {"odak_dk": "son7"}}, "panel": {"cv_odak": [["2030-01-01", 210.0, 200.0]]}}))
+    m = gd.son_tahmin(don)
+    assert m["ad"] == "Tahmin (son 7 gün)" and m["nokta"] == 200.0 and m["err"] == [10.0]
