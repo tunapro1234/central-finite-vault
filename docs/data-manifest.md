@@ -25,6 +25,7 @@ Durum anahtarı: ⬜ bekleniyor · 🟨 kısmi/sürüyor · 🟩 ham veri hazır
 | 6 | BeReal GDPR | `raw/bereal/` | ZIP → JSON + görseller | her BeReal: zaman, ön/arka foto, konum | ⬜ Tuna talep edecek |
 | 8 | **Google Calendar** (ana takvim) | `raw/google-calendar/events.json` (+ `changes.jsonl`, `state.json`) — **cfv yazar** (photos değil) | Google Calendar API JSON (gog, salt-okur) | tüm takvimler, tekrarlar açılmış, 2010 → bugün+400 gün; silinen olaylar `changes.jsonl`'da arşivlenir; tatil takvimi import'ta atlanır | ✅ sürekli senkron: `cfv-gcal-sync.timer` (30 dk), ~4.100 event |
 | 7 | Google Takeout — YouTube | `raw/google-takeout/` | `watch-history.json` (JSON seç, HTML değil) | izleme zamanı, video başlığı, kanal | ⬜ Tuna talep edecek |
+| 9 | **Android telefon** (Redmi Note 8, CFV Köprü) | `raw/phone-usage/`, `raw/phone-konum/`, `raw/phone-adim/`, `raw/phone-bildirim/` → `<YYYY-MM-DD>/<batch>.jsonl` — **phoned yazar** | JSONL, satır başına bir kayıt; gün kapanınca `SHA256SUMS` + `.tamam`; geç paket `_gec/` | hangi saatte hangi uygulama ön planda + ekran/kilit; konum noktaları; adım artışı; bildirim geldi/kaldırıldı | ⬜ kurulum günü başlar (emülatörde sentetik veriyle denendi) |
 
 ### Google Takvim senkronu
 - `systemd --user` timer `cfv-gcal-sync.timer` her 30 dakikada `cfv sync gcal` çalıştırır
@@ -37,6 +38,13 @@ Durum anahtarı: ⬜ bekleniyor · 🟨 kısmi/sürüyor · 🟩 ham veri hazır
 - Ağ yok / token düştü: log'a yazar, dosyalara dokunmaz, 0 ile çıkar. Olayların %20'sinden
   fazlası birden silinmiş görünürse yazmaz (yarım çekime karşı koruma).
 - Log: `data/logs/gcal-sync.log` · durum: `uv run cfv sync gcal --status`.
+
+### Android telefon (`data/raw/phone-*/`)
+
+- Kalıp ve alanlar: `/srv/cfv-phone/SEMA.md` (kaynak repo cfv-phone). Yazan: telefondaki CFV Köprü → sunucudaki `phoned`;
+  dosya O_EXCL, yalnız ekleme, silme yok. Gün = telefonun yerel günü.
+- Okuyucular yalnız `.tamam`'lı günleri kesin sayar; `_gec/`'teki paketler kapanmış güne sonradan gelenlerdir, zaman damgasıyla güne eklenir.
+- Kullanım özeti (yalnız okur): `python3 /srv/cfv-phone/setup/kullanim-ozet.py data/raw/phone-usage --gun <YYYY-MM-DD>`.
 
 ### Gmail (`data/raw/gmail/<hesap>/`)
 
@@ -75,3 +83,4 @@ Durum anahtarı: ⬜ bekleniyor · 🟨 kısmi/sürüyor · 🟩 ham veri hazır
 - 2026-11-01 — yedekten çıkarılan ağaç (`extract-2026-11-01/`) eklendi: notlar, takvim, kişiler, SMS, WhatsApp, Zepp, sesli notlar.
 - 2026-11-01 — ilk importlar: fotolar, notlar+ödevler, iOS takvim, WhatsApp, Zepp. Takvimin ana kaynağı Google (Takeout/vdirsyncer bekleniyor). Sesli notlar kapsam dışı.
 - 2026-11-01 — Google Calendar: gog ile salt-okur sürekli senkron (`data/raw/google-calendar/`, timer 30 dk). İlk çekim 4.257 olay (5 takvim).
+- 2026-12-03 — Android telefon kaynağı (#9) eklendi: `raw/phone-usage|konum|adim|bildirim/<gün>/`, kalıp `/srv/cfv-phone/SEMA.md` (server-cfv kararı). Gerçek telefondan henüz veri yok.
