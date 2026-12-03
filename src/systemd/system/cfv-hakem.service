@@ -1,0 +1,22 @@
+[Unit]
+Description=CFV: haftalık hakem (zaman hedeflere gidiyor mu, metrik mi oynanıyor; 3 satır + sayı tablosu)
+Documentation=file:///srv/cfv/prod/src/cfv/hakem.py
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+# Hedefler data/config/hedefler.json (600, repo dışı). Kaynaklar salt okunur: /srv/cfv/zihin, /srv/cfv/verim,
+# /srv/cfv/uyku, data/processed/worktrack, /srv altındaki git repoları, cfv.sqlite (?mode=ro).
+# Çıktı data/processed/hakem/<hafta>.md (600). Sağlık (uyku) yalnız md'de; bp metnine girmez.
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+# bp msg servis imzası, hedef server-cfv
+Environment=BP_AGENT=cfv-hakem
+Environment=BP_OWNER=server-cfv
+UMask=0077
+ExecStart=/root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.hakem
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=15min

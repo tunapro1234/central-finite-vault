@@ -1,0 +1,10 @@
+[Unit]
+Description=CFV: haftalık hakem, Pazar 21:30
+
+[Timer]
+OnCalendar=Sun *-*-* 21:30:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
