@@ -8,7 +8,7 @@ Ucuz başlar: raw/sabah, raw/zepp-cloud (yalnız .tamam'lı klasörler, gecmis-*
 sahne kopyası yok). Değiştiyse: gece turu koşuyorsa çık → .akis.lock (en çok 2 dk dene; alınamazsa sonraki tik)
 → borg penceresindeyse çık → sahne kopya → `cfv ingest <SOURCES'ta olanlar>` → azalma denetimi (DUR: canlıya
 yazmaz, aynı parmak izi tekrar denenmez) → canlıya yayın → gün kapanışı (revizyon). Tree/foto/büyüme yok (gece turu).
-Durum: data/logs/akis-hafif.json · satırlar gunluk.log'a "[hafif]" önekiyle · uyarı bp msg server-cfv (aynı metin
+Durum: data/logs/akis-hafif.json · satırlar gunluk.log'a "[hafif]" önekiyle · uyarı bp msg cfv-main (aynı metin
 24 saatte bir). Gece turu kendi `ingest all`'undan önce aldığı parmak izini buraya yazar → ertesi tik tekrar işlemez.
 """
 

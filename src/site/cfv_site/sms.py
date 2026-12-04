@@ -1,12 +1,12 @@
 """⛔ KULLANILMIYOR (2026-11-09, Tuna kararı): SMS işi server-sms agent'ına geçti; bu modül sunucuya/servise
-bağlı DEĞİL. Silinmedi (server-cfv: hiçbir şey silme); server-sms isterse referans olarak okuyabilir.
+bağlı DEĞİL. Silinmedi (cfv-main: hiçbir şey silme); server-sms isterse referans olarak okuyabilir.
 
 iPhone Kestirmeler → SMS ham kaydı (POST /ingest/sms, Bearer token).
 
 - Token yalnız `src/site/cfv-site sms-token` ile Tuna'nın terminalinde üretilir ve yalnız ekrana basılır;
   sunucuda sha256'sı durur: <state>/sms-token (600). Dosya yoksa uç KAPALI (503).
 - Kayıt: <CFV_SMS_DIR>/YYYY-MM.jsonl, yalnız ekleme (600). Satır: received_at, sender, text, alindi_utc.
-  cfv.sqlite'a aktarma burada değil (server-cfv okuyucusu).
+  cfv.sqlite'a aktarma burada değil (cfv-main okuyucusu).
 - Tekilleştirme: sha256(sender + normalize metin); aynı anahtar son yazılışından 10 dk içinde gelirse yazılmaz
   (200 döner). Son saatin anahtarları bellekte; açılıştan sonraki ilk istekte dosyadan yüklenir.
 - Tek kullanımlık kod (OTP) içeren SMS hiç yazılmaz; yalnız aylık sayaç: <state>/sms-otp-count.json.

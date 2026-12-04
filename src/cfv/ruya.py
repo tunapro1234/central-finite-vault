@@ -342,7 +342,7 @@ def dispatch(keys: list[str]) -> None:
     shutil.copy(Path(__file__).with_name("ruya_agent.md"), jobs_dir() / "CLAUDE.md")
     st = subprocess.run(["bp", "status", "--json"], capture_output=True, text=True).stdout or "{}"
     if not any(a["name"] == AGENT and a["status"] != "closed" for a in json.loads(st).get("agents", [])):
-        subprocess.run(["bp", "open", AGENT, str(jobs_dir()), "--claude", "--parent", "server-cfv", "--no-prompt", "--",
+        subprocess.run(["bp", "open", AGENT, str(jobs_dir()), "--claude", "--parent", "cfv-main", "--no-prompt", "--",
                         "--model", "claude-haiku-5-5", "--effort", "medium", "--strict-mcp-config",
                         "--disallowedTools", "Bash", "WebFetch", "WebSearch"], capture_output=True)
     for k in keys:
@@ -358,7 +358,7 @@ def alert(msg: str) -> None:
     if os.environ.get("CFV_RUYA_UYARI", "1") == "0" or "PYTEST_CURRENT_TEST" in os.environ:
         return
     real = db.data_dir().resolve() == (db.REPO_ROOT / "data").resolve()
-    subprocess.run(["bp", "msg", "server-cfv", f"{'' if real else 'DENEME '}{msg} (log: {logp})"], capture_output=True)
+    subprocess.run(["bp", "msg", "cfv-main", f"{'' if real else 'DENEME '}{msg} (log: {logp})"], capture_output=True)
 
 
 # ---- 4. kararlar (kişi önerisi onay/ret; (source_kind, alias) anahtarlı, silinmez) --------------

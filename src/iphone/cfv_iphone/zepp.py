@@ -309,7 +309,7 @@ def k_cek(a, simdi: dt.datetime | None = None) -> int:
 def _bp(mesaj: str) -> None:
     import subprocess
     try:
-        subprocess.run(["bp", "msg", "server-cfv", f"[cfv-zepp] {mesaj}"], timeout=60, capture_output=True)
+        subprocess.run(["bp", "msg", "cfv-main", f"[cfv-zepp] {mesaj}"], timeout=60, capture_output=True)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 

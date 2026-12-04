@@ -11,7 +11,7 @@ Type=oneshot
 UMask=0077
 Environment=HOME=/root
 Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
-Environment=BP_OWNER=server-cfv
+Environment=BP_OWNER=cfv-main
 Environment=CFV_WORKERS=4
 ExecStart=/root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m akis.hafif
 Nice=19

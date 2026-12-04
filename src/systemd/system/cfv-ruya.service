@@ -8,8 +8,8 @@ Type=oneshot
 UMask=0077
 Environment=HOME=/root
 Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
-# bp msg servis imzası "[service:cfv-ruya]"; hedef server-cfv ve altıyla sınırlı (cfv-ruya-yorum dahil)
-Environment=BP_OWNER=server-cfv
+# bp msg servis imzası "[service:cfv-ruya]"; hedef cfv-main ve altıyla sınırlı (cfv-ruya-yorum dahil)
+Environment=BP_OWNER=cfv-main
 ExecStart=/root/.local/bin/uv run --quiet --directory /srv/cfv/prod cfv ruya tur
 Nice=19
 IOSchedulingClass=idle

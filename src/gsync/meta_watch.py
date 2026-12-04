@@ -60,7 +60,7 @@ def notify(account: str, m: dict) -> bool:
     ok_l = subprocess.run(["laptop-notify", "Instagram verisi hazır",
                            f"{short} hesabına Meta indirme maili geldi, bağlantı birkaç gün geçerli",
                            "normal"], check=False, capture_output=True).returncode == 0
-    ok_b = subprocess.run(["bp", "msg", "server-cfv",
+    ok_b = subprocess.run(["bp", "msg", "cfv-main",
                            f"Instagram verisi hazır: {short} hesabına Meta indirme maili geldi ({when}); "
                            f"bağlantı birkaç gün geçerli. Tuna'ya laptop-notify "
                            f"{'gitti' if ok_l else 'GİTMEDİ'}."],

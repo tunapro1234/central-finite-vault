@@ -1,4 +1,4 @@
-"""Tazelik denetimi: kaynak başına son ham veri + DB'deki son olay; eşik aşılırsa bp msg server-cfv.
+"""Tazelik denetimi: kaynak başına son ham veri + DB'deki son olay; eşik aşılırsa bp msg cfv-main.
 
 Eşikler (server-cfv, 2026-11-10/12): foto indirici son başarılı tur > 36 sa ya da son tur giriş/hata → hemen;
 iCloud'da en yeni çekim > 5 gün (telefon senkronu; indirici sağlamken), takvim > 1 gün, gmail > 2 gün, iPhone yedeği > 8 gün;
@@ -329,10 +329,10 @@ def due(problems: list[tuple[str, str]], now: dt.datetime | None = None, *, save
 
 
 def alert(msg: str, *, title: str = "cfv gece turu") -> bool:
-    """bp msg server-cfv; olmazsa journal + laptop-notify. bp gönderdiyse True."""
+    """bp msg cfv-main; olmazsa journal + laptop-notify. bp gönderdiyse True."""
     msg = msg[:1500]
     try:
-        sent = subprocess.run(["bp", "msg", "server-cfv", msg], check=False, capture_output=True,
+        sent = subprocess.run(["bp", "msg", "cfv-main", msg], check=False, capture_output=True,
                               timeout=120).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         sent = False

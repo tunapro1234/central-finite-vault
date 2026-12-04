@@ -1,5 +1,5 @@
 [Unit]
-Description=CFV: odak uyarısı (şu an süren video/dağınıklık serisi → laptop-notify + server-cfv'ye kopya)
+Description=CFV: odak uyarısı (şu an süren video/dağınıklık serisi → laptop-notify + cfv-main'ye kopya)
 Documentation=file:///srv/cfv/prod/src/cfv/odak_uyari.py
 RequiresMountsFor=/mnt/depo1
 
@@ -13,9 +13,9 @@ Environment=CFV_DATA=/mnt/depo1/cfv/data
 Environment=CFV_GOG=/srv/cfv/prod/src/gsync/gog-ro
 Environment=HOME=/root
 Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
-# laptop-notify gönderen adı; bp msg servis imzası, hedef server-cfv
+# laptop-notify gönderen adı; bp msg servis imzası, hedef cfv-main
 Environment=BP_AGENT=cfv-odak-uyari
-Environment=BP_OWNER=server-cfv
+Environment=BP_OWNER=cfv-main
 UMask=0077
 # gog anahtarlık şifresi kabukta yüklenir (bkz. cfv-gcal-sync.service); içerik hiçbir yere yazılmaz
 ExecStart=/bin/sh -c '. /root/.config/gogcli/keyring-pass.env && exec /root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.odak_uyari'

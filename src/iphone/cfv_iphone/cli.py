@@ -43,7 +43,7 @@ def _kilit():
 
 def _bp(mesaj: str) -> None:
     try:
-        subprocess.run(["bp", "msg", "server-cfv", f"[cfv-iphone] {mesaj}"], timeout=60, capture_output=True)
+        subprocess.run(["bp", "msg", "cfv-main", f"[cfv-iphone] {mesaj}"], timeout=60, capture_output=True)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
@@ -170,7 +170,7 @@ def yeni_bayt(kok: Path) -> int:
 
 
 def _buyume(yayin: list[Path]) -> None:
-    """PLAN §10: 4 haftalık ortalama > 3 GB/hafta ya da depo1 boş < 150 GB → uyarı (server-cfv; server-main'e iletir)."""
+    """PLAN §10: 4 haftalık ortalama > 3 GB/hafta ya da depo1 boş < 150 GB → uyarı (cfv-main; server-main'e iletir)."""
     gb = sum(yeni_bayt(p) for p in yayin) / 1e9
     gecmis = (durum_oku().get("buyume_gb") or [])[-3:] + [round(gb, 2)]
     bos = shutil.disk_usage(ayar.data()).free / 1e9
@@ -357,7 +357,7 @@ def k_sifre_kur(a) -> int:
     r = subprocess.run(["idevicebackup2", "-u", udid, "-i", "encryption", "on"])
     if r.returncode != 0:
         print("telefonda şifreleme açılamadı. Şifreleme daha önce başka bir şifreyle açıldıysa telefonun yedek şifresi "
-              "o eski şifredir: bunu cfv-iphone'a (server-cfv) yaz, değiştirmeyi birlikte yapalım.", file=sys.stderr)
+              "o eski şifredir: bunu cfv-iphone'a (cfv-main) yaz, değiştirmeyi birlikte yapalım.", file=sys.stderr)
         return 1
     print("tamam. Sıradaki: cfv-iphone yedek --usb (ilk tam yedek, ~40 dk, telefon takılı kalsın)")
     return 0

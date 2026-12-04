@@ -1,4 +1,4 @@
-"""Odak uyarısı: Tuna ŞU AN dağılmışsa kısa, doğrudan bir bildirim (laptop-notify) + server-cfv'ye kopya.
+"""Odak uyarısı: Tuna ŞU AN dağılmışsa kısa, doğrudan bir bildirim (laptop-notify) + cfv-main'ye kopya.
 
     python -m cfv.odak_uyari [--dry-run] [--simdi 2026-12-03T15:00]      (cfv-odak-uyari.timer, 2 dk'da bir)
 
@@ -516,7 +516,7 @@ def karar(rows: list[dict], now: dt.datetime, state: dict, cat, hy, *, geldi: fl
 
 def gonder(txt: str) -> list[str]:
     errs = []
-    for cmd in (["laptop-notify", "Odak", txt, "normal"], ["bp", "msg", "server-cfv", f"[odak-uyari] Tuna'ya: {txt}"]):
+    for cmd in (["laptop-notify", "Odak", txt, "normal"], ["bp", "msg", "cfv-main", f"[odak-uyari] Tuna'ya: {txt}"]):
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             if p.returncode != 0:

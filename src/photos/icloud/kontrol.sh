@@ -79,9 +79,9 @@ fi
 if [ ${#sorun[@]} -gt 0 ]; then
   msg="[cfv-icloudpd kontrol]${CFV_DENEME:+ DENEME (sahte sorun, gerçek değil):} $(IFS='; '; echo "${sorun[*]}"). medya=$medya indirilen=$indirilen$( [ "$artik" -gt 0 ] && echo " artık (hedefle aynı): $artik"). Log: $LOG"
   "$BP" msg "$TO" "$msg" >/dev/null 2>&1 || logger -t cfv-icloudpd "$msg"
-  case "$msg" in *depo4*) "$BP" msg server-cfv "$msg" >/dev/null 2>&1 ;; esac
+  case "$msg" in *depo4*) "$BP" msg cfv-main "$msg" >/dev/null 2>&1 ;; esac
   if [ "$sonuc" = giris-gerekiyor ]; then
-    "$BP" msg server-cfv "iCloud oturumu düştü: Tuna'nın yeniden giriş yapması (2FA) gerekiyor. Komut: /srv/central-finite-vault/src/photos/icloud/giris.sh" >/dev/null 2>&1
+    "$BP" msg cfv-main "iCloud oturumu düştü: Tuna'nın yeniden giriş yapması (2FA) gerekiyor. Komut: /srv/central-finite-vault/src/photos/icloud/giris.sh" >/dev/null 2>&1
     command -v laptop-notify >/dev/null && laptop-notify "iCloud girişi gerekiyor" "Sunucu foto çekimi durdu: giris.sh ile 2FA gir" critical
   fi
 fi

@@ -5,8 +5,8 @@ Bakılanlar (data/raw/google-calendar/, data/raw/gmail/<hesap>/ state.json + ver
   takvim: last_ok < 26 sa, failures = 0, events.json fetched_at < 26 sa,
           takvim sayısı önceki kontrolden az değil, olay sayısı önceki kontrolün %95'inden az değil
   gmail (data/config/gmail-accounts): last_fetch < 26 sa, failures = 0, total azalmamış
-Her gün data/logs/gsync-check.jsonl'a bir satır. Sorun varsa `bp msg server-cfv`;
-(systemd'den "[service:cfv-gsync-check]" imzasıyla, BP_OWNER=server-cfv).
+Her gün data/logs/gsync-check.jsonl'a bir satır. Sorun varsa `bp msg cfv-main`;
+(systemd'den "[service:cfv-gsync-check]" imzasıyla, BP_OWNER=cfv-main).
 bp gönderemezse journal'a `logger` + laptop-notify;
 3 kontrol üst üste sorunluysa her durumda laptop-notify. Sorun yoksa sessiz.
 Kullanım: check.py [--dry-run | --test-alert]
@@ -97,8 +97,8 @@ def check(now: dt.datetime, prev: dict) -> dict:
 
 
 def alert(msg: str, streak: int) -> bool:
-    """bp msg server-cfv; olmazsa journal + laptop. bp gönderdiyse True."""
-    sent = subprocess.run(["bp", "msg", "server-cfv", msg[:1500]], check=False,
+    """bp msg cfv-main; olmazsa journal + laptop. bp gönderdiyse True."""
+    sent = subprocess.run(["bp", "msg", "cfv-main", msg[:1500]], check=False,
                           capture_output=True).returncode == 0
     if not sent:  # bp gönderemezse (eski bp / kimlik yok) → journal + laptop
         subprocess.run(["logger", "-t", "cfv-gsync-check", msg[:1500]], check=False)

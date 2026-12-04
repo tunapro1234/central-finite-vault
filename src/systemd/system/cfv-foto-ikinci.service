@@ -4,8 +4,8 @@ Documentation=file:///srv/cfv/prod/src/photos/icloud/ikinci-kopya.sh
 RequiresMountsFor=/mnt/depo1 /mnt/depo4
 
 [Service]
-# bp msg hedefi server-cfv ve altı (cfv-photos) ile sınırlı; imza [service:<birim>]
-Environment=BP_OWNER=server-cfv
+# bp msg hedefi cfv-main ve altı (cfv-photos) ile sınırlı; imza [service:<birim>]
+Environment=BP_OWNER=cfv-main
 Type=oneshot
 ExecStart=/srv/cfv/prod/src/photos/icloud/ikinci-kopya.sh
 Nice=15

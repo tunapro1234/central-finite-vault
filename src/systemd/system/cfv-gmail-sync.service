@@ -9,8 +9,8 @@ RequiresMountsFor=/mnt/depo1
 Type=oneshot
 UMask=0077
 Environment=HOME=/root
-# bp msg imzası [service:cfv-gmail-sync], hedef server-cfv ve altı (meta_watch)
-Environment=BP_OWNER=server-cfv
+# bp msg imzası [service:cfv-gmail-sync], hedef cfv-main ve altı (meta_watch)
+Environment=BP_OWNER=cfv-main
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=CFV_GOG=/srv/cfv/prod/src/gsync/gog-ro
 # eski messages.jsonl'ların tarihli kopyası (yalnız ekleme); başarısızsa senkron çalışmaz
@@ -18,7 +18,7 @@ ExecStartPre=/bin/sh -c 'for f in /mnt/depo1/cfv/data/raw/gmail/*/messages.jsonl
 # gog anahtarlık şifresi: dosya 'export X=...' biçiminde (EnvironmentFile= okuyamaz, satırı journal'a basar),
 # bu yüzden kabukta yüklenir; içerik hiçbir yere yazılmaz. Dosya repo dışında, root 600.
 ExecStart=/bin/sh -c '. /root/.config/gogcli/keyring-pass.env && exec /root/.local/bin/uv run --quiet --directory /srv/cfv/prod cfv sync gmail --no-ingest'
-# Meta/Instagram "indirmeye hazır" maili → Tuna'ya laptop-notify + server-cfv'ye bp msg (bir kez); hata senkronu bozmaz
+# Meta/Instagram "indirmeye hazır" maili → Tuna'ya laptop-notify + cfv-main'ye bp msg (bir kez); hata senkronu bozmaz
 ExecStartPost=-/usr/bin/python3 -I /srv/cfv/prod/src/gsync/meta_watch.py
 Nice=10
 IOSchedulingClass=idle

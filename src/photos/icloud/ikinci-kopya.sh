@@ -8,13 +8,13 @@
 # Kullanım: ikinci-kopya.sh          kopya; ayın ilk Pazarı (gün<=7) ardından checksum doğrulaması
 #           ikinci-kopya.sh dogrula  yalnız checksum doğrulaması (rsync -anc --itemize, fark=0 olmalı)
 # Doğrulama farkı otomatik DÜZELTMEZ: depo1'de bozulan dosya -c ile iyi kopyanın üzerine yazılırdı.
-# Fark/az yer (<IKINCI_MIN_GB, 20) → bp msg cfv-photos + server-cfv.
+# Fark/az yer (<IKINCI_MIN_GB, 20) → bp msg cfv-photos + cfv-main.
 # Çıkış: 0 tamam/kilit dolu, 3 hedef disk yok, 5 kilit dosyası açılamadı, diğer: rsync rc / doğrulama farkı.
 set -u
 MOD=${1:-kopya}
 . "$(dirname "$0")/ortam.sh"
 MIN_GB=$IKINCI_MIN_GB
-alarm() { "$BP" msg cfv-photos "[ikinci-kopya] $1" >/dev/null 2>&1; "$BP" msg server-cfv "[ikinci-kopya] $1" >/dev/null 2>&1 || logger -t cfv-ikinci "$1"; }
+alarm() { "$BP" msg cfv-photos "[ikinci-kopya] $1" >/dev/null 2>&1; "$BP" msg cfv-main "[ikinci-kopya] $1" >/dev/null 2>&1 || logger -t cfv-ikinci "$1"; }
 LOG=$ST/ikinci-kopya.log
 LISTE=$(mktemp)
 trap 'rm -f "$LISTE"' EXIT

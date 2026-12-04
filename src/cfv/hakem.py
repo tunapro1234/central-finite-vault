@@ -21,7 +21,7 @@ Kaynaklar (hepsi SALT OKUNUR; ortamla değiştirilebilir):
   uyku    CFV_UYKU/uyku.tsv (yüksek/orta güven). SAĞLIK: yalnız md dosyasına yazılır, bp metnine girmez.
 
 Çıktı: <CFV_DATA>/processed/hakem/<hafta>.md (600): 3 satır hüküm + sayı tablosu. Yalnız sayı ve kategori; mesaj,
-prompt metni, agent ya da kişi adı yok. Ardından bp msg server-cfv "[hakem] …" (3 satır, sağlık yok).
+prompt metni, agent ya da kişi adı yok. Ardından bp msg cfv-main "[hakem] …" (3 satır, sağlık yok).
 --dry-run: hiçbir dosya yazmaz, bp msg göndermez; md'yi ve bp metnini ekrana basar.
 Zihin verisi beklenen günden eskiyse hükmün ilk satırı "VERİ BAYAT" ile başlar; hiç yoksa "VERİ YOK".
 """
@@ -731,7 +731,7 @@ def yaz(p: Path, text: str) -> None:
 
 def gonder(txt: str) -> str | None:
     try:
-        p = subprocess.run(["bp", "msg", "server-cfv", txt], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["bp", "msg", "cfv-main", txt], capture_output=True, text=True, timeout=60)
         return None if p.returncode == 0 else f"bp rc={p.returncode}"
     except (OSError, subprocess.SubprocessError) as e:
         return f"bp: {type(e).__name__}"

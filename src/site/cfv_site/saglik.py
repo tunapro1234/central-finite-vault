@@ -36,7 +36,7 @@ from cfv.timeutil import DEFAULT_TZ
 from cfv_site.data import NotSynthetic
 
 YARI_OMUR = 21.0                                   # gün; tahmin_dondur ile aynı
-KAHVE_FARK = 1.4                                   # kahve_oncesi − standart, kg (server-cfv)
+KAHVE_FARK = 1.4                                   # kahve_oncesi − standart, kg (cfv-main)
 KOSULLAR = ("standart", "kahve_oncesi", "bozuk_giyinik", "tahmin", "bilinmiyor")
 KOSUL_AD = {"standart": "standart", "kahve_oncesi": "kahve öncesi", "bozuk_giyinik": "giyinik (bozuk)",
             "tahmin": "tahmin", "bilinmiyor": "koşul yok"}

@@ -94,7 +94,7 @@ uv run pytest
 
 `cfv-gunluk.timer` 05:30'da tetikler; servis foto + gmail çekimleri (05:20) bitene kadar bekler (en çok 2 sa), sonra ham veriyi işler: tarihli zstd `cfv.sqlite`
 yedeği (`processed/yedek/`, otomatik silme yok) → sahne kopyada `cfv ingest all` → kaynak başına azalma denetimi
-(beklenmedik azalmada DUR, canlı DB'ye yazmaz, `bp msg server-cfv`) → canlıya → `cfv tree` → gün kapanışı →
+(beklenmedik azalmada DUR, canlı DB'ye yazmaz, `bp msg cfv-main`) → canlıya → `cfv tree` → gün kapanışı →
 foto türevleri (embed/mid/signals/score; değişen dosyalar önce `photos/yedek-gunluk/<tarih>/`) → büyüme satırı →
 tazelik denetimi. `derive.py match` haftada bir (`cfv-derive-match.timer`, Pazar 00:30). Kod: `src/akis/`.
 

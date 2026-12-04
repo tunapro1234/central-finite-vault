@@ -277,7 +277,7 @@ def test_meta_watch_notifies_once(tmp_path, monkeypatch):
     assert [c[0] for c in calls] == ["laptop-notify", "bp"]
     assert calls[0][1:] == ["Instagram verisi hazır", "me hesabına Meta indirme maili geldi, bağlantı birkaç gün geçerli",
                             "normal"]
-    assert calls[1][1:3] == ["msg", "server-cfv"]
+    assert calls[1][1:3] == ["msg", "cfv-main"]
     assert all("GİZLİ" not in x and "https" not in x and "download is ready" not in x for c in calls for x in c)
 
     calls.clear()
