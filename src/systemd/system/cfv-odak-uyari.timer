@@ -1,10 +1,11 @@
 [Unit]
-Description=CFV: odak uyarısı, 5 dk'da bir (23:30–06:30 kod içinde sessiz)
+Description=CFV: odak uyarısı, 2 dk'da bir (23:30–06:30 kod içinde sessiz)
 
 [Timer]
-OnCalendar=*:0/5
+# Hafif tur (~0.7 sn): activity.jsonl'in son 4 MB'ı + tmux list-clients; takvim yalnız tetik varsa. cfv.sqlite yok.
+OnCalendar=*:0/2
 Persistent=false
-RandomizedDelaySec=20
+RandomizedDelaySec=10
 
 [Install]
 WantedBy=timers.target

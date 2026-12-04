@@ -1,11 +1,12 @@
 [Unit]
-Description=CFV: odak uyarısı (worktrack son 45 dk dağınıksa laptop-notify + server-cfv'ye kopya)
+Description=CFV: odak uyarısı (şu an süren video/dağınıklık serisi → laptop-notify + server-cfv'ye kopya)
 Documentation=file:///srv/cfv/prod/src/cfv/odak_uyari.py
 RequiresMountsFor=/mnt/depo1
 
 [Service]
-# Kaynak /srv/worktrack/data/tunarch/activity.jsonl (salt okunur). Durum data/processed/worktrack/odak-uyari.json.
-# Sessiz saat, saatte 1 / günde 5, boşta ve takvim kontrolü kodun içinde. Takvim gog-ro (salt-okur) ile okunur.
+# Kaynak /srv/worktrack/data/tunarch/activity.jsonl (+ varsa current.json; salt okunur) ve tmux istemci girdi anı.
+# Durum data/processed/worktrack/odak-uyari.json. Sessiz saat, tekrar/günde 5, bilinmeyen-an ve takvim (insan/mola)
+# kontrolü kodun içinde. Takvim gog-ro (salt-okur) ile okunur. cfv.sqlite'a dokunulmaz.
 Type=oneshot
 WorkingDirectory=/srv/cfv/prod
 Environment=CFV_DATA=/mnt/depo1/cfv/data

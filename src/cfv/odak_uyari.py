@@ -1,26 +1,35 @@
-"""Odak uyarısı: laptop kullanımı dağılıyorsa Tuna'ya kısa, samimi bir bildirim (laptop-notify) + server-cfv'ye kopya.
+"""Odak uyarısı: Tuna ŞU AN dağılmışsa kısa, doğrudan bir bildirim (laptop-notify) + server-cfv'ye kopya.
 
-    python -m cfv.odak_uyari [--dry-run] [--simdi 2026-12-03T15:00]      (cfv-odak-uyari.timer, 5 dk'da bir)
+    python -m cfv.odak_uyari [--dry-run] [--simdi 2026-12-03T15:00]      (cfv-odak-uyari.timer, 2 dk'da bir)
 
-Kaynak: /srv/worktrack/data/<host>/activity.jsonl (laptop ~15 dk'da bir iter; SALT-OKUR). Açık (bitmemiş) pencere
-satırı dosyaya odak değişince yazılır: değerlendirme penceresi verinin son anında biter, gecikme ≤ ~15 dk.
-Kategoriler cfv.worktrack_analiz (KURALLAR + özel kategori.json); 1 sa'ten uzun tek pencere sayılmaz (açık kalmış
-olabilir; analizle aynı ilke).
+İlke (2026-12-04): uyarı yalnız davranış SÜRERKEN gelir; geçmişi cezalandırmaz. Eski kural (son 45 dk'nın payı)
+Tuna videoyu bırakıp işe döndükten sonra uyarıyordu; artık ölçülen şey kesintisiz serinin kendisi ve son dakikalar.
 
-Kural (açıklanabilir). Eşikler 2026-12-03'te geçmiş veride (58 gün) 5 dk adımlı canlı simülasyonla seçildi; ölçüt:
-tetiklenen pencereden SONRAKİ 30 dk'nın odak/dağılma payı tabandan (odak %73, dağılma %11) kötü mü:
-  dağılma > .35 → sonraki 30 dk odak %37, dağılma %43 (güçlü); geçiş > 150/sa + odak yok → odak %49;
-  geçiş > 60 → %64 (≈ taban, saatte 60 = pencerelerin medyanı); ≥ 4 kök → %76 (tabandan iyi). Simülasyonda ~1.4 uyarı/gün.
-  (a) dagilma   son 45 dk'da video+sosyal+oyun payı > DAGILMA_ESIK
-  (b) zapping   son 45 dk'da uygulama geçişi > GECIS_ESIK / saat VE pencerede odak bloğu yok
-  (c) agent     son 30 dk'da ≥ KOK_ESIK farklı kök hiyerarşide agent konuşması (her kök ≥ 30 sn; üst seviye hariç)
-Değerlendirme için pencerede en az MIN_AKTIF aktif süre gerekir.
+Kaynak: /srv/worktrack/data/<host>/activity.jsonl (laptop rsync ile 15 dk'da bir ve blok bitiminde iter; SALT-OKUR).
+Bir satır pencere odağı DEĞİŞİNCE yazılır: o an açık olan pencere dosyada yoktur. Laptop current.json'u da
+itiyorsa (30 sn'de bir tazelenen açık pencere) o da okunur ve açık pencere bilinir. "Son bilinen an" (t1) verinin
+son anıdır; şimdiden en çok BILINMEYEN önceyse değerlendirilir, değilse "bilinmiyor" (eski bilgiyle uyarı yok).
+Canlı ek sinyal: sunucudaki tmux istemcilerinin (rush) son klavye/fare girdisi; son bilinen andan ya da son DONUS'tan
+beri girdi varsa Tuna agent terminalindedir → dağılma uyarısı yok.
+Kategoriler cfv.worktrack_analiz (KURALLAR + özel kategori.json); 1 sa'ten uzun tek pencere sayılmaz.
 
-Sessizlik: 23:30–06:30; saatte en çok 1, günde en çok 5 uyarı; laptop 20 dk'dır boştaysa ya da veri 25 dk'dan eskiyse
-yok; son pencere toplantı uygulamasıysa ya da o an takvimde (birincil takvim, gog-ro salt-okur) insan etkinliği varsa (toplantı/Çerçi/görüşme… ya da
-katılımcılı/Meet bağlantılı) yok. Takvim okunamazsa uyarı gider (günlüğe yazılır).
-Metin 6 varyanttan, son kullanılanlar tekrar edilmeden seçilir. Durum: data/processed/worktrack/odak-uyari.json.
-Ham pencere başlığı hiçbir çıktıya yazılmaz; uyarı metninde yalnız kategori ve sayılar var.
+Kurallar (açıklanabilir; t1 = son bilinen an):
+  (a) dagilma  dağıtıcı (video/sosyal/oyun) serisi ≥ SERI_ESIK. Seri başı: t1'den geriye, ≥ KIRIK_IS iş
+               (geliştirme/agent/terminal/belge/ai/planlama/cad) ya da ≥ KIRIK_BOS dağıtıcısız süre görülen ilk
+               noktaya kadar; aradaki kısa iş/boşluklar seriyi bozmaz. Seride dağıtıcı payı ≥ SERI_PAY, son
+               SON_DAG içinde dağıtıcı payı ≥ %50, son DONUS içinde iş < DONUS_IS ve tmux girdisi yok.
+  (b) zapping  son OLCUM'da saatte > GECIS_ESIK uygulama geçişi, odak bloğu yok VE son SON içinde de öyle.
+  (c) agent    son OLCUM'da ≥ KOK_ESIK farklı kök hiyerarşide agent konuşması (her kök ≥ 30 sn) VE son SON
+               içinde hâlâ ≥ 2 kök.
+Tekrar: aynı dağılma serisi sürerse seri ≥ 30 dk ve ilkinden ≥ 15 dk sonra bir kez daha (sert metin), sonra en
+çok saatte 1. Farklı seri ya
+da neden: önceki uyarıdan en az YENI_ARALIK sonra; zapping/agent kendi içinde saatte 1. Günde en çok 5.
+
+Sessizlik: 23:30–06:30; veri 25 dk'dır gelmiyorsa; son pencere toplantı uygulamasıysa; o an takvimde (birincil,
+gog-ro salt-okur) insanlı etkinlik (toplantı/Çerçi/görüşme… ya da katılımcılı/Meet) ya da planlı boş zaman
+(mola/yemek/uyku/spor…; tüm gün tatil/izin) varsa. Takvim okunamazsa uyarı gider (günlüğe yazılır).
+Metin: kategori + şu anki seri süresi; varyantlar döngüyle seçilir. Durum: data/processed/worktrack/odak-uyari.json.
+Ham pencere başlığı / video adı hiçbir çıktıya yazılmaz. cfv.sqlite'a hiç dokunulmaz.
 """
 
 from __future__ import annotations
@@ -44,49 +53,72 @@ from cfv.timeutil import DEFAULT_TZ
 
 SRC = Path(os.environ.get("CFV_WORKTRACK_SRC", "/srv/worktrack/data")) / os.environ.get("CFV_ODAK_HOST", "tunarch")
 TAIL_BYTES = 4 * 2**20          # canlı dosyanın sonu (~ son günler); tamamı okunmaz
-PENCERE = 45 * 60
-KOK_PENCERE = 30 * 60
-MIN_AKTIF = 20 * 60
-DAGILMA_ESIK = 0.35
-GECIS_ESIK = 150.0   # istek 60'tı; 60 = pencerelerin medyanı (65/sa), tahmin gücü yok → p95
-KOK_ESIK = 6         # istek 4'tü; 4+ kökte sonraki 30 dk odak tabandan yüksek → yalnız aşırı uç (p99.7)
+GERI = 3 * 3600                 # seri en çok bu kadar geriye aranır
+# (a) dağılma serisi
+SERI_ESIK = 12 * 60
+SERI_PAY = 0.6
+KIRIK_IS = 3 * 60               # seriyi bitiren iş süresi (dağıtıcısız aralıkta toplam)
+KIRIK_BOS = 8 * 60              # ... ya da dağıtıcısız (nötr/boşta/veri yok) aralık
+SON_DAG = 3 * 60                # "hâlâ" penceresi
+DONUS = 4 * 60                  # işe dönüş: son 4 dk'da ≥ 2 dk iş ya da tmux girdisi
+DONUS_IS = 2 * 60
+IS = {"gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama"}
+# (b), (c)
+OLCUM = 15 * 60
+SON = 5 * 60
+MIN_AKTIF = 8 * 60              # OLCUM içinde en az bu kadar aktif süre
+SON_MIN_AKTIF = 2 * 60
+GECIS_ESIK = 150.0              # saatte geçiş; 60 = pencerelerin medyanı (65/sa), tahmin gücü yok → p95
+KOK_ESIK = 6
 KOK_MIN_SN = 30
-BOSTA = 20 * 60
-VERI_ESKI = 25 * 60
+SON_KOK_MIN_SN = 10
+# zaman / sınırlar
+BILINMEYEN = 10 * 60            # son bilinen an bundan eskiyse değerlendirme yok
+VERI_ESKI = 25 * 60             # dosya bu kadar süredir sunucuya gelmediyse (ctime) yok
+TEKRAR = 15 * 60                # aynı seride ikinci (sert) uyarı: ilkinden ≥ 15 dk sonra VE seri ≥ SERT_ESIK
+SERT_ESIK = 30 * 60
 ARALIK = 60 * 60
+YENI_ARALIK = 20 * 60
 GUNLUK_EN_COK = 5
 SESSIZ = (dt.time(23, 30), dt.time(6, 30))
 UST = {"server-main", "blueprint"}
 AGENT_RE = re.compile(r"^(rush|lush|wush)\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$")
 INSAN_RE = re.compile(r"çerçi|cerci|toplant[ıi]|meeting|görüşme|gorusme|\bcall\b|zoom|\bmeet\b|sunum|mülakat|"
                       r"mulakat|birebir|1:1|randevu", re.I)
+MOLA_RE = re.compile(r"mola|yeme[kğ]|öğle|ogle|kahvalt|lunch|dinner|\bbreak\b|dinlen|boş zaman|bos zaman|serbest|"
+                     r"şekerleme|sekerleme|\bnap\b|uyku|spor|yürüyüş|yuruyus|antrenman|\bgym\b|tatil|izin", re.I)
+TATIL_RE = re.compile(r"tatil|izin|bayram|\boff\b", re.I)
 GOG = os.environ.get("CFV_GOG", str(db.REPO_ROOT / "src" / "gsync" / "gog-ro"))
 BP_TTL = 3600
 
 METIN = {
     "dagilma": [
-        "Son 45 dk'nın %{pay}'i {kat}, bu blok olmuyor. 20 dk kalk, su iç, sonra tek işe dön.",
-        "Tuna, son 45 dk'da {kat} öne geçti (%{pay}). Ekranı kapat, 10 dk yürü, döndüğünde tek sekme.",
-        "Bu blok kaydı: %{pay} {kat}. Kendine gel; 20 dk uzan, alarm kur, sonra en küçük işle başla.",
-        "Son 45 dk'nın çoğu {kat} (%{pay}). Mola ver, yüzünü yıka, döndüğünde tek bir görev seç.",
-        "Odak gitmiş gibi: %{pay} {kat}. Telefonu bırak, 15 dk dışarı çık ya da uzan.",
-        "Tuna, {kat} seni yuttu (%{pay}). 20 dk uyu ya da yürü, sonra yarım kalan işe dön.",
+        "Tuna, iş var, napıyon? {dk} dk'dır {kat}.",
+        "Napıyon Tuna? {dk} dk'dır {kat}. Hadi işe.",
+        "Tuna, {dk} dk'dır {kat} açık. İşe dön.",
+        "{dk} dk oldu, hâlâ {kat}. Kapat, işe dön Tuna.",
+        "Tuna, {kat} {dk} dk'dır sürüyor. İş seni bekliyor.",
+    ],
+    "dagilma_sert": [
+        "Tuna, {dk} dk oldu, hâlâ {kat}. Yeter, kapat şunu, şimdi işe dön.",
+        "Hâlâ {kat}, {dk} dk'dır. Kapat Tuna, iş bekliyor. Şimdi.",
+        "Tuna, ikinci kez söylüyorum: {dk} dk'dır {kat}. Kapat ve işe dön.",
+        "{dk} dk {kat}. Bu kadar yeter Tuna, kapat ve kalk.",
+        "Tuna, ciddiyim: {dk} dk'dır {kat}. Sekmeyi kapat, şimdi.",
     ],
     "zapping": [
-        "Son 45 dk'da saatte {gecis} uygulama değiştirdin, odak bloğu yok. 10 dk kalk, sonra tek pencere.",
-        "Tuna, sekmeler arasında gidip geliyorsun (saatte {gecis} geçiş). Mola ver, dönünce tek işe 25 dk.",
-        "Bu blok dağıldı: saatte {gecis} pencere geçişi. Su iç, nefes al, sonra en kolay işle başla.",
-        "{gecis}/sa geçiş, 25 dk'lık tek odak yok. 20 dk uzan, sonra bir şeyi bitir.",
-        "Kafan dağınık görünüyor (saatte {gecis} geçiş). Kalk, 10 dk yürü, tek pencereyle dön.",
-        "Tuna, zapping modundasın ({gecis}/sa). Kendine gel: 15 dk mola, sonra tek hedef.",
+        "Tuna, {dk} dk'dır pencereden pencereye atlıyorsun. Birini seç, ona dön.",
+        "Napıyon Tuna? {dk} dk'dır sekme sekme geziyorsun. Tek işe dön.",
+        "Tuna, {dk} dk'dır hiçbir pencerede durmuyorsun. Bir tane seç.",
+        "{dk} dk'dır zıplıyorsun Tuna. Tek pencere, tek iş.",
+        "Tuna, dağıldın: {dk} dk'dır pencere değiştirip duruyorsun. Birine otur.",
     ],
     "agent": [
-        "Son 30 dk'da {kok} ayrı agent ağacıyla konuştun. 10 dk mola, sonra birine odaklan.",
-        "Tuna, {kok} hiyerarşi aynı anda açık; bu blok bölünüyor. Kalk, su iç, dönünce tek ağaç.",
-        "{kok} farklı agent kökü arasında koşturuyorsun. Mola ver, sonra en önemlisini seç.",
-        "Agent dağınıklığı: 30 dk'da {kok} kök. 15 dk uzaklaş, sonra sırayla tek tek bak.",
-        "Tuna, {kok} ağaç birden çok. Kendine gel; 20 dk mola, sonra birini bitir.",
-        "Son 30 dk {kok} ayrı işe bölündü. Kalk, nefes al, dönünce tek agentla devam.",
+        "Tuna, {dk} dk'da {kok} ayrı agent ağacı arasında gidip geldin. Birini seç.",
+        "Napıyon Tuna? {kok} agent ağacı arasında koşturuyorsun. Birine dön.",
+        "Tuna, {kok} ağaç birden açık. Birini bitir, sonra öbürüne geç.",
+        "{kok} ayrı agent ağacı, {dk} dk. Tuna, birine odaklan.",
+        "Tuna, {kok} kök arasında bölünüyorsun. En önemlisini seç, ona dön.",
     ],
 }
 KAT_AD = {"video": "video", "sosyal": "sosyal medya", "oyun": "oyun"}
@@ -118,6 +150,25 @@ def read_tail(p: Path, nbytes: int = TAIL_BYTES) -> list[dict]:
     return rows
 
 
+def acik_pencere(rows: list[dict], p: Path) -> list[dict]:
+    """Laptop current.json'u da itiyorsa açık pencereyi (start → seen) satır olarak ekle. Yoksa rows aynen."""
+    try:
+        cur = json.loads(p.read_text())
+        s, seen = float(cur["start"]), float(cur["seen"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return rows
+    last = max((wt.row_span(r)[1] for r in rows), default=0.0)
+    if seen <= s or seen <= last or s < last - 1:
+        return rows      # eski ya da dosyadaki satırlarla çakışıyor
+    return [*rows, {"start": s, "end": seen, "dur": seen - s, "class": cur.get("class", ""),
+                    "title": cur.get("title", ""), "acik": True}]
+
+
+def gelis_ani(p: Path) -> float:
+    """Dosyanın sunucuya son geliş anı. rsync -a laptop'taki mtime'ı korur (= son odak değişimi); geliş ctime'dır."""
+    return p.stat().st_ctime
+
+
 def pencere(rows: list[dict], t0: float, t1: float) -> list[tuple[float, float, dict]]:
     """[t0, t1)'e kırpılmış aktif satırlar; 1 sa'ten uzun tek pencere hariç."""
     out = []
@@ -129,6 +180,17 @@ def pencere(rows: list[dict], t0: float, t1: float) -> list[tuple[float, float, 
             continue
         out.append((max(s, t0), min(e, t1), r))
     return out
+
+
+def tmux_son_girdi() -> float | None:
+    """Sunucudaki tmux istemcilerinin (rush) son girdi anı. Canlı; okunamazsa None."""
+    try:
+        p = subprocess.run(["tmux", "list-clients", "-F", "#{client_activity}"], capture_output=True, text=True,
+                           timeout=10)
+        ts = [float(x) for x in p.stdout.split() if x.strip().isdigit()]
+        return max(ts) if ts else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 # ---- hiyerarşi (bp ağacı) ----------------------------------------------------------------------------------
@@ -196,41 +258,87 @@ class Hiyerarsi:
 
 # ---- ölçüm --------------------------------------------------------------------------------------------------
 
-def olc(rows: list[dict], t1: float, cat, hy: Hiyerarsi | None) -> dict:
-    """t1'de biten pencereler için ölçüler (başlık içermez)."""
-    w = pencere(rows, t1 - PENCERE, t1)
+def seri(w: list[tuple[float, float, str]], t1: float) -> dict | None:
+    """Kategorili aktif parçalar [(s, e, kat)] → t1'de biten dağıtıcı serisi ya da None.
+
+    Geriye doğru yürür; dağıtıcısız bir aralıkta (sonraki dağıtıcının başından geriye) toplam iş ≥ KIRIK_IS ya da
+    aralığın kendisi (boşluk dahil) ≥ KIRIK_BOS olunca durur. Seri başı = görülen en eski dağıtıcı parçanın başı."""
+    bas, dag, kat = None, 0.0, Counter()
+    ara_son, is_sn = t1, 0.0          # süren dağıtıcısız aralığın sonu (= sonraki dağıtıcının başı) ve içindeki iş
+    for s, e, k in reversed(w):
+        if k in wa.DAGITICI:
+            if ara_son - e >= KIRIK_BOS:
+                break
+            bas, dag, ara_son, is_sn = s, dag + e - s, s, 0.0
+            kat[k] += e - s
+        else:
+            if k in IS:
+                is_sn += e - s
+            if is_sn >= KIRIK_IS or ara_son - s >= KIRIK_BOS:
+                break
+    if bas is None:
+        return None
+    return {"bas": bas, "sn": t1 - bas, "pay": dag / (t1 - bas) if t1 > bas else 0.0, "kat": kat.most_common(1)[0][0]}
+
+
+def _gecis(w) -> int:
+    return sum(1 for (_, _, a), (_, _, b) in zip(w, w[1:]) if a.get("class") != b.get("class"))
+
+
+def _hiz(rows, t0, t1) -> tuple[float, float]:
+    """[t0, t1) için (aktif sn, saatte geçiş)."""
+    w = pencere(rows, t0, t1)
     akt = sum(e - s for s, e, _ in w)
-    kat = Counter()
-    for s, e, r in w:
-        kat[cat(r.get("class"), r.get("title"))] += e - s
-    dag = {k: v for k, v in kat.items() if k in wa.DAGITICI}
-    gecis = sum(1 for (_, _, a), (_, _, b) in zip(w, w[1:]) if a.get("class") != b.get("class"))
-    # odak bloğu: pencereyle kesişen satırlar üzerinde (blok pencerenin başından önce başlamış olabilir)
-    full = [r for r in rows if wt.row_span(r)[1] > t1 - PENCERE - 3600 and wt.row_span(r)[0] < t1]
-    odak = [f for f in wa.focus_blocks(full, cat) if f["end"] > t1 - PENCERE and f["start"] < t1]
+    return akt, (_gecis(w) / (akt / 3600) if akt else 0.0)
+
+
+def _koklar(rows, t0, t1, cat, hy, min_sn) -> list[str]:
     kok = Counter()
+    for s, e, r in pencere(rows, t0, t1):
+        m = AGENT_RE.match((r.get("title") or "").strip())
+        if m and cat(r.get("class"), r.get("title")) in ("agent", "terminal"):
+            kok[hy.kok(m.group(1), m.group(2))] += e - s
+    return sorted(k for k, v in kok.items() if k != "UST" and v >= min_sn)
+
+
+def olc(rows: list[dict], t1: float, cat, hy: Hiyerarsi | None) -> dict:
+    """t1'de (son bilinen an) biten ölçüler. Yalnız kategori ve sayılar; başlık içermez."""
+    w = [(s, e, cat(r.get("class"), r.get("title"))) for s, e, r in pencere(rows, t1 - GERI, t1)]
+    sr = seri(w, t1)
+    son_dag = sum(min(e, t1) - max(s, t1 - SON_DAG) for s, e, k in w if k in wa.DAGITICI and e > t1 - SON_DAG)
+    son_is = sum(min(e, t1) - max(s, t1 - DONUS) for s, e, k in w if k in IS and e > t1 - DONUS)
+    akt, hiz = _hiz(rows, t1 - OLCUM, t1)
+    son_akt, son_hiz = _hiz(rows, t1 - SON, t1)
+    zap = 0
+    for i in range(12):            # geriye 5 dk'lık dilimler: hâlâ zapping olan ardışık dilim sayısı
+        a, h = _hiz(rows, t1 - (i + 1) * SON, t1 - i * SON)
+        if a < SON_MIN_AKTIF or h <= GECIS_ESIK:
+            break
+        zap += 1
+    # odak bloğu: pencereyle kesişen satırlar üzerinde (blok pencerenin başından önce başlamış olabilir)
+    full = [r for r in rows if wt.row_span(r)[1] > t1 - OLCUM - 3600 and wt.row_span(r)[0] < t1]
+    odak = [f for f in wa.focus_blocks(full, cat) if f["end"] > t1 - OLCUM and f["start"] < t1]
+    kok = son_kok = 0
     if hy is not None:
-        for s, e, r in pencere(rows, t1 - KOK_PENCERE, t1):
-            m = AGENT_RE.match((r.get("title") or "").strip())
-            if m and cat(r.get("class"), r.get("title")) in ("agent", "terminal"):
-                kok[hy.kok(m.group(1), m.group(2))] += e - s
-    koks = sorted(k for k, v in kok.items() if k != "UST" and v >= KOK_MIN_SN)
-    return {"aktif_dk": round(akt / 60, 1), "dagilma": round(sum(dag.values()) / akt, 3) if akt else 0.0,
-            "dagilma_kat": max(dag, key=dag.get) if dag else None,
-            "gecis_saat": round(gecis / (akt / 3600), 1) if akt else 0.0, "odak_blogu": bool(odak),
-            "kok": len(koks)}
+        kok = len(_koklar(rows, t1 - OLCUM, t1, cat, hy, KOK_MIN_SN))
+        son_kok = len(_koklar(rows, t1 - SON, t1, cat, hy, SON_KOK_MIN_SN))
+    return {"seri_dk": round(sr["sn"] / 60, 1) if sr else 0.0, "seri_bas": round(sr["bas"]) if sr else None,
+            "seri_pay": round(sr["pay"], 2) if sr else 0.0, "seri_kat": sr["kat"] if sr else None,
+            "son_dag": round(son_dag / SON_DAG, 2), "son_is_dk": round(son_is / 60, 1),
+            "aktif_dk": round(akt / 60, 1), "gecis_saat": round(hiz, 1), "son_aktif_dk": round(son_akt / 60, 1),
+            "son_gecis_saat": round(son_hiz, 1), "zap_dk": zap * SON // 60, "odak_blogu": bool(odak),
+            "kok": kok, "son_kok": son_kok}
 
 
-def nedenler(m: dict, esik: dict | None = None) -> list[str]:
-    e = {"dagilma": DAGILMA_ESIK, "gecis": GECIS_ESIK, "kok": KOK_ESIK, **(esik or {})}
-    if m["aktif_dk"] * 60 < MIN_AKTIF:
-        return []
+def nedenler(m: dict) -> list[str]:
     out = []
-    if m["dagilma"] > e["dagilma"]:
+    if (m["seri_dk"] * 60 >= SERI_ESIK and m["seri_pay"] >= SERI_PAY and m["son_dag"] >= 0.5
+            and m["son_is_dk"] * 60 < DONUS_IS):
         out.append("dagilma")
-    if m["gecis_saat"] > e["gecis"] and not m["odak_blogu"]:
+    if (m["aktif_dk"] * 60 >= MIN_AKTIF and m["gecis_saat"] > GECIS_ESIK and not m["odak_blogu"]
+            and m["son_aktif_dk"] * 60 >= SON_MIN_AKTIF and m["son_gecis_saat"] > GECIS_ESIK):
         out.append("zapping")
-    if m["kok"] >= e["kok"]:
+    if m["kok"] >= KOK_ESIK and m["son_kok"] >= 2:
         out.append("agent")
     return out
 
@@ -242,37 +350,68 @@ def sessiz_saat(now: dt.datetime) -> bool:
     return t >= SESSIZ[0] or t < SESSIZ[1]
 
 
-def sinir(state: dict, now: dt.datetime) -> str | None:
-    """Saatte 1 / günde 5. Döner: engel sebebi ya da None."""
-    sent = [dt.datetime.fromisoformat(x["zaman"]) for x in state.get("gonderilen", [])]
-    if sent and (now - max(sent)).total_seconds() < ARALIK:
-        return "saatte-1"
+def sinir(state: dict, now: dt.datetime, neden: str = "dagilma", seri_bas: float | None = None,
+          seri_sn: float = 0.0) -> tuple[str | None, int]:
+    """Döner: (engel sebebi ya da None, seviye). Seviye 2 = aynı dağılma serisinde tekrar (sert metin)."""
+    sent = [(dt.datetime.fromisoformat(x["zaman"]), x) for x in state.get("gonderilen", [])]
     today = now.astimezone(DEFAULT_TZ).date()
-    if sum(1 for t in sent if t.astimezone(DEFAULT_TZ).date() == today) >= GUNLUK_EN_COK:
-        return "gunde-5"
-    return None
+    if sum(1 for t, _ in sent if t.astimezone(DEFAULT_TZ).date() == today) >= GUNLUK_EN_COK:
+        return "gunde-5", 1
+    if not sent:
+        return None, 1
+    if neden == "dagilma" and seri_bas is not None:
+        ayni = [t for t, x in sent if x.get("neden") == "dagilma" and x.get("seri_bas") is not None
+                and seri_bas - 60 <= x["seri_bas"] <= now.timestamp()]
+        if ayni:
+            gecen = (now - max(ayni)).total_seconds()
+            erken = gecen < TEKRAR or seri_sn < SERT_ESIK if len(ayni) == 1 else gecen < ARALIK
+            return ("tekrar-bekle" if erken else None), 2
+    if (now - max(t for t, _ in sent)).total_seconds() < YENI_ARALIK:
+        return "yeni-aralik", 1
+    if neden != "dagilma" and any(x.get("neden") == neden and (now - t).total_seconds() < ARALIK for t, x in sent):
+        return "saatte-1", 1
+    return None, 1
 
 
-def insan_etkinligi(events: list[dict], now: dt.datetime) -> bool:
-    """O an süren (saatli) etkinlik insanla mı: anahtar sözcük ya da başka katılımcı/Meet bağlantısı."""
+def _simdiki(events: list[dict], now: dt.datetime):
+    """O an süren etkinlikler: (etkinlik, saatli mi)."""
     for e in events:
         if e.get("status") == "cancelled":
             continue
         try:
             s = dt.datetime.fromisoformat(e["start"]["dateTime"])
             en = dt.datetime.fromisoformat(e["end"]["dateTime"])
+            saatli = True
         except (KeyError, TypeError, ValueError):
-            continue   # tüm gün etkinliği ya da bozuk: sayılmaz
-        if not (s <= now < en):
-            continue
-        txt = f"{e.get('summary') or ''} {(e.get('description') or '')[:300]}"
-        if INSAN_RE.search(txt):
-            return True
-        if e.get("hangoutLink") or e.get("conferenceData"):
+            try:
+                s = dt.datetime.combine(dt.date.fromisoformat(e["start"]["date"]), dt.time(), DEFAULT_TZ)
+                en = dt.datetime.combine(dt.date.fromisoformat(e["end"]["date"]), dt.time(), DEFAULT_TZ)
+                saatli = False
+            except (KeyError, TypeError, ValueError):
+                continue
+        if s <= now < en:
+            yield e, saatli
+
+
+def _txt(e: dict) -> str:
+    return f"{e.get('summary') or ''} {(e.get('description') or '')[:300]}"
+
+
+def insan_etkinligi(events: list[dict], now: dt.datetime) -> bool:
+    """O an süren (saatli) etkinlik insanla mı: anahtar sözcük ya da başka katılımcı/Meet bağlantısı."""
+    for e, saatli in _simdiki(events, now):
+        if not saatli:
+            continue   # tüm gün etkinliği insanla görüşme sayılmaz
+        if INSAN_RE.search(_txt(e)) or e.get("hangoutLink") or e.get("conferenceData"):
             return True
         if sum(1 for a in e.get("attendees") or [] if not a.get("self")) >= 1:
             return True
     return False
+
+
+def planli_bosluk(events: list[dict], now: dt.datetime) -> bool:
+    """O an takvimde planlı boş zaman mı: saatli mola/yemek/uyku/spor… ya da tüm gün tatil/izin."""
+    return any((MOLA_RE if saatli else TATIL_RE).search(_txt(e)) for e, saatli in _simdiki(events, now))
 
 
 def takvim(now: dt.datetime) -> list[dict]:
@@ -291,13 +430,16 @@ def takvim(now: dt.datetime) -> list[dict]:
 
 # ---- metin --------------------------------------------------------------------------------------------------
 
-def metin(neden: str, m: dict, state: dict) -> tuple[str, int]:
-    """Varyant: bu nedende son kullanılanlardan farklı (döngü) — aynı cümle art arda gelmez."""
-    used = [x["varyant"] for x in state.get("gonderilen", []) if x.get("neden") == neden]
-    i = (used[-1] + 1) % len(METIN[neden]) if used else 0
-    kat = KAT_AD.get(m.get("dagilma_kat") or "", "video/sosyal")
-    return METIN[neden][i].format(pay=round(m["dagilma"] * 100), kat=kat, gecis=round(m["gecis_saat"]),
-                                  kok=m["kok"]), i
+def metin(tur: str, m: dict, state: dict) -> tuple[str, int]:
+    """Varyant: bu türde son kullanılandan sonraki (döngü) — aynı cümle art arda gelmez.
+
+    Yalnız kategori ve süre/sayı yazılır; pencere başlığı hiçbir zaman."""
+    used = [x["varyant"] for x in state.get("gonderilen", []) if x.get("tur", x.get("neden")) == tur]
+    i = (used[-1] + 1) % len(METIN[tur]) if used else 0
+    kat = KAT_AD.get(m.get("seri_kat") or "", "video")
+    dk = {"dagilma": m.get("seri_dk"), "dagilma_sert": m.get("seri_dk"), "zapping": m.get("zap_dk"),
+          "agent": OLCUM / 60}[tur]
+    return METIN[tur][i].format(dk=round(dk or 0), kat=kat, kok=m.get("kok", 0)), i
 
 
 # ---- durum --------------------------------------------------------------------------------------------------
@@ -321,40 +463,55 @@ def save_state(state: dict, p: Path | None = None) -> None:
 
 # ---- karar --------------------------------------------------------------------------------------------------
 
-def karar(rows: list[dict], now: dt.datetime, state: dict, cat, hy, *, mtime: float | None = None,
-          takvim_fn=takvim) -> dict:
-    """Tek tur: {'karar': 'gonder'|'yok', 'sebep': ..., 'olcum': ..., 'metin': ...}. Yan etki yok."""
+def karar(rows: list[dict], now: dt.datetime, state: dict, cat, hy, *, geldi: float | None = None,
+          girdi: float | None = None, takvim_fn=takvim) -> dict:
+    """Tek tur: {'karar': 'gonder'|'yok', 'sebep': ..., 'olcum': ..., 'metin': ...}. Yan etki yok.
+
+    geldi: kaynağın sunucuya son geliş anı (ctime); girdi: tmux istemcilerinin son girdi anı (canlı)."""
     out: dict = {"zaman": now.isoformat(timespec="seconds")}
     if sessiz_saat(now):
         return {**out, "karar": "yok", "sebep": "sessiz-saat"}
     ts = now.timestamp()
-    if mtime is not None and ts - mtime > VERI_ESKI:
+    if geldi is not None and ts - geldi > VERI_ESKI:
         return {**out, "karar": "yok", "sebep": "veri-eski"}
-    act_end = max((wt.row_span(r)[1] for r in rows if wt.is_active(r) and wt.row_span(r)[0] <= ts), default=None)
-    ref = min(ts, mtime) if mtime is not None else ts
-    if act_end is None or ref - act_end > BOSTA:
-        return {**out, "karar": "yok", "sebep": "bosta"}
-    t1 = min(ts, max(wt.row_span(r)[1] for r in rows if wt.row_span(r)[0] <= ts))
-    son = max((r for r in rows if wt.is_active(r) and wt.row_span(r)[0] <= ts), key=lambda r: wt.row_span(r)[1])
+    gecmis = [r for r in rows if wt.row_span(r)[0] <= ts]
+    akt = [r for r in gecmis if wt.is_active(r)]
+    if not akt:
+        return {**out, "karar": "yok", "sebep": "bilinmiyor"}
+    t1 = min(ts, max(wt.row_span(r)[1] for r in gecmis))
+    son = max(akt, key=lambda r: wt.row_span(r)[1])
+    out["bilinmeyen_dk"] = round((ts - t1) / 60, 1)
+    if ts - wt.row_span(son)[1] > BILINMEYEN:     # boşta ya da laptop son dakikaları henüz itmedi
+        return {**out, "karar": "yok", "sebep": "bilinmiyor"}
     if cat(son.get("class"), son.get("title")) == "toplanti":   # görüntülü görüşme penceresi açık
         return {**out, "karar": "yok", "sebep": "toplantida"}
-    m = olc(rows, t1, cat, hy)
+    m = olc(gecmis, t1, cat, hy)
     out["olcum"] = m
     ns = nedenler(m)
+    # tmux girdisi son bilinen andan (t1: dosyadaki son satırın bitişi = bir odak değişimi) ya da son DONUS'tan
+    # beri varsa Tuna o değişimle agent terminaline geçmiştir: dosya bunu ancak 15 dk sonra gösterir.
+    if "dagilma" in ns and girdi is not None and girdi >= min(t1, ts - DONUS):
+        ns.remove("dagilma")
+        out["tmux_girdi"] = True                 # şu an agent terminalinde yazıyor: işe dönmüş
     if not ns:
-        return {**out, "karar": "yok", "sebep": "normal"}
+        return {**out, "karar": "yok", "sebep": "tmux-girdi" if out.get("tmux_girdi") else "normal"}
     out["nedenler"] = ns
-    lim = sinir(state, now)
+    neden = ns[0]
+    lim, seviye = sinir(state, now, neden, m["seri_bas"] if neden == "dagilma" else None, m["seri_dk"] * 60)
     if lim:
         return {**out, "karar": "yok", "sebep": lim}
     try:
-        if insan_etkinligi(takvim_fn(now), now):
+        ev = takvim_fn(now)
+        if insan_etkinligi(ev, now):
             return {**out, "karar": "yok", "sebep": "takvimde-insan"}
+        if planli_bosluk(ev, now):
+            return {**out, "karar": "yok", "sebep": "takvimde-mola"}
     except Exception as e:  # takvim okunamazsa uyarı gider; sebep günlüğe
         out["takvim_hata"] = f"{type(e).__name__}: {str(e)[:120]}"
-    neden = ns[0]
-    txt, i = metin(neden, m, state)
-    return {**out, "karar": "gonder", "neden": neden, "varyant": i, "metin": txt}
+    tur = "dagilma_sert" if neden == "dagilma" and seviye >= 2 else neden
+    txt, i = metin(tur, m, state)
+    return {**out, "karar": "gonder", "neden": neden, "tur": tur, "seviye": seviye, "varyant": i,
+            "seri_bas": m["seri_bas"] if neden == "dagilma" else None, "metin": txt}
 
 
 def gonder(txt: str) -> list[str]:
@@ -381,16 +538,20 @@ def main(argv: list[str] | None = None) -> int:
     p = SRC / "activity.jsonl"
     try:
         rows = read_tail(p)
-        mtime = None if args.simdi else p.stat().st_mtime
+        geldi = None if args.simdi else gelis_ani(p)
     except OSError as e:
         print(json.dumps({"karar": "yok", "sebep": f"kaynak yok: {e}"}, ensure_ascii=False))
         return 0
+    if not args.simdi:
+        rows = acik_pencere(rows, SRC / "current.json")
     state = load_state()
     cat = wa.Kategorici(wa.load_extra())
-    res = karar(rows, now, state, cat, Hiyerarsi.from_bp(), mtime=mtime)
+    res = karar(rows, now, state, cat, Hiyerarsi.from_bp(), geldi=geldi,
+                girdi=None if args.simdi else tmux_son_girdi())
     if res["karar"] == "gonder" and not args.dry_run:
         res["hata"] = gonder(res["metin"])
-        state.setdefault("gonderilen", []).append({k: res[k] for k in ("zaman", "neden", "varyant", "olcum")})
+        state.setdefault("gonderilen", []).append(
+            {k: res[k] for k in ("zaman", "neden", "tur", "seviye", "varyant", "seri_bas", "olcum")})
     if not args.dry_run:
         state["son_tur"] = {k: v for k, v in res.items() if k != "metin"}
         save_state(state)
