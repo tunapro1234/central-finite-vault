@@ -43,6 +43,7 @@ def ortam(tmp_path, monkeypatch):
         {"tip": "tarti", "tarih": "2030-02-25", "kg": 80.0, "kosul": "standart", "not": GIZLI},
         {"tip": "tarti", "tarih": "2030-02-27", "kg": 81.0, "kosul": "kahve_oncesi", "not": ""},
         {"tip": "tarti", "tarih": "2030-02-28", "kg": 79.0, "kosul": "tahmin", "not": ""},
+        {"tip": "gun", "tarih": "2030-02-28", "kilo_kg": 82.6, "kilo_kosul": "bozuk_giyinik", "kilo_not": GIZLI},
         {"tip": "gun", "tarih": "2030-02-27", "kilo_kg": 81.0, "kilo_kosul": "standart", "kilo_not": GIZLI,
          "kcal": 2000, "bakim_kcal": 2400, "net_kcal": -400, "protein_g": 120, "adim": 8000, "not": GIZLI},
         {"tip": "gun", "tarih": "2030-02-28", "kcal": 2600, "bakim_kcal": 2400, "protein_g": 100},
@@ -70,6 +71,24 @@ def test_kilo_kosul_ve_duzeltme(ortam):
     k = ctx["kpi"]["kilo"]
     # son gerçek ölçüm 27 Şub kahve öncesi 81.0 → 79.6 (tahmin sayılmaz); 30 gün önce 81.4 → 80.0
     assert k["kg"] == pytest.approx(81.0 - sg.KAHVE_FARK) and k["fark30"] == pytest.approx(-0.4)
+
+
+def test_kilo_cizgi_disi_kosullar(ortam):
+    import re
+    ctx = sg.topla(BUGUN, 90, sentetik_sart=True)
+    kos = {r["kosul"] for r in ctx["kilo"]}
+    assert {"standart", "kahve_oncesi", "bozuk_giyinik", "tahmin"} <= kos
+    # en son giyinik (28 Şub) ve tahmin KPI'ya girmez: son gerçek hâlâ 27 Şub kahve öncesi
+    assert ctx["kpi"]["kilo"]["tarih"] == "2030-02-27"
+    svg = sg.svg_kilo(ctx)
+    ana = [r for r in ctx["kilo"] if r["kosul"] not in ("bozuk_giyinik", "tahmin")]
+    nokta = re.search(r'class="kilo-cizgi" points="([^"]+)"', svg).group(1).split()
+    assert len(nokta) == len(ana) == 3                     # standart + 2 düzeltilmiş kahve öncesi
+    assert svg.count('class="nokta-disi"') == 2 and "giyinik (bozuk)" in svg and "çizgiye girmez" in svg
+    assert svg.count('class="nokta-kahve"') == 2           # ham kahve öncesi ayrı soluk nokta
+    html = sg.sayfa(ctx)
+    assert "kahve öncesi −1,4" in html and "giyinik / tahmin" in html and "çizgi dışı" in html
+    assert GIZLI not in html
 
 
 def test_kalori_uyku_ozet(ortam):

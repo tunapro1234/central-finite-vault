@@ -14,7 +14,8 @@ yol çevrilse bile sunulmaz: diet.jsonl'de {"tip": "meta", "synthetic": true} sa
 Serbest metin alanları (yiyecek, not, kilo_not, ogun, ag_sinir_sebep, in_sinir_baglam, temalar) hiç okunmaz/basılmaz; yalnız tarih, sayı ve koşul kodu.
 Uyku tahmini: sonraki gece için zaman ağırlıklı (yarı ömür 21 gün, gelecek paneliyle aynı) medyan ve p10–p90;
 geçmiş 30 gecede geri test (yalnız o geceden önceki veriyle) ve son-7-gece ortalamasıyla kıyas sayfada yazar.
-kilo_kosul: "kahve_oncesi" ölçümleri ≈ +1.4 kg okur (server-cfv); grafikte ham ve düzeltilmiş (−1.4) ayrı gösterilir.
+kilo_kosul (cfv-diet): "standart" (kahve+tuvalet sonrası, kıyafetsiz) ana çizgi; "kahve_oncesi" ≈ +1.4 kg okur → çizgide
+−1.4 düzeltilmiş, ham değer ayrıca soluk nokta; "bozuk_giyinik" ve "tahmin" çizgiye/KPI'ya girmez, kesik halka.
 
     python -m cfv_site.saglik sentetik <dizin> [--seed 7] [--bugun YYYY-AA-GG]   # sentetik örnek veri üretir
 """
@@ -36,8 +37,10 @@ from cfv_site.data import NotSynthetic
 
 YARI_OMUR = 21.0                                   # gün; tahmin_dondur ile aynı
 KAHVE_FARK = 1.4                                   # kahve_oncesi − standart, kg (server-cfv)
-KOSULLAR = ("standart", "kahve_oncesi", "tahmin", "bilinmiyor")
-KOSUL_AD = {"standart": "standart", "kahve_oncesi": "kahve öncesi", "tahmin": "tahmin", "bilinmiyor": "koşul yok"}
+KOSULLAR = ("standart", "kahve_oncesi", "bozuk_giyinik", "tahmin", "bilinmiyor")
+KOSUL_AD = {"standart": "standart", "kahve_oncesi": "kahve öncesi", "bozuk_giyinik": "giyinik (bozuk)",
+            "tahmin": "tahmin", "bilinmiyor": "koşul yok"}
+CIZGI_DISI = ("bozuk_giyinik", "tahmin")              # ana çizgiye ve KPI'ya girmez; soluk kesik halka
 ARALIKLAR = (30, 90, 365)
 AYLAR = ("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
 
@@ -174,6 +177,11 @@ def duzelt(r: dict) -> float:
     return r["kg"] - KAHVE_FARK if r["kosul"] == "kahve_oncesi" else r["kg"]
 
 
+def ana(r: dict) -> bool:
+    """Ana çizgi ve KPI: standart + düzeltilmiş kahve öncesi (+ koşulu yazılmamış eski kayıt)."""
+    return r["kosul"] not in CIZGI_DISI
+
+
 def _ort(xs):
     xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
@@ -273,7 +281,7 @@ def topla(bugun: dt.date | None = None, gun: int = 90, sentetik_sart: bool | Non
     d7, d30 = ((bugun - dt.timedelta(days=k)).isoformat() for k in (7, 30))
 
     kpi = {}
-    gercek = [r for r in diet["kilo"] if r["kosul"] != "tahmin"]
+    gercek = [r for r in diet["kilo"] if ana(r)]
     if gercek:
         son = gercek[-1]
         kpi["kilo"] = {"kg": duzelt(son), "tarih": son["tarih"]}
@@ -395,7 +403,7 @@ def svg_kilo(ctx: dict, w: int = GENIS) -> str:
     pay = max(0.4, (hi - lo) * 0.12)
     e = Eksen(ctx["d0"], ctx["d1"], lo - pay, hi + pay, w)
     ic = [_izgara(e, _adimlar(e.y0, e.y1), lambda v: _ond(v, 0 if v == int(v) else 1))]
-    cizgi = [(e.x(r["tarih"]), e.y(duzelt(r))) for r in rs if r["kosul"] != "tahmin"]
+    cizgi = [(e.x(r["tarih"]), e.y(duzelt(r))) for r in rs if ana(r)]
     if len(cizgi) > 1:
         ic.append('<polyline class="kilo-cizgi" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y in cizgi) + '"/>')
     for r in rs:
@@ -408,8 +416,11 @@ def svg_kilo(ctx: dict, w: int = GENIS) -> str:
                       f'<title>{_e(ad)}: ham {_ond(r["kg"])} kg</title></circle>')
             ic.append(f'<circle class="nokta-duz" cx="{x:.1f}" cy="{yd:.1f}" r="4.5">'
                       f'<title>{_e(ad)}: düzeltilmiş {_ond(duzelt(r))} kg (−{_ond(KAHVE_FARK)})</title></circle>')
+        elif r["kosul"] in CIZGI_DISI:
+            ic.append(f'<circle class="nokta-disi" cx="{x:.1f}" cy="{yd:.1f}" r="4">'
+                      f'<title>{_e(ad)}: {_ond(r["kg"])} kg (çizgiye girmez)</title></circle>')
         else:
-            sinif = {"standart": "nokta-duz", "tahmin": "nokta-tahmin"}.get(r["kosul"], "nokta-bos")
+            sinif = "nokta-duz" if r["kosul"] == "standart" else "nokta-bos"
             ic.append(f'<circle class="{sinif}" cx="{x:.1f}" cy="{yd:.1f}" r="4.5">'
                       f'<title>{_e(ad)}: {_ond(r["kg"])} kg</title></circle>')
     return _svg("".join(ic), "Kilo, düzeltilmiş", w)
@@ -508,12 +519,13 @@ def sayfa(ctx: dict) -> str:
     if kilo:
         satir = "".join(
             f'<tr><td>{_gun_ad(r["tarih"])}</td><td>{KOSUL_AD[r["kosul"]]}</td><td>{_ond(r["kg"])}</td>'
-            f'<td>{_ond(duzelt(r))}</td></tr>' for r in reversed(ctx["kilo"]))
+            f'<td>{_ond(duzelt(r)) if ana(r) else "çizgi dışı"}</td></tr>' for r in reversed(ctx["kilo"]))
         bolum.append(
-            f'<section><h2>Kilo</h2><p class="not">Kahve öncesi tartımlar yaklaşık {_ond(KAHVE_FARK)} kg fazla okur; '
-            f'çizgi düzeltilmiş değerden geçer.</p>'
-            + _gosterge(("i-duz", "standart / düzeltilmiş"), ("i-kahve", "kahve öncesi, ham"),
-                        ("i-tahmin", "tahmin")) + kilo
+            f'<section><h2>Kilo</h2><p class="not">Çizgi standart tartım (kahve ve tuvalet sonrası, kıyafetsiz). '
+            f'Kahve öncesi tartımlar yaklaşık {_ond(KAHVE_FARK)} kg fazla okur: çizgide −{_ond(KAHVE_FARK)} düzeltilmiş, '
+            f'ham değer soluk nokta. Giyinik ve tahmini değerler çizgiye girmez.</p>'
+            + _gosterge(("i-duz", f"standart · kahve öncesi −{_ond(KAHVE_FARK)}"),
+                        ("i-kahve-ham", "kahve öncesi, ham"), ("i-disi", "giyinik / tahmin")) + kilo
             + f'<details><summary>Ölçümler</summary><table><thead><tr><th>Gün</th><th>Koşul</th><th>Ham kg</th>'
               f'<th>Düzeltilmiş</th></tr></thead><tbody>{satir}</tbody></table></details></section>')
     kal = iki(svg_cubuklar, ctx, ctx["kalori"], "kcal", "tarih", None, lambda v: _ond(v, 0),
@@ -577,8 +589,8 @@ def sentetik_uret(dizin: Path, seed: int = 7, bugun: dt.date | None = None, gun:
         d = bugun - dt.timedelta(days=i)
         kg += rng.gauss(-0.02, 0.15)
         if rng.random() < 0.18:
-            kosul = rng.choices(["kahve_oncesi", "standart", "tahmin"], [5, 3, 1])[0]
-            olcum = kg + (KAHVE_FARK if kosul == "kahve_oncesi" else 0) + rng.gauss(0, 0.2)
+            kosul = rng.choices(["kahve_oncesi", "standart", "tahmin", "bozuk_giyinik"], [5, 3, 1, 0.4])[0]
+            olcum = kg + {"kahve_oncesi": KAHVE_FARK, "bozuk_giyinik": 1.0}.get(kosul, 0) + rng.gauss(0, 0.2)
             diet.append({"tip": "tarti", "tarih": d.isoformat(), "kg": round(olcum, 1), "kosul": kosul, "not": ""})
         if i <= 45 and rng.random() < 0.8:
             bakim = round(2300 + rng.gauss(0, 120))

@@ -40,6 +40,8 @@ h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 22px 0 4px;
 .i-duz, .i-cubuk { background: var(--accent); }
 .i-kahve { background: var(--kahve); }
 .i-tahmin { border: 2px solid var(--muted); }
+.i-kahve-ham { background: var(--kahve); opacity: .45; }
+.gosterge i.i-disi { box-sizing: border-box; border: 1.5px dashed var(--muted); }
 .i-soluk { background: var(--accent); opacity: .4; }
 .gosterge i.i-cubuk, .gosterge i.i-soluk { border-radius: 2px; }
 .gosterge i.i-bakim { width: 14px; height: 2px; border-radius: 0; background: var(--text); }
@@ -57,8 +59,9 @@ h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 22px 0 4px;
 .eksen { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .kilo-cizgi { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .nokta-duz { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
-.nokta-kahve { fill: var(--kahve); stroke: var(--bg); stroke-width: 2; }
-.kahve-bag { stroke: var(--kahve); stroke-width: 1; stroke-dasharray: 2 2; }
+.nokta-kahve { fill: var(--kahve); stroke: var(--bg); stroke-width: 2; opacity: .45; }
+.kahve-bag { stroke: var(--kahve); stroke-width: 1; stroke-dasharray: 2 2; opacity: .45; }
+.nokta-disi { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2.5 2; }
 .nokta-tahmin { fill: var(--bg); stroke: var(--muted); stroke-width: 2; }
 .nokta-bos { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
 .cubuk { fill: var(--accent); }
