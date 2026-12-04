@@ -181,7 +181,7 @@ def test_zapping_suren_ve_biten():
 
 def test_sinirlar():
     now = at(15)
-    d = lambda z, **x: {"zaman": z.isoformat(), "neden": "dagilma", "varyant": 0, **x}  # noqa: E731
+    d = lambda z, **x: {"zaman": z.isoformat(), "neden": "dagilma", "varyant": 0, **x}
     st = {"gonderilen": [d(now - dt.timedelta(minutes=10))]}
     assert ou.sinir(st, now) == ("yeni-aralik", 1)
     assert ou.sinir(st, now + dt.timedelta(minutes=11)) == (None, 1)        # farklı seri: 20 dk sonra serbest
@@ -326,7 +326,6 @@ def test_main_gonderir_ve_durumu_yazar(tmp_path, monkeypatch, capsys):
         def now(cls, tz=None):
             return now
     monkeypatch.setattr(ou.dt, "datetime", Saat)
-    import os
     monkeypatch.setattr(ou, "gelis_ani", lambda p: now.timestamp())
     ou.main([])
     assert len(sent) == 1
