@@ -398,3 +398,47 @@ def test_zihin_yarim_gun_atlanir(tmp_path):
     p.write_text("tarih\togrenme_dk\tnot\n2026-01-05\t30\t\n2026-01-06\t5\tbugün-yarım\n", encoding="utf-8")
     z = hakem.zihin_oku(p)
     assert "2026-01-05" in z and "2026-01-06" not in z
+
+
+# ------------------------------------------------------------------------------------------- öğrenme (cfv.ogrenme)
+def _ogr(gunler_, ogrenme=20.0, ogrenme_ders=40.0, laptop=0.0):
+    return {g: {"ogrenme_dk": ogrenme, "ogrenme_ders_dk": ogrenme_ders, "laptop_odak_dk": laptop, "yarim": 0.0}
+            for g in gunler_}
+
+
+def test_ogrenme_yeni_olcu_kullanilir():
+    V = veri(bu={"ders": 60.0, "ogrenme": 30.0})
+    V["ogrenme"] = _ogr(ONCEKI + BU, ogrenme=12.0, ogrenme_ders=50.0, laptop=10.0)
+    V["ogrenme_son"] = BU[-1]
+    H = hukum(V)
+    b = H["bu"]
+    assert b["_ogrenme_olcu"] == "tarz"
+    assert b["ogrenme_sa"] == pytest.approx(12 * 7 / 60)            # tarz ölçüsü, zihin kovası değil
+    assert b["ogrenme_eski_sa"] == pytest.approx(30 * 7 / 60)       # eski ölçü bilgi olarak durur
+    assert b["ogrenme_ders_sa"] == pytest.approx(50 * 7 / 60)
+    assert b["ogrenme_ders_pay"] == pytest.approx(50 / (278 + 10))  # laptop öğreten odağı paydada
+    assert b["ders_ogrenme_45_gun"] == pytest.approx(7.0)
+    assert b["ders_sa"] == pytest.approx(7.0)                       # ders zihin DERS kovasından
+    assert "konuşma tarzı" in hk.md(H)
+
+
+def test_ogrenme_bayatsa_eski_olcuye_duser():
+    V = veri(bu={"ogrenme": 30.0})
+    V["ogrenme"] = _ogr(ONCEKI + BU[:4])
+    V["ogrenme_son"] = BU[3]                                        # zihin 7 gün, öğrenme 4 gün: eksikler 0 sayılmaz
+    H = hukum(V)
+    assert H["bu"].get("_ogrenme_olcu") is None
+    assert H["bu"]["ogrenme_sa"] == pytest.approx(30 * 7 / 60)
+    assert H["onceki"]["_ogrenme_olcu"] == "tarz"
+    assert H["tazelik"]["ogrenme"]["durum"] == "bayat"
+    assert "ESKİ" in hk.md(H)
+
+
+def test_ogrenme_notu_aralik_ve_dogruluk():
+    V = veri()
+    V["ogrenme"], V["ogrenme_son"] = _ogr(ONCEKI + BU), BU[-1]
+    V["ogrenme_ozet"] = {"dogrulama": {"hafta": "2030-W09", "tur_n": 50, "tur_dogruluk": 0.9, "n": 12,
+                                       "dogruluk": 0.75},
+                         "haftalar": {HAFTA: {"ogrenme_duzeltilmis_sa": 2.0, "ci90_alt_sa": 1.0, "ci90_ust_sa": 3.5}}}
+    s = hk.ogrenme_notu(hukum(V))
+    assert "%90 (n=50)" in s and "%75 (n=12)" in s and "1,0–3,5 sa/hf" in s

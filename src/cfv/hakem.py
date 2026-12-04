@@ -12,6 +12,8 @@ gün sayısına bölünüp 7 ile çarpılır (hafta bitmemişse "kısmi" yazıl�
 Kaynaklar (hepsi SALT OKUNUR; ortamla değiştirilebilir):
   zihin   CFV_ZIHIN/gunluk.tsv (kova dakikaları) + CFV_ZIHIN_ETIKET (.ara/etiketli.jsonl; yalnız gun/kova/kok/dk/neden
           alanları okunur, metin okunmaz)
+  öğrenme <CFV_DATA>/processed/ogrenme/gunluk.tsv + ozet.json (cfv.ogrenme: konuşma TARZI sınıflaması; öğrenme,
+          ders+öğrenme, ≥45 dk günü buradan). Dosya yoksa eski ölçüye (zihin ÖĞRENME kovası) düşer ve md bunu yazar.
   odak    CFV_VERIM/gunluk-verim.tsv, eksik günler <CFV_DATA>/processed/worktrack/gunluk.tsv'den
   hizalı  cfv_site.gidis (hedefe hizalı odak; gizli sayfadaki hesapla aynı)
   commit  CFV_HAKEM_GIT_KOK altındaki git repoları (derinlik 4; worktree'ler ve klonlar hash ile tekilleşir)
@@ -65,6 +67,7 @@ OLCULER = {
     "toplam_sa": ("Agent dikkati", "sa", False),
     "ders_sa": ("Ders", "sa", False),
     "ogrenme_sa": ("Öğrenme", "sa", False),
+    "ogrenme_eski_sa": ("Öğrenme (eski ölçü: zihin kovası)", "sa", False),
     "ogrenme_ders_sa": ("Ders+öğrenme", "sa", False),
     "ders_ogrenme_45_gun": ("≥45 dk ders/öğrenme günü", "gun", False),
     "ogrenme_ders_pay": ("Ders+öğrenme payı", "pay", False),
@@ -93,7 +96,8 @@ ONERI = {
     "ders_ogrenme_45_gun": "Deney 3: ev günü 08:30–09:30, okul günü 14:00–14:45 ders-main/hoca; o saatte başka agent "
                            "açma.",
     "ogrenme_ders_pay": "Deney 3: ev günü 08:30–09:30, okul günü 14:00–14:45 ders-main/hoca; o saatte başka agent açma.",
-    "ogrenme_sa": "Haftada 2 akşam 19:00–20:00 okuma/merak bloğu (makale ya da omega deneyi).",
+    "ogrenme_sa": "Haftada 2 akşam 19:00–20:00 öğreten bir agentla soru-cevap bloğu: iş verme yok; sor, anla, "
+                  "kendini sınat.",
     "review_pay": "Review'ı günde tek toplu tura indir (ev günü 15:30–17:00); arada \"durum ne\" sorma.",
     "kisa_tepki_pay": "Review'ı günde tek toplu tura indir (ev günü 15:30–17:00); arada \"durum ne\" sorma.",
     "burokrasi_pay": "Bürokrasiyi haftada tek 1 saatlik bloğa topla.",
@@ -369,7 +373,12 @@ def yukle(hafta: str, bugun: dt.date, git: bool = True) -> dict:
             yer[g] = z["yer"]
     uyku, uyku_son = uyku_oku(_p("CFV_UYKU", "/srv/cfv/uyku") / "uyku.tsv")
     tik, tik_snap = not_tikleri(db.default_db_path())
+    from cfv import ogrenme as og
+    odir = _p("CFV_OGRENME", str(og.cikti_dir()))
+    ogr = og.gunluk_oku(odir / "gunluk.tsv")
     return {
+        "ogrenme": ogr, "ogrenme_son": max((g for g, v in ogr.items() if not v.get("yarim")), default=None),
+        "ogrenme_ozet": og.ozet_oku(odir / "ozet.json"),
         "zihin": Z, "zihin_son": max(Z) if Z else None,
         "etiket": etiket_oku(etiket),
         "odak": odak, "odak_son": max(odak) if odak else None, "yer": yer,
@@ -399,6 +408,7 @@ def olc(V: dict, gunler: list[dt.date], bugun: dt.date) -> dict:
         f = 7 / len(Zg) / 60
         o["toplam_sa"] = tum * f
         o["ders_sa"], o["ogrenme_sa"] = top["ders"] * f, top["ogrenme"] * f
+        o["ogrenme_eski_sa"] = top["ogrenme"] * f
         o["ogrenme_ders_sa"] = (top["ders"] + top["ogrenme"]) * f
         o["ders_ogrenme_45_gun"] = sum(1 for g in Zg if Z.get(g, bos)["ders"] + Z.get(g, bos)["ogrenme"]
                                        >= DERS_GUN_ESIK) * 7 / len(Zg)
@@ -406,6 +416,19 @@ def olc(V: dict, gunler: list[dt.date], bugun: dt.date) -> dict:
             o["ogrenme_ders_pay"] = (top["ders"] + top["ogrenme"]) / tum
             for k in ("uretim", "operasyon", "review", "burokrasi", "meta"):
                 o[f"{k}_pay"] = top[k] / tum
+        O, os_ = V.get("ogrenme") or {}, V.get("ogrenme_son")
+        n["ogrenme"] = sum(1 for g in Zg if os_ and g <= os_)
+        if O and n["ogrenme"] == len(Zg):     # bayatsa eksik günü sıfır sayma: eski ölçüye düş
+            # yeni ölçü (konuşma tarzı): öğrenme ve ders∪öğrenme; ders saati zihin DERS kovasından kalır
+            sifir: dict = {}
+            og_ = sum(O.get(g, sifir).get("ogrenme_dk", 0.0) for g in Zg)
+            od = sum(O.get(g, sifir).get("ogrenme_ders_dk", 0.0) for g in Zg)
+            lap = sum(O.get(g, sifir).get("laptop_odak_dk", 0.0) for g in Zg)
+            o["ogrenme_sa"], o["ogrenme_ders_sa"] = og_ * f, od * f
+            o["ders_ogrenme_45_gun"] = sum(1 for g in Zg if O.get(g, sifir).get("ogrenme_ders_dk", 0.0)
+                                           >= DERS_GUN_ESIK) * 7 / len(Zg)
+            o["ogrenme_ders_pay"] = od / (tum + lap) if tum + lap > 0 else None
+            o["_ogrenme_olcu"] = "tarz"
         E = V.get("etiket") or {}
         if E:
             pr = sum(E.get(g, {}).get("prompt", 0) for g in Zg)
@@ -446,7 +469,8 @@ def tazelik(V: dict, gunler: list[dt.date], bugun: dt.date) -> dict[str, dict]:
     """Kaynak → {durum: taze|bayat|yok|kismi, son, beklenen}. Beklenen son gün: min(hafta sonu, dün)."""
     bek = min(gunler[-1], bugun - dt.timedelta(days=1)).isoformat()
     out = {}
-    for ad, son in (("zihin", V.get("zihin_son")), ("odak", V.get("odak_son")), ("uyku", V.get("uyku_son"))):
+    for ad, son in (("zihin", V.get("zihin_son")), ("ogrenme", V.get("ogrenme_son")), ("odak", V.get("odak_son")),
+                    ("uyku", V.get("uyku_son"))):
         if not son or son < gunler[0].isoformat():
             durum = "yok"                      # bu haftadan hiç gün yok (son gün varsa o da bayat)
         else:
@@ -557,7 +581,7 @@ def hukum(hafta: str, bugun: dt.date, V: dict, hedefler: list[dict]) -> dict:
     sag = saglik_kontrolu(b, o)
     satirlar = uc_satir(hafta, b, o, taz, hd, hile)
     return {"hafta": hafta, "bugun": bugun.isoformat(), "bu": b, "onceki": o, "tazelik": taz, "hedefler": hd,
-            "hile": hile, "saglik": sag, "satirlar": satirlar}
+            "hile": hile, "saglik": sag, "satirlar": satirlar, "ogrenme_ozet": V.get("ogrenme_ozet")}
 
 
 def uc_satir(hafta: str, b: dict, o: dict, taz: dict, hd: list[dict], hile: list[dict]) -> list[str]:
@@ -639,8 +663,8 @@ def md(H: dict) -> str:
         hed = ("≤ " if x["yon"] == "sinir" else "") + bicim(k, x["hedef"])
         L.append(f"| {x['ad']} | {bicim(k, x['deger'])} | {bicim(k, x['onceki'])} | {bicim(k, x['taban'])} | {hed} "
                  f"| {x['durum']} |")
-    L += ["", "## Sinyaller", "", "| Ölçü | Bu hafta | Önceki 4 hf |", "|---|--:|--:|"]
-    for k in ("toplam_sa", "ogrenme_ders_sa", "uretim_pay", "operasyon_pay", "meta_pay", "odak_dk_gun",
+    L += ["", ogrenme_notu(H), "", "## Sinyaller", "", "| Ölçü | Bu hafta | Önceki 4 hf |", "|---|--:|--:|"]
+    for k in ("toplam_sa", "ogrenme_ders_sa", "ogrenme_eski_sa", "uretim_pay", "operasyon_pay", "meta_pay", "odak_dk_gun",
               "hizali_dk_gun", "commit", "commit_probot", "commit_adet", "not_tik"):
         L.append(f"| {OLCULER[k][0]} | {bicim(k, b[k])} | {bicim(k, o[k])} |")
     L += ["", "## Reward hacking kontrolleri", "", "| Kontrol | Sonuç |", "|---|---|"]
@@ -660,6 +684,25 @@ def md(H: dict) -> str:
     L.append("")
     L.append(f"Ödünç kontrolü: {'TETİK: ' + sg['metin'] if sg['tetik'] else ('ölçülemedi' if sg['tetik'] is None else 'yok')}")
     return "\n".join(L) + "\n"
+
+
+def ogrenme_notu(H: dict) -> str:
+    """Öğrenme ölçüsünün ne olduğu + sınıflayıcı doğruluğu + bu haftanın düzeltilmiş tahmini (agent adı yok)."""
+    if H["bu"].get("_ogrenme_olcu") != "tarz":
+        return ("Öğrenme ölçüsü: ESKİ (zihin ÖĞRENME kovası; cfv.ogrenme çıktısı yok ya da bayat). Öğreten agent "
+                "konuşmaları tarzına göre sayılmadı.")
+    oz = H.get("ogrenme_ozet") or {}
+    d = oz.get("dogrulama") or {}
+    w = (oz.get("haftalar") or {}).get(H["hafta"]) or {}
+    s = ("Öğrenme ölçüsü: konuşma tarzı (soru sorma, açıklama isteme, kendini sınatma = öğrenme; iş verme, review, "
+         "düzeltme = yönetme), 30 dk parça, öğreten agent öncülü; laptop öğreten agentları odak süresi × pay.")
+    if d.get("tur_n"):
+        s += (f" Ayrık hafta {d.get('hafta')}: tur doğruluğu %{_sayi(100 * d['tur_dogruluk'], 0)} (n={d['tur_n']}),"
+              f" parça doğruluğu %{_sayi(100 * (d.get('dogruluk') or 0), 0)} (n={d.get('n')}).")
+    if w.get("ci90_alt_sa") is not None:
+        s += (f" Bu hafta hataya göre düzeltilmiş tahmin {bicim('ogrenme_sa', w.get('ogrenme_duzeltilmis_sa'))},"
+              f" %90 aralık {_sayi(w['ci90_alt_sa'])}–{_sayi(w['ci90_ust_sa'])} sa/hf.")
+    return s
 
 
 def hedefleri_oku(p: Path) -> list[dict]:
