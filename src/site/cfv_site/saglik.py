@@ -14,7 +14,7 @@ yol çevrilse bile sunulmaz: diet.jsonl'de {"tip": "meta", "synthetic": true} sa
 Serbest metin alanları (yiyecek, not, kilo_not, ogun, ag_sinir_sebep, in_sinir_baglam, temalar) hiç okunmaz/basılmaz; yalnız tarih, sayı ve koşul kodu.
 Uyku tahmini: sonraki gece için zaman ağırlıklı (yarı ömür 21 gün, gelecek paneliyle aynı) medyan ve p10–p90;
 geçmiş 30 gecede geri test (yalnız o geceden önceki veriyle) ve son-7-gece ortalamasıyla kıyas sayfada yazar.
-kilo_kosul (cfv-diet): "standart" (kahve+tuvalet sonrası) ana çizgi; "kahve_oncesi" (kıyafetli, tuvalet öncesi) ≈ +1.4 kg okur → çizgide
+kilo_kosul (cfv-diet): "standart" (kahve+tuvalet sonrası, kıyafetsiz) ana çizgi; "kahve_oncesi" (kıyafetli, tuvalet öncesi) ≈ +1.4 kg okur → çizgide
 −1.4 düzeltilmiş, ham değer ayrıca soluk nokta; "bozuk_giyinik" ve "tahmin" çizgiye/KPI'ya girmez, kesik halka.
 
     python -m cfv_site.saglik sentetik <dizin> [--seed 7] [--bugun YYYY-AA-GG]   # sentetik örnek veri üretir
@@ -521,7 +521,7 @@ def sayfa(ctx: dict) -> str:
             f'<tr><td>{_gun_ad(r["tarih"])}</td><td>{KOSUL_AD[r["kosul"]]}</td><td>{_ond(r["kg"])}</td>'
             f'<td>{_ond(duzelt(r)) if ana(r) else "çizgi dışı"}</td></tr>' for r in reversed(ctx["kilo"]))
         bolum.append(
-            f'<section><h2>Kilo</h2><p class="not">Çizgi standart tartım (kahve ve tuvalet sonrası). '
+            f'<section><h2>Kilo</h2><p class="not">Çizgi standart tartım (kahve ve tuvalet sonrası, kıyafetsiz). '
             f'Kahve öncesi tartımlar (kıyafetli, tuvalet öncesi) yaklaşık {_ond(KAHVE_FARK)} kg fazla okur: çizgide −{_ond(KAHVE_FARK)} düzeltilmiş, '
             f'ham değer soluk nokta. Giyinik ve tahmini değerler çizgiye girmez.</p>'
             + _gosterge(("i-duz", f"standart · kahve öncesi −{_ond(KAHVE_FARK)}"),

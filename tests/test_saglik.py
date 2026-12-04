@@ -88,7 +88,10 @@ def test_kilo_cizgi_disi_kosullar(ortam):
     assert svg.count('class="nokta-kahve"') == 2           # ham kahve öncesi ayrı soluk nokta
     html = sg.sayfa(ctx)
     assert "kahve öncesi −1,4" in html and "giyinik / tahmin" in html and "çizgi dışı" in html
-    assert "kıyafetsiz" not in html and "kıyafetli, tuvalet öncesi" in html
+    # standart kıyafetsiz; kahve öncesi kıyafetli + tuvalet öncesi (cfv-diet) — kahve öncesi açıklaması "kıyafetsiz" demez
+    assert "(kahve ve tuvalet sonrası, kıyafetsiz)" in html
+    kahve = html.split("Kahve öncesi tartımlar", 1)[1].split("</p>", 1)[0]
+    assert "kıyafetli, tuvalet öncesi" in kahve and "kıyafetsiz" not in kahve
     assert GIZLI not in html
 
 
