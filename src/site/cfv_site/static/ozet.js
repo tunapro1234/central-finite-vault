@@ -652,11 +652,14 @@
     if (!hd.length) return;
     const W = genislik(kutu), D = dar(W);
     const satir = D ? 56 : 46, SOL = D ? 0 : 220, SAG = D ? 78 : 170;
-    const H = satir * hd.length + 4;
+    const ek = x => (D && x.aralik ? 18 : 0);          // mobilde aralık satırı çubuğun altına: o satır uzar
+    const ust = []; let acc = 0;
+    hd.forEach(x => { ust.push(acc); acc += satir + ek(x); });
+    const H = acc + 4;
     kutu.textContent = '';
     const svg = s('svg', { class: 'grafik', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Haftalık hedefler' }, kutu);
     hd.forEach((x, i) => {
-      const y0 = i * satir, yb = y0 + (D ? 36 : satir / 2);
+      const y0 = ust[i], yb = y0 + (D ? 36 : satir / 2);
       const vals = [x.taban, x.hedef, x.deger].filter(v => v !== null && v !== undefined);
       const vmax = (Math.max(...vals) * 1.15) || 1;
       const x0 = SOL, x1 = W - SAG;
@@ -664,6 +667,7 @@
       const g = s('g', { class: 'h-satir' }, svg);
       const ty = D ? y0 + 14 : yb + 4;
       s('text', { class: 'h-ad', x: 0, y: ty }, g).textContent = x.ad;
+      if (x.aralik) s('text', { class: 'h-aralik', x: 0, y: yb + (D ? 22 : 17) }, g).textContent = x.aralik;
       s('line', { class: 'h-iz', x1: x0, x2: x1, y1: yb, y2: yb }, g);
       if (x.taban !== null) s('line', { class: 'h-taban', x1: X(x.taban), x2: X(x.taban), y1: yb - 6, y2: yb + 6 }, g);
       s('line', { class: 'h-hedef', x1: X(x.hedef), x2: X(x.hedef), y1: yb - 8, y2: yb + 8 }, g);
@@ -681,8 +685,9 @@
         } else if (animasyon === 'bekle') { deger.textContent = ''; }
         else { son(); deger.textContent = x.metin; }
       } else deger.textContent = '—';
-      const vur = s('rect', { class: 'vurus', x: 0, y: y0, width: W, height: satir }, g);
-      ipBagla(vur, () => [x.ad, `bu hafta ${x.metin}`, `taban ${x.taban_metin} → hedef ${x.hedef_metin}`, [x.durum, 'ip-' + x.sinif]]);
+      const vur = s('rect', { class: 'vurus', x: 0, y: y0, width: W, height: satir + ek(x) }, g);
+      ipBagla(vur, () => [x.ad, `bu hafta ${x.metin}`].concat(x.aralik ? [x.aralik] : [],
+        [`taban ${x.taban_metin} → hedef ${x.hedef_metin}`, [x.durum, 'ip-' + x.sinif]]));
     });
   }
   if (bHedef && (V.hedefler || []).length) {

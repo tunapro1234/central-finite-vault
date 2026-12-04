@@ -178,3 +178,19 @@ def test_ogrenme_V_tarz_olcusu(tmp_path, monkeypatch):
                                          "2030-01-01\t40\t70\t\n2030-01-02\t10\t20\t1\n")
     V = ozet.ogrenme_V()
     assert V["ogrenme"]["2030-01-01"]["ogrenme_dk"] == 40.0 and V["ogrenme_son"] == "2030-01-01"
+
+
+def test_ogrenme_aralik_yalniz_ci90(tmp_path, monkeypatch):
+    """Öğrenme kartı aralığı: ozet.json'dan yalnız ci90 sayıları; agent adları (agent_sa) hiçbir çıktıya girmez."""
+    monkeypatch.setenv("CFV_OGRENME", str(tmp_path))
+    assert ozet.ogrenme_aralik(dt.date(2030, 3, 6)) is None
+    (tmp_path / "ozet.json").write_text(json.dumps({"haftalar": {"2030-W10": {
+        "ci90_alt_sa": 0.49, "ci90_ust_sa": 3.69, "agent_sa": {"GIZLI-AGENT-ADI": 4.2}}}}))
+    assert ozet.ogrenme_aralik(dt.date(2030, 3, 6)) == "büyük olasılıkla 0,5–3,7 sa"
+    assert ozet.ogrenme_aralik(dt.date(2030, 3, 13)) is None              # başka hafta
+
+
+def test_sentetik_hedefte_aralik_satiri():
+    ctx = ozet.topla(SIMDI, sentetik=True)
+    html = ozet.sayfa(ctx, ov.veri(ctx, ov.canli(SIMDI, True), ov.harita(True, SIMDI.date())))
+    assert html.count('class="h-aralik"') == 2 and "büyük olasılıkla" in html   # geniş + dar SVG

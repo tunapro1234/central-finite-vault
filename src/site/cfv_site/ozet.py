@@ -109,6 +109,8 @@ def gercek_topla(simdi: dt.datetime) -> dict:
             x = hakem.hedef_durumu(h, b.get(h["olcu"]))
             x["metin"] = hakem.bicim(h["olcu"], x["deger"])
             x["hedef_metin"] = hakem.bicim(h["olcu"], h["hedef"])
+            if h["olcu"] == "ogrenme_sa" and b.get("_ogrenme_olcu") == "tarz":
+                x["aralik"] = ogrenme_aralik(bugun)
             hedefler.append(x)
 
     def kova(gs):
@@ -125,6 +127,23 @@ def gercek_topla(simdi: dt.datetime) -> dict:
             "normal_simdi": statistics.median(simdi_n) if len(simdi_n) >= 5 else None,
             "hedefler": hedefler, "hedef_gun": b["_n"].get("zihin", 0),
             "kova_bu": kb, "kova_bu_n": nb, "kova_onceki": ko, "kova_onceki_n": no}
+
+
+def _sa(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
+def ogrenme_aralik(bugun: dt.date) -> str | None:
+    """Öğrenme hedef kartının tek satırı: bu haftanın %90 aralığı, ozet.json'dan YALNIZ ci90_alt_sa/ci90_ust_sa
+    (agent_sa ve diğer alanlar okunmaz). Hafta yoksa None."""
+    from cfv import ogrenme as og
+    d = og.ozet_oku(Path(os.environ.get("CFV_OGRENME", str(og.cikti_dir()))) / "ozet.json")
+    y, w, _ = bugun.isocalendar()
+    h = ((d.get("haftalar") or {}).get(f"{y}-W{w:02d}") or {})
+    a, u = h.get("ci90_alt_sa"), h.get("ci90_ust_sa")
+    if not isinstance(a, (int, float)) or not isinstance(u, (int, float)):
+        return None
+    return f"büyük olasılıkla {_sa(a)}–{_sa(u)} sa"
 
 
 def ogrenme_V() -> dict:
@@ -164,6 +183,8 @@ def sentetik_topla(simdi: dt.datetime, seed: int = 7) -> dict:
         from cfv import hakem
         x = hakem.hedef_durumu({"ad": ad, "olcu": olcu, "taban": taban, "hedef": hedef, "yon": yon}, v)
         x["metin"], x["hedef_metin"] = hakem.bicim(olcu, v), hakem.bicim(olcu, hedef)
+        if olcu == "ogrenme_sa":
+            x["aralik"] = "büyük olasılıkla 0,4–1,8 sa"
         hedefler.append(x)
     kb = {"ders": 180, "uretim": 420, "operasyon": 300, "review": 520, "diger": 240}
     ko = {"ders": 600, "uretim": 2100, "operasyon": 1500, "review": 2300, "diger": 900}
@@ -330,10 +351,11 @@ def svg_hedefler(hd: list[dict], W: int, cls: str) -> str:
     satir = 50 if dar else 40
     SOL = 0 if dar else 230
     SAG = 150 if not dar else 84
-    H = satir * len(hd) + 6
+    ek = [18 if dar and x.get("aralik") else 0 for x in hd]      # mobilde aralık satırı çubuğun altına
+    H = satir * len(hd) + sum(ek) + 6
     o = [f'<svg class="grafik {cls}" viewBox="0 0 {W} {H}" role="img" aria-label="Haftalık hedefler">']
     for i, x in enumerate(hd):
-        y0 = i * satir
+        y0 = i * satir + sum(ek[:i])
         yb = y0 + (30 if dar else satir / 2)                     # çubuk satırı
         vals = [v for v in (x["taban"], x["hedef"], x["deger"]) if v is not None]
         vmax = max(vals) * 1.15 or 1.0
@@ -345,6 +367,8 @@ def svg_hedefler(hd: list[dict], W: int, cls: str) -> str:
         sinif = DURUM_SINIF.get(x["durum"], "yok")
         ty = y0 + 13 if dar else yb + 4
         o.append(f'<text class="h-ad" x="0" y="{ty:.1f}">{_e(x["ad"])}</text>')
+        if x.get("aralik"):
+            o.append(f'<text class="h-aralik" x="0" y="{yb + (22 if dar else 16):.1f}">{_e(x["aralik"])}</text>')
         o.append(f'<line class="h-iz" x1="{x0}" x2="{x1}" y1="{yb:.1f}" y2="{yb:.1f}"/>')
         if x["taban"] is not None:
             o.append(f'<line class="h-taban" x1="{X(x["taban"]):.1f}" x2="{X(x["taban"]):.1f}" y1="{yb - 6:.1f}" '

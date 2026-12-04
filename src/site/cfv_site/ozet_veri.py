@@ -288,7 +288,7 @@ def veri(ctx: dict, canli_d: dict, harita_d: dict) -> dict:
     from cfv import hakem
     hd = [{"ad": x["ad"], "deger": x["deger"], "taban": x["taban"], "hedef": x["hedef"], "metin": x["metin"],
            "hedef_metin": x["hedef_metin"], "taban_metin": hakem.bicim(x.get("olcu", ""), x["taban"]),
-           "durum": x["durum"], "sinif": ozet.DURUM_SINIF.get(x["durum"], "yok")}
+           "durum": x["durum"], "sinif": ozet.DURUM_SINIF.get(x["durum"], "yok"), "aralik": x.get("aralik")}
           for x in ctx["hedefler"]]
     return {
         "sentetik": ctx["sentetik"], "bugun": bugun.isoformat(), "normal": None if normal is None else round(normal, 1),
