@@ -96,7 +96,7 @@ def gercek_topla(simdi: dt.datetime) -> dict:
          "odak": odak, "odak_son": max(odak) if odak else None, "yer": yer,
          "hizali": hakem.hizali_oku(zdir / "gunluk.tsv", etiket, wt_dir / "odak_bloklari.tsv"),
          "okul": hakem.okul_penceresi(wt_dir / "odak_bloklari.tsv"),
-         "uyku": {}, "uyku_son": None, "commit": None, "tik": {}, "tik_snap": None}
+         "uyku": {}, "uyku_son": None, "commit": None, "tik": {}, "tik_snap": None, **ogrenme_V()}
     hg = hafta_gunleri(bugun)
     onceki = [hg[0] - dt.timedelta(days=k) for k in range(28, 0, -1)]
     b, o = hakem.olc(V, hg, bugun), hakem.olc(V, onceki, bugun)
@@ -127,6 +127,16 @@ def gercek_topla(simdi: dt.datetime) -> dict:
             "kova_bu": kb, "kova_bu_n": nb, "kova_onceki": ko, "kova_onceki_n": no}
 
 
+def ogrenme_V() -> dict:
+    """Öğrenme ölçüsü (cfv.ogrenme, konuşma tarzı): hakem.olc V["ogrenme"] varsa ogrenme_sa/ogrenme_ders_pay'ı
+    buradan alır, yoksa eski zihin kovası ölçüsüne düşer. Yalnız gunluk.tsv (gün → dk sayıları); ozet.json'daki
+    agent_sa (agent adları) okunmaz."""
+    from cfv import ogrenme as og
+    p = Path(os.environ.get("CFV_OGRENME", str(og.cikti_dir()))) / "gunluk.tsv"
+    O = og.gunluk_oku(p)
+    return {"ogrenme": O, "ogrenme_son": max((g for g, v in O.items() if not v.get("yarim")), default=None)}
+
+
 # ------------------------------------------------------------------------------------------- veri (sentetik)
 def sentetik_topla(simdi: dt.datetime, seed: int = 7) -> dict:
     """Gerçek dosyaya dokunmadan tohumlu örnek veri (CFV_SITE_REQUIRE_SYNTHETIC=1 ve testler)."""
@@ -145,7 +155,7 @@ def sentetik_topla(simdi: dt.datetime, seed: int = 7) -> dict:
     pay = min(1.0, max(0.0, (t - 8) / 14))
     hedefler = []
     for ad, olcu, taban, hedef, yon, v, birim in (
-            ("Ders", "ders_sa", 1.0, 5.0, "artir", 2.4, "sa"), ("Öğrenme / merak", "ogrenme_sa", 0.2, 2.0, "artir", 0.1, "sa"),
+            ("Ders", "ders_sa", 1.0, 5.0, "artir", 2.4, "sa"), ("Öğrenme / merak", "ogrenme_sa", 0.7, 2.5, "artir", 0.9, "sa"),
             ("Ders+öğrenme payı", "ogrenme_ders_pay", 0.06, 0.25, "artir", 0.11, "pay"),
             ("Review payı", "review_pay", 0.24, 0.18, "azalt", 0.17, "pay"),
             ("Kısa tepki payı", "kisa_tepki_pay", 0.15, 0.10, "azalt", 0.16, "pay"),

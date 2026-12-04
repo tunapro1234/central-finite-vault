@@ -168,3 +168,13 @@ def test_veri_gomme_ve_saglik_yok():
     assert '<script type="application/json" id="ozet-veri">' in html and 'src="/static/ozet.js"' in html
     for k in ("kg", "kcal", "kalori", "uyku", "sinir"):
         assert k not in g, k
+
+
+def test_ogrenme_V_tarz_olcusu(tmp_path, monkeypatch):
+    """Öğrenme: yalnız gunluk.tsv (sayılar); yoksa boş → hakem eski ölçüye düşer."""
+    monkeypatch.setenv("CFV_OGRENME", str(tmp_path))
+    assert ozet.ogrenme_V() == {"ogrenme": {}, "ogrenme_son": None}
+    (tmp_path / "gunluk.tsv").write_text("gun\togrenme_dk\togrenme_ders_dk\tyarim\n"
+                                         "2030-01-01\t40\t70\t\n2030-01-02\t10\t20\t1\n")
+    V = ozet.ogrenme_V()
+    assert V["ogrenme"]["2030-01-01"]["ogrenme_dk"] == 40.0 and V["ogrenme_son"] == "2030-01-01"
