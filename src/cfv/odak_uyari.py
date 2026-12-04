@@ -1,4 +1,4 @@
-"""Odak uyarısı: Tuna ŞU AN dağılmışsa kısa, doğrudan bir bildirim (laptop-notify) + cfv-main'ye kopya.
+"""Odak uyarısı: Tuna ŞU AN dağılmışsa kısa, doğrudan bir bildirim (laptop-notify) + cfv-main'e kopya.
 
     python -m cfv.odak_uyari [--dry-run] [--simdi 2026-12-03T15:00]      (cfv-odak-uyari.timer, 2 dk'da bir)
 

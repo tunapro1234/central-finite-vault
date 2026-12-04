@@ -1,5 +1,5 @@
 [Unit]
-Description=CFV: odak uyarısı (şu an süren video/dağınıklık serisi → laptop-notify + cfv-main'ye kopya)
+Description=CFV: odak uyarısı (şu an süren video/dağınıklık serisi → laptop-notify + cfv-main'e kopya)
 Documentation=file:///srv/cfv/prod/src/cfv/odak_uyari.py
 RequiresMountsFor=/mnt/depo1
 
