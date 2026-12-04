@@ -143,8 +143,17 @@ def dogruluk_notu(d: dict) -> str | None:
         ar_s = f" [{ar[0]:+.0f}, {ar[1]:+.0f}]" if ar else ""
         if bir in ("lightgbm", "lightgbm_yedek"):
             bas = "Birincil tahmin LightGBM (geçiş ölçütünü geçti)."
+        elif bir == "tabpfn_kalinti":
+            bas = "Birincil tahmin TabPFN (geçiş ölçütünü geçti)."
         else:
             bas = "Birincil tahmin son 7 günün ortalaması; LightGBM gölgede."
+        if "kume" in gc:                                # SURUM 4: geçiş taze ileriye dönük kümede (donmuş tahminler)
+            taze = (f"taze kümede henüz gün yok" if not gc.get("n") or gc.get("fark") is None else
+                    f"taze kümede LightGBM − son7 farkı {gc['fark']:+.0f} dk{ar_s}, {gc['n']} gün")
+            return (f"{bas} Geçmiş hata: LightGBM {m:.0f}, son 7 gün {t:.0f} dk/gün. Geçiş yalnız 4 Ara'dan beri "
+                    f"donmuş tahminlerle: {taze}; {gc['gerekli_n']} günde üst sınır 0'ın altında olmalı.")
+        if gc.get("fark") is None:
+            return f"{bas} Geçmiş hata: LightGBM {m:.0f}, son 7 gün {t:.0f} dk/gün."
         return (f"{bas} Geçmiş hata: LightGBM {m:.0f}, son 7 gün {t:.0f} dk/gün. LightGBM − son7 farkı "
                 f"{gc['fark']:+.0f} dk{ar_s}, {gc['n']} gün; geçiş için {gc['gerekli_n']} günde üst sınır 0'ın altında olmalı.")
     fark = (t - m) / t

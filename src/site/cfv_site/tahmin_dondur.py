@@ -10,14 +10,15 @@ Sıra (hiçbir paylaşılan dosyanın üstüne yazılmaz; ara çıktılar --cali
   3. BİRİNCİL tahmin = son 7 geçerli günün ortalaması (yoksa dün, o da yoksa son gözlem); aralık son7'nin zaman
      sıralı CV kalıntılarından. LightGBM (ağırlıksız + ağırlıklı) aynı dosyaya "golge" olarak yazılır. Gece deneyi
      (2026-12-03, deney/sonuc/tablolar.txt): hiçbir sabah modeli son7'yi anlamlı geçmedi, LightGBM dağılmada
-     anlamlı kötü. Geçiş ölçütü (hedef başına): son ≤ GECIS_GUN CV gününde eşleştirilmiş fark |model| − |son7|'nin
-     %95 blok-bootstrap aralığının üst sınırı < 0 VE en az GECIS_GUN gün → o hedefte birincil LightGBM olur.
+     anlamlı kötü. Geçiş (SURUM 4, server-cfv kararı 2026-12-04): CV günlerine DEĞİL, taze ileriye dönük kümeye
+     bakılır (aşağıda 3b, TabPFN ile aynı küme ve ölçüt); CV kümesi deney gecelerinde 79 kez görüldü.
   3b. (SURUM 4, deney2 RAPOR.md) TabPFN kalıntı ikinci gölge: tabpfn_golge.py TabPFN venv'inde ayrı süreç
-     (CFV_TABPFN_PY; süreç çıkınca GPU bırakılır), "golge"."tabpfn"ye yazılır. Geçişi YALNIZ taze ileriye dönük
-     kümede (deney2/test_gunleri.json "ileriye_donuk": 2026-12-04 – 2027-01-31): o günlerin DONMUŞ TabPFN tahmini ile
-     donmuş son7 tabanı gerçekle karşılaştırılır; en az TAZE_GUN gün VE fark aralığı üst sınırı < 0 → o hedefte
-     birincil TabPFN. Her geçiş değerlendirmesi LOOKS-canli.jsonl'a bir bakış satırı yazar (kume, yöntem, hedef, n,
-     toplam bakış); taze küme aşınırsa görünür. TabPFN düşerse dondurma sürer ("golge_uyarilar", çıkış 2).
+     (CFV_TABPFN_PY; süreç çıkınca GPU bırakılır), "golge"."tabpfn"ye yazılır. Geçiş (LightGBM ve TabPFN, ayrı ayrı)
+     YALNIZ taze ileriye dönük kümede (deney2/test_gunleri.json "ileriye_donuk": 2026-12-04'ten, yöntem başına ilk
+     TAZE_GUN geçerli gün dolana kadar, ≈2027-02-03): o günlerin DONMUŞ gölge tahmini ile donmuş son7 tabanı
+     gerçekle karşılaştırılır; TAZE_GUN gün VE fark aralığı üst sınırı < 0 → o hedefte birincil o yöntem (ikisi
+     birden geçerse farkı küçük olan). Her değerlendirme ortak LOOKS-canli.jsonl'a bir bakış satırı yazar (kume,
+     yöntem, hedef, n, toplam bakış); küme aşınırsa görünür. TabPFN düşerse dondurma sürer ("golge_uyarilar", çıkış 2).
   4. sonuc + panel ekleri → donmus/<gün>.json, O_EXCL ile (dosya varsa DOKUNMAZ), salt okunur (0400).
 Panel ekleri, donmuş dosyayı kendi kendine yeter kılar: birincilin CV hataları, geçmiş günlerin odak toplamı,
 saat profili.
@@ -39,9 +40,9 @@ from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Europe/Istanbul")
 SURUM = 4                            # 3: birincil son7 + golge LightGBM + gecis; 4: + golge TabPFN, taze küme, LOOKS
-GECIS_GUN = 90                       # geçiş için gereken eşleştirilmiş CV günü (Tuna/server-cfv, 2026-12-03)
-TAZE_GUN = 60                        # TabPFN geçişi: taze kümede en az bu kadar gün (deney2 RAPOR.md §4)
-TAZE_VARSAYILAN = ("2026-12-04", "2027-01-31")     # test_gunleri.json okunamazsa (aynı değerler)
+TAZE_GUN = 60                        # geçiş: taze kümede en az bu kadar gün (deney2 RAPOR.md §4)
+TAZE_VARSAYILAN = ("2026-12-04", None, TAZE_GUN)   # test_gunleri.json okunamazsa (aynı değerler)
+GOLGELER = {"lightgbm": "lightgbm_golge", "tabpfn": "B4_tabpfn_kalinti"}     # yöntem → LOOKS adı
 YARI_OMUR = 21.0                     # gün; geçmişe azalan ağırlık (yarı ömür 3 hafta)
 HEDEFLER = ("odak_dk", "net_aktif_dk", "dagilma_payi")
 KISA = {"odak_dk": "odak", "net_aktif_dk": "aktif", "dagilma_payi": "dagilma"}     # yarin_ozellik son7_*/dun_*
@@ -133,52 +134,69 @@ def son_gozlem(tahmin: Path, h: str, hedef: str) -> float | None:
     return son
 
 
-def gecis(cv: list[dict], n_gun: int = GECIS_GUN) -> dict:
-    """LightGBM'in birincil olabilmesi: son ≤ n_gun CV gününde fark_i = |model−gerçek| − |son7−gerçek|,
-    ortalamanın %95 aralığı; üst sınır < 0 ve en az n_gun gün ise "gecer"."""
-    fark = [abs(r["model"] - r["gercek"]) - abs(r["son7"] - r["gercek"])
-            for r in cv if r["model"] is not None and r["son7"] is not None][-n_gun:]
-    if not fark:
-        return {"n": 0, "gerekli_n": n_gun, "fark": None, "aralik_95": None, "gecer": False}
-    a, b = blok_bootstrap_ort(fark)
-    return {"n": len(fark), "gerekli_n": n_gun, "fark": round(sum(fark) / len(fark), 3),
-            "aralik_95": [round(a, 3), round(b, 3)] if math.isfinite(b) else None,
-            "gecer": len(fark) >= n_gun and math.isfinite(b) and b < 0}
-
-
-def taze_kume(p: Path | None = None) -> tuple[str, str]:
-    """deney2/test_gunleri.json → ileriye dönük (taze) kümenin [bas, son]'u; skorlamadan önce sabitlendi."""
+def taze_kume(p: Path | None = None) -> tuple[str, str | None, int]:
+    """deney2/test_gunleri.json → ileriye dönük (taze) küme (bas, son | None, n_hedef); skorlamadan önce sabitlendi.
+    son None = yöntem başına ilk n_hedef geçerli gün dolana kadar (2026-12-04 notu: 59 günlük küme n≥60'ı imkânsız
+    kılıyordu)."""
     p = p or ortam("CFV_TAZE_KUME", "/srv/cfv/tahmin/deney2/test_gunleri.json")
     try:
         k = json.loads(p.read_text())["ileriye_donuk"]
-        return k["bas"], k["son"]
-    except (OSError, ValueError, KeyError):
+        return k["bas"], k.get("son"), int(k.get("n_hedef") or TAZE_GUN)
+    except (OSError, ValueError, KeyError, TypeError):
         return TAZE_VARSAYILAN
 
 
-def taze_ciftler(donmus: Path, tahmin: Path, hedef: str, h: str, kume: tuple[str, str]) -> list[dict]:
-    """Taze kümedeki, hedeften önceki günler: donmuş TabPFN noktası + donmuş son7 tabanı + gerçek (bu gecenin
-    ozellikler.tsv'si). Yalnız donmuş tahmin kullanılır: geriye dönük yeniden tahmin yok."""
+def kume_adi(kume: tuple) -> str:
+    return f"ileriye_donuk {kume[0]}..{kume[1] or f'n{kume[2]}'}"
+
+
+def _donmus_nokta(d: dict, yontem: str, h: str) -> tuple[float | None, float | None]:
+    """Donmuş dosyadan (gölge noktası, son7 tabanı). Her sürümde gölge ayrı saklanır (birincil olsa bile):
+    LightGBM golge.secilen (eski 4 Ara biçiminde hedefler), TabPFN golge.tabpfn. Taban: TabPFN kaydındaki taban,
+    yoksa birincil son7/dün/son gözlem noktası, yoksa yarin_ozellik son7."""
+    g = d.get("golge") or {}
+    tp = ((g.get("tabpfn") or {}).get("hedefler") or {}).get(h) or {}
+    if yontem == "tabpfn":
+        nokta = tp.get("nokta")
+    elif d.get("birincil"):
+        nokta = ((g.get("secilen") or {}).get(h) or {}).get("nokta")
+    else:                                               # eski biçim (4 Ara): birincil LightGBM
+        nokta = ((d.get("hedefler") or {}).get(h) or {}).get("nokta")
+    taban = _sayi(tp.get("taban"))
+    if taban is None and ((d.get("birincil") or {}).get("yontem") or {}).get(h) in ("son7", "dun", "son_gozlem"):
+        taban = _sayi(((d.get("hedefler") or {}).get(h) or {}).get("nokta"))
+    if taban is None:
+        taban = _sayi((d.get("yarin_ozellik") or {}).get(f"son7_{KISA[h]}"))
+    return _sayi(nokta), taban
+
+
+def taze_ciftler(donmus: Path, tahmin: Path, hedef: str, h: str, kume: tuple, yontem: str = "tabpfn") -> list[dict]:
+    """Taze kümedeki, hedeften önceki günler: donmuş gölge noktası + donmuş son7 tabanı + gerçek (bu gecenin
+    ozellikler.tsv'si). Yalnız donmuş tahmin kullanılır: geriye dönük yeniden tahmin yok. Küme sonu yoksa
+    tarih sırasıyla ilk n_hedef geçerli gün (küme o noktada kapanır)."""
+    bas, son, n_hedef = (tuple(kume) + (None, TAZE_GUN))[:3]
     gercek = {r["tarih"]: _sayi(r.get(h)) for r in _tsv(tahmin / "ozellikler.tsv")}
     out = []
     for f in sorted(donmus.glob("????-??-??.json")):
         g = f.stem
-        if not (kume[0] <= g <= kume[1]) or g >= hedef or gercek.get(g) is None:
+        if g < bas or (son and g > son) or g >= hedef or gercek.get(g) is None:
             continue
         try:
             d = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        t = (((d.get("golge") or {}).get("tabpfn") or {}).get("hedefler") or {}).get(h) or {}
-        if _sayi(t.get("nokta")) is None or _sayi(t.get("taban")) is None:
+        nokta, taban = _donmus_nokta(d, yontem, h)
+        if nokta is None or taban is None:
             continue
-        out.append({"tarih": g, "gercek": gercek[g], "tabpfn": t["nokta"], "son7": t["taban"]})
+        out.append({"tarih": g, "gercek": gercek[g], "golge": nokta, "son7": taban})
+        if not son and len(out) >= n_hedef:
+            break
     return out
 
 
 def taze_gecis(ciftler: list[dict], n_gun: int = TAZE_GUN) -> dict:
-    """fark_i = |TabPFN − gerçek| − |son7 − gerçek| (taze küme, donmuş tahminler); üst sınır < 0 VE n ≥ n_gun."""
-    fark = [abs(c["tabpfn"] - c["gercek"]) - abs(c["son7"] - c["gercek"]) for c in ciftler]
+    """fark_i = |gölge − gerçek| − |son7 − gerçek| (taze küme, donmuş tahminler); üst sınır < 0 VE n ≥ n_gun."""
+    fark = [abs(c["golge"] - c["gercek"]) - abs(c["son7"] - c["gercek"]) for c in ciftler]
     if not fark:
         return {"n": 0, "gerekli_n": n_gun, "fark": None, "aralik_95": None, "gecer": False}
     a, b = blok_bootstrap_ort(fark)
@@ -246,22 +264,32 @@ def tabpfn_birincil(b: dict, t: dict) -> dict:
     return x
 
 
-def birincil_yap(d: dict, golge_kaynak: Path, tabpfn: dict | None = None, taze: dict | None = None) -> dict:
-    """d (birleştirilmiş LightGBM sonucu) → birincil son7 hedefleri + "golge" + "gecis" + "birincil".
-    Bir hedefte geçiş ölçütü sağlanırsa o hedefin birincili LightGBM olur (seçilen ağırlık koşusu).
-    taze[h] TabPFN'in taze küme değerlendirmesi; geçerse birincil TabPFN (taze kanıt CV'den önce gelir)."""
+def _gecmez(n_gun: int = TAZE_GUN) -> dict:
+    return {"n": 0, "gerekli_n": n_gun, "fark": None, "aralik_95": None, "gecer": False}
+
+
+def birincil_yap(d: dict, golge_kaynak: Path, tabpfn: dict | None = None, taze_tp: dict | None = None,
+                 taze_lg: dict | None = None) -> dict:
+    """d (birleştirilmiş LightGBM sonucu) → birincil son7 hedefleri + "golge" + "gecis" (LightGBM, taze küme) +
+    "gecis_tabpfn" + "birincil". Bir hedefte taze küme ölçütünü geçen gölge o hedefin birincili olur; ikisi birden
+    geçerse taze kümedeki farkı küçük olan. Değerlendirme verilmezse geçiş yok."""
     d = json.loads(json.dumps(d))
     lg = d["hedefler"]
     th = (tabpfn or {}).get("hedefler") or {}
-    taze = taze or {}
+    taze_tp, taze_lg = taze_tp or {}, taze_lg or {}
     yeni, yontem, gc = {}, {}, {}
     for h in HEDEFLER:
-        gc[h] = gecis(cv_satirlari(golge_kaynak, h))
+        gc[h] = taze_lg.get(h) or _gecmez()
         tp = th.get(h) or {}
-        if (taze.get(h) or {}).get("gecer") and _sayi(tp.get("nokta")) is not None:
+        t_ok = bool((taze_tp.get(h) or {}).get("gecer")) and _sayi(tp.get("nokta")) is not None
+        l_ok = bool(gc[h].get("gecer"))
+        if t_ok and l_ok:
+            t_ok = taze_tp[h]["fark"] <= gc[h]["fark"]
+            l_ok = not t_ok
+        if t_ok:
             b = son7_birincil(d, golge_kaynak, h)
             yeni[h] = tabpfn_birincil(b, tp) if b["nokta"] is not None else dict(lg[h], yontem="lightgbm_yedek")
-        elif gc[h]["gecer"]:
+        elif l_ok:
             yeni[h] = dict(lg[h], yontem="lightgbm")
         else:
             yeni[h] = son7_birincil(d, golge_kaynak, h)
@@ -273,10 +301,10 @@ def birincil_yap(d: dict, golge_kaynak: Path, tabpfn: dict | None = None, taze: 
                   "secilen": lg, "secim": (d.get("agirlik") or {}).get("secim"), "tabpfn": tabpfn}
     d["hedefler"] = yeni
     d["gecis"] = gc
-    d["gecis_tabpfn"] = taze
-    d["birincil"] = {"yontem": yontem, "gecis_gun": GECIS_GUN, "taze_gun": TAZE_GUN,
+    d["gecis_tabpfn"] = {h: taze_tp.get(h) or _gecmez() for h in HEDEFLER}
+    d["birincil"] = {"yontem": yontem, "taze_gun": TAZE_GUN,
                      "gerekce": "gece deneyleri 2026-12-03/04: hiçbir sabah modeli son7'yi anlamlı geçmedi; "
-                                "TabPFN geçişi yalnız taze ileriye dönük kümede"}
+                                "geçiş (LightGBM ve TabPFN) yalnız taze ileriye dönük kümede, donmuş tahminlerle"}
     return d
 
 
@@ -405,16 +433,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         tp_uyari = f"TabPFN venv yok ({tp_py})"
     kume = taze_kume()
-    looks = ortam("CFV_LOOKS", str(donmus / "LOOKS-canli.jsonl"))
-    taze = {}
-    for hh in HEDEFLER:
-        taze[hh] = taze_gecis(taze_ciftler(donmus, kaynak, hedef, hh, kume))
-        taze[hh]["kume"] = list(kume)
-        taze[hh]["bakis"] = bakis_yaz(looks, f"ileriye_donuk {kume[0]}..{kume[1]}", "B4_tabpfn_kalinti", hh,
-                                      hedef, taze[hh], simdi)
-    d = birincil_yap(d, kaynak, tabpfn, taze)
-    for hh, g in d["gecis"].items():           # LightGBM geçişi de bir bakış (CV kümesi: son ≤ GECIS_GUN gün)
-        g["bakis"] = bakis_yaz(looks, f"cv_son{GECIS_GUN}", "lightgbm_golge", hh, hedef, g, simdi)
+    looks = ortam("CFV_LOOKS", str(donmus / "LOOKS-canli.jsonl"))     # ortak sayaç (iki gölge, aynı küme)
+    taze = {"lightgbm": {}, "tabpfn": {}}
+    for y, T in taze.items():
+        for hh in HEDEFLER:
+            T[hh] = taze_gecis(taze_ciftler(donmus, kaynak, hedef, hh, kume, y), kume[2])
+            T[hh]["kume"] = list(kume)
+            T[hh]["bakis"] = bakis_yaz(looks, kume_adi(kume), GOLGELER[y], hh, hedef, T[hh], simdi)
+    d = birincil_yap(d, kaynak, tabpfn, taze["tabpfn"], taze["lightgbm"])
     if tp_uyari:                           # birincili etkilemez: panelin "eksik girdi" uyarısına girmez
         d["golge_uyarilar"] = [tp_uyari]
     d["golge"]["duz"] = duz["hedefler"]
@@ -429,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"UYARI: {u}", file=sys.stderr)
     print(f"birincil: {d['birincil']['yontem']} · gölge LightGBM seçimi: {secim} (yarı ömür {YARI_OMUR:.0f} gün)")
     for hh, g in d["gecis"].items():
-        print(f"geçiş {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}"
+        print(f"LightGBM taze {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}"
               f" (bakış {g.get('bakis')})")
     for hh, g in (d.get("gecis_tabpfn") or {}).items():
         print(f"TabPFN taze {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}"

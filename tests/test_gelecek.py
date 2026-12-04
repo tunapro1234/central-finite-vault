@@ -185,7 +185,7 @@ def test_tahmin_dondur_yazar_ve_ustune_yazmaz(tmp_path, monkeypatch):
     assert d["hedefler"]["odak_dk"]["nokta"] == 150.0 and d["hedefler"]["net_aktif_dk"]["nokta"] == 300.0
     assert d["golge"]["secilen"]["odak_dk"]["nokta"] == 2.0
     assert d["golge"]["duz"]["odak_dk"]["nokta"] == 1.0 and d["golge"]["agirlikli"]["odak_dk"]["nokta"] == 2.0
-    assert d["gecis"]["odak_dk"]["n"] == 1 and d["gecis"]["odak_dk"]["gecer"] is False
+    assert d["gecis"]["odak_dk"]["n"] == 0 and d["gecis"]["odak_dk"]["gecer"] is False   # taze kümede donmuş gün yok
     assert d["dondurma"]["surum"] == 4 and d["golge"]["tabpfn"] is None and "TabPFN" in d["golge_uyarilar"][0]
     assert "uyarilar" in d and not any("TabPFN" in u for u in d["uyarilar"])    # panelin eksik girdi uyarısına girmez
     assert d["gecis_tabpfn"]["odak_dk"]["n"] == 0 and d["gecis_tabpfn"]["odak_dk"]["bakis"] == 1
@@ -246,15 +246,25 @@ def _cv_dizin(tmp_path, n, model_fark, gurultu=0.0, seed=1):
     return t
 
 
-def test_gecis_olcutu(tmp_path):
+def test_lightgbm_taze_ciftleri_her_bicimden(tmp_path):
+    """LightGBM geçişi de taze kümede, donmuş tahminlerle: eski 4 Ara biçimi (hedefler = LightGBM, taban yarin_ozellik),
+    SURUM 3 (golge.secilen + birincil son7), SURUM 4 (TabPFN tabanı)."""
     from cfv_site import tahmin_dondur as td
-    iyi = td.gecis(td.cv_satirlari(_cv_dizin(tmp_path, 120, 10), "odak_dk"))
-    assert iyi["n"] == 90 and iyi["fark"] == pytest.approx(-10) and iyi["aralik_95"][1] < 0 and iyi["gecer"]
-    az = td.gecis(td.cv_satirlari(_cv_dizin(tmp_path, 38, 10), "odak_dk"))
-    assert az["n"] == 38 and not az["gecer"]                      # aralık < 0 ama gün yetmiyor
-    belirsiz = td.gecis(td.cv_satirlari(_cv_dizin(tmp_path, 90, 2, gurultu=30), "odak_dk"))
-    assert belirsiz["aralik_95"][0] < 0 < belirsiz["aralik_95"][1] and not belirsiz["gecer"]
-    assert td.gecis([])["gecer"] is False
+    don, th = tmp_path / "donmus", tmp_path / "tahmin"
+    don.mkdir()
+    th.mkdir()
+    (don / "2030-01-01.json").write_text(json.dumps({"hedefler": {"odak_dk": {"nokta": 300.0}},
+                                                     "yarin_ozellik": {"son7_odak": 200.0}}))
+    (don / "2030-01-02.json").write_text(json.dumps({"hedefler": {"odak_dk": {"nokta": 210.0}},
+        "golge": {"secilen": {"odak_dk": {"nokta": 260.0}}}, "birincil": {"yontem": {"odak_dk": "son7"}}}))
+    (don / "2030-01-03.json").write_text(json.dumps({"hedefler": {"odak_dk": {"nokta": 999.0}},
+        "golge": {"secilen": {"odak_dk": {"nokta": 250.0}}, "tabpfn": {"hedefler": {"odak_dk": {"nokta": 1, "taban": 230.0}}}},
+        "birincil": {"yontem": {"odak_dk": "tabpfn_kalinti"}}}))
+    (th / "ozellikler.tsv").write_text("tarih\todak_dk\n2030-01-01\t250\n2030-01-02\t250\n2030-01-03\t250\n")
+    c = td.taze_ciftler(don, th, "2030-01-09", "odak_dk", ("2030-01-01", None, 60), "lightgbm")
+    assert [(x["golge"], x["son7"]) for x in c] == [(300.0, 200.0), (260.0, 210.0), (250.0, 230.0)]
+    g_ = td.taze_gecis(c)
+    assert g_["fark"] == pytest.approx(((50 - 50) + (10 - 40) + (0 - 20)) / 3, abs=1e-3) and not g_["gecer"]
 
 
 def test_birincil_son7_aralik_ve_gecis(tmp_path):
@@ -267,10 +277,20 @@ def test_birincil_son7_aralik_ve_gecis(tmp_path):
     assert o["yontem"] == "son7" and o["nokta"] == 200.0 and o["kalinti_n"] == 38
     assert o["cv_aralik_10_90"] == pytest.approx([160.0, 240.0])   # kalıntılar ±40
     assert b["hedefler"]["net_aktif_dk"]["yontem"] == "son_gozlem" or b["hedefler"]["net_aktif_dk"]["nokta"] is not None
-    assert b["golge"]["secilen"]["odak_dk"]["nokta"] == 999.0 and b["birincil"]["gecis_gun"] == td.GECIS_GUN
-    # 120 günde model anlamlı iyi → o hedefte birincil LightGBM
-    b2 = td.birincil_yap(d, _cv_dizin(tmp_path, 120, 10))
+    assert b["golge"]["secilen"]["odak_dk"]["nokta"] == 999.0 and b["birincil"]["taze_gun"] == td.TAZE_GUN
+    assert b["birincil"]["yontem"]["odak_dk"] == "son7"            # CV ne derse desin: taze değerlendirme yoksa geçiş yok
+    # taze kümede LightGBM geçerse → o hedefte birincil LightGBM
+    cv = _cv_dizin(tmp_path, 120, 10)
+    lg_gec = {"odak_dk": {"n": 60, "gerekli_n": 60, "fark": -8.0, "aralik_95": [-15.0, -1.0], "gecer": True}}
+    b2 = td.birincil_yap(d, cv, None, None, lg_gec)
     assert b2["birincil"]["yontem"]["odak_dk"] == "lightgbm" and b2["hedefler"]["odak_dk"]["nokta"] == 999.0
+    assert b2["gecis"]["odak_dk"]["fark"] == -8.0 and b2["gecis"]["net_aktif_dk"]["gecer"] is False
+    # ikisi de geçerse taze farkı küçük olan
+    tp = {"hedefler": {"odak_dk": {"nokta": 230.0, "taban": 200.0}}}
+    tp_gec = {"odak_dk": dict(lg_gec["odak_dk"], fark=-12.0)}
+    assert td.birincil_yap(d, cv, tp, tp_gec, lg_gec)["birincil"]["yontem"]["odak_dk"] == "tabpfn_kalinti"
+    tp_gec["odak_dk"]["fark"] = -3.0
+    assert td.birincil_yap(d, cv, tp, tp_gec, lg_gec)["birincil"]["yontem"]["odak_dk"] == "lightgbm"
 
 
 def _yeni_bicim():
@@ -423,7 +443,13 @@ def test_taze_kume_ciftleri_ve_gecis(tmp_path):
     assert td.taze_gecis([])["gecer"] is False
     p = tmp_path / "test_gunleri.json"
     p.write_text(json.dumps({"ileriye_donuk": {"bas": "2026-12-04", "son": "2027-01-31"}}))
-    assert td.taze_kume(p) == ("2026-12-04", "2027-01-31") and td.taze_kume(tmp_path / "yok") == td.TAZE_VARSAYILAN
+    assert td.taze_kume(p) == ("2026-12-04", "2027-01-31", 60) and td.taze_kume(tmp_path / "yok") == td.TAZE_VARSAYILAN
+    p.write_text(json.dumps({"ileriye_donuk": {"bas": "2026-12-04", "son": None, "n_hedef": 60}}))
+    assert td.taze_kume(p) == ("2026-12-04", None, 60)
+    # sonu açık küme: ilk 60 geçerli gün; sonrası alınmaz (küme kapanır)
+    acik = td.taze_ciftler(don, th, "2030-03-20", "odak_dk", ("2030-01-01", None, 60))
+    assert len(acik) == 60 and acik[-1]["tarih"] == "2030-03-01" and td.taze_gecis(acik)["gecer"]
+    assert td.kume_adi(("2026-12-04", None, 60)) == "ileriye_donuk 2026-12-04..n60"
 
 
 def test_looks_sayaci(tmp_path):
@@ -502,7 +528,7 @@ def test_tahmin_dondur_tabpfn_golge_ve_taze_gecis(tmp_path, monkeypatch):
     d = json.loads((don / "2030-01-05.json").read_text())
     assert d["golge"]["tabpfn"]["hedefler"]["odak_dk"]["nokta"] == 170.0 and "golge_uyarilar" not in d
     g_ = d["gecis_tabpfn"]["odak_dk"]
-    assert g_["n"] == 1 and g_["fark"] == pytest.approx(5 - 20) and not g_["gecer"] and g_["kume"] == ["2029-11-01", "2030-01-31"]
+    assert g_["n"] == 1 and g_["fark"] == pytest.approx(5 - 20) and not g_["gecer"] and g_["kume"] == ["2029-11-01", "2030-01-31", 60]
     assert d["birincil"]["yontem"]["odak_dk"] == "son7" and d["birincil"]["taze_gun"] == td.TAZE_GUN
     L = [json.loads(x) for x in (don / "LOOKS-canli.jsonl").read_text().splitlines()]
     assert {r["yontem"] for r in L} == {"B4_tabpfn_kalinti", "lightgbm_golge"} and all(r["bakis"] == 1 for r in L)
