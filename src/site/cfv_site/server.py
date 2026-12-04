@@ -33,11 +33,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from cfv import db
 from cfv_site import auth as authmod
-from cfv_site import ozet, saglik
+from cfv_site import ozet, ozet_veri, saglik
 from cfv_site.data import NotSynthetic, Store
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css", "ozet.css": "text/css",
+                "ozet.js": "text/javascript",
                 "d3-force.bundle.min.js": "text/javascript"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
@@ -264,11 +265,24 @@ def make_handler(app: App):
         # ---------------------------------------------------------- oturumlu
         def authed_get(self, path: str, q: dict):
             s = app.store
-            if path == "/":
-                if not s.require_synthetic and not app.gercek_acik():
+            if path == "/" or path.startswith("/api/ozet"):
+                sent = s.require_synthetic
+                if not sent and not app.gercek_acik():
                     raise NotSynthetic("şifre yok")
-                ctx = ozet.topla(sentetik=s.require_synthetic)
-                return self.send(200, ozet.sayfa(ctx).encode(), "text/html; charset=utf-8", cache="private, no-store")
+                if path == "/":
+                    ctx = onbellek(("ctx", sent), 60, lambda: ozet.topla(sentetik=sent))
+                    cn = onbellek(("canli", sent), 50, lambda: ozet_veri.canli(sentetik=sent))
+                    hr = onbellek(("harita", sent), 600, lambda: ozet_veri.harita(sent, ctx["bugun"]))
+                    v = ozet_veri.veri(ctx, cn, hr)
+                    return self.send(200, ozet.sayfa(ctx, v).encode(), "text/html; charset=utf-8",
+                                     cache="private, no-store")
+                if path == "/api/ozet/bugun":
+                    return self.json(onbellek(("canli", sent), 50, lambda: ozet_veri.canli(sentetik=sent)))
+                if path == "/api/ozet/gun":
+                    import datetime as _dt
+                    g = _dt.date.fromisoformat(q.get("g", ""))           # bozuk tarih → ValueError → 400
+                    return self.json(onbellek(("gun", sent, g), 60, lambda: ozet_veri.gun_detay(g, sent)))
+                return self.json({"error": "yok"}, 404)
             if path in ("/zaman", "/index.html"):
                 return self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8",
                                  cache="private, no-cache")
@@ -409,6 +423,24 @@ def placeholder(mid: int, day: str, synthetic: bool) -> bytes:
 
 
 _panel_onbellek: dict[str, tuple[float, str]] = {}
+_onbellek: dict = {}
+_onbellek_kilit = threading.Lock()
+
+
+def onbellek(anahtar, sure: float, fn):
+    """Küçük süreli önbellek (Özet verisi: activity.jsonl + zihin okuması pahalı). Eski girdiler budanır."""
+    t = time.monotonic()
+    with _onbellek_kilit:
+        x = _onbellek.get(anahtar)
+        if x and t - x[0] < sure:
+            return x[1]
+    v = fn()
+    with _onbellek_kilit:
+        _onbellek[anahtar] = (t, v)
+        if len(_onbellek) > 200:
+            for k in sorted(_onbellek, key=lambda k: _onbellek[k][0])[:100]:
+                del _onbellek[k]
+    return v
 
 
 def panel_sayfa(ad: str) -> str:

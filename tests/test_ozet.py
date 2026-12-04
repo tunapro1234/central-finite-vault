@@ -24,7 +24,7 @@ SAGLIK_KELIME = ("kg", "kcal", "kalori", "Kilo", "Uyku", "uyku süresi")
 
 def test_sentetik_sayfa_dort_gorsel():
     html = ozet.sayfa(ozet.topla(SIMDI, sentetik=True))
-    assert html.count("<h2>") == 5                                   # 4 görsel + Ayrıntı
+    assert html.count("<h2>") == 7                                   # 6 bölüm + Ayrıntı
     g = html.count('class="grafik genis"')
     assert g == html.count('class="grafik dar"') and g >= 4          # fazla hedefler <details> içinde ayrı çizim
     assert "<script" not in html and " style=" not in html and "örnek veri" in html
@@ -116,3 +116,55 @@ def test_karar_dosyasi_env(tmp_path, monkeypatch):
     monkeypatch.delenv("CFV_SITE_DECISIONS")
     monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
     assert default_path() == tmp_path / "data" / "config" / "decisions.sqlite"
+
+
+# ------------------------------------------------------------------ canlı/etkileşimli katman (ozet_veri)
+from cfv_site import ozet_veri as ov
+
+
+def test_canli_sentetik_bicim():
+    d = ov.canli(SIMDI, sentetik=True)
+    assert len(d["gercek"]) == len(d["normal"]) == len(d["tahmin"]["egri"]) == ov.N
+    kes = int(d["t"] * 4)
+    assert all(v is None for v in d["gercek"][kes + 1:]) and d["gercek"][kes] is not None   # şu andan sonrası yok
+    assert d["tahmin"]["lo"][-1] <= d["tahmin"]["egri"][-1] <= d["tahmin"]["hi"][-1]
+    assert d["baslik"].startswith("Bugün") and d["saat"] == "15:30"
+
+
+def test_canli_gece_baslik():
+    d = ov.canli(SIMDI.replace(hour=3, minute=0), sentetik=True)
+    assert "henüz odak yok" in d["baslik"] and d["odak"] == 0
+
+
+def test_gun_detay_sentetik_ve_gelecek():
+    d = ov.gun_detay(dt.date(2030, 3, 1), True, simdi=SIMDI)
+    assert d["g"] == "2030-03-01" and d["bloklar"] and set(d["kova"]) == {k for k, _, _ in ozet.GRUPLAR}
+    assert all(0 <= b["a"] < b["b"] <= 24 and b["ad"] for b in d["bloklar"])
+    with pytest.raises(ValueError):
+        ov.gun_detay(dt.date(2030, 3, 7), True, simdi=SIMDI)
+
+
+def test_harita_yalniz_ad_okunur(tmp_path, monkeypatch):
+    """Gerçek harita okuyucusu: koordinat + küme ADI; küme notları (uyku içerebilir) hiç taşınmaz."""
+    (tmp_path / "sonuc").mkdir()
+    (tmp_path / "sonuc" / "gun_koordinat_R.tsv").write_text(
+        "\tumap_x\tumap_y\ttip\tguven\n2030-01-01\t1.0\t2.0\t0\t0.9\n2030-01-02\t3.0\t1.0\t1\t0.8\n")
+    (tmp_path / "isim.json").write_text(json.dumps({"R": {"0": "ev günü", "0_not": "GIZLI-NOT 8 sa uyku",
+                                                          "1": "okul günü", "1_not": "GIZLI-NOT"}}))
+    monkeypatch.setenv("CFV_EMBED", str(tmp_path))
+    H = ov.harita(False)
+    assert H["kumeler"] == ["ev günü", "okul günü"] and [p["c"] for p in H["noktalar"]] == [0, 1]
+    assert "GIZLI" not in json.dumps(H, ensure_ascii=False)
+
+
+def test_veri_gomme_ve_saglik_yok():
+    ctx = ozet.topla(SIMDI, sentetik=True)
+    v = ov.veri(ctx, ov.canli(SIMDI, True), ov.harita(True, SIMDI.date()))
+    assert len(v["gunler"]) >= ov.OYNAT_GUN and v["gunler"][-1]["g"] == "2030-03-05"
+    g = ov.gom(v)
+    assert "</" not in g and "<" not in g
+    assert json.loads(g)["bugun"] == "2030-03-06"
+    html = ozet.sayfa(ctx, v)
+    assert '<script type="application/json" id="ozet-veri">' in html and 'src="/static/ozet.js"' in html
+    for k in ("kg", "kcal", "kalori", "uyku", "sinir"):
+        assert k not in g, k

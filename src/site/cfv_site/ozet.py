@@ -1,17 +1,22 @@
-"""Özet — cfv.tunapro.xyz ana sayfası (giriş arkası). 4 görsel, her biri tek cümlelik "ne demek" başlığıyla:
+"""Özet — cfv.tunapro.xyz ana sayfası (giriş arkası). Her görsel tek cümlelik "ne demek" başlığıyla:
 
-  1. Bugün       bugünkü odak (şu ana kadar) + son 14 gün çubukları, "normal gün" çizgisi (son 28 PC gününün medyanı)
-  2. Hedefler    bu haftanın haftalık hedefleri (data/config/hedefler.json; sağlık hedefleri HARİÇ), taban → hedef çizgisi
-  3. Zaman       agent dikkatinin kovalara dağılımı: bu hafta / önceki 4 hafta, tek yığılmış çubuk
-  4. Gün tipi    son 9 haftanın takvimi; her gün PC yok / düşük / normal / iyi (normal gün medyanına göre)
+  1. Bugün       canlı: gerçekleşen / tahmin / normal gün birikimli odak, "şu an" çizgisi (dakikada bir yenilenir)
+  2. Günler      günlük odak çubukları, hafta/ay/3 ay, ‹ › kaydırma; güne tıkla → o günün zaman şeridi
+  3. Hedefler    bu haftanın haftalık hedefleri (data/config/hedefler.json; sağlık hedefleri HARİÇ), taban → hedef çizgisi
+  4. Zaman       agent dikkatinin kovalara dağılımı: bu hafta / önceki 4 hafta, tek yığılmış çubuk
+  5. Gün tipi    takvim; her gün PC yok / düşük / normal / iyi (normal gün medyanına göre); "oynat" son 3 ayı akıtır
+  6. Harita      gün gömmesi: günler noktalar, zamanla kaydırılır
   + Sağlık yalnız bağlantı (sayı yok; sağlık verisi yalnız /saglik'te).
+
+Sunucu her bölümü JS'siz de okunur çizer (başlık + SVG); static/ozet.js gömülü JSON'dan (ozet_veri) canlı/etkileşimli
+sürümle değiştirir.
 
 Kaynaklar (salt okunur, cfv.hakem'in okuyucuları): verim gunluk-verim.tsv (+ worktrack gunluk.tsv), worktrack
 activity.jsonl (bugün, canlı), odak_bloklari.tsv (saat eğrisi), zihin gunluk.tsv kova dakikaları, etiketli.jsonl
 (yalnız gun/kok/dk/neden). Pencere başlığı, mesaj, prompt metni okunmaz/yazılmaz.
 
 CFV_SITE_REQUIRE_SYNTHETIC=1 iken gerçek dosyaların HİÇBİRİ açılmaz: sayfa tohumlu sentetik veriyle ("örnek veri") çizilir.
-JS yok; CSP style-src 'self' → inline stil yok, yalnız sınıflar (static/ozet.css).
+CSP style-src 'self' → inline stil yok, yalnız sınıflar (static/ozet.css); JS yalnız /static/ozet.js.
 """
 
 from __future__ import annotations
@@ -113,7 +118,10 @@ def gercek_topla(simdi: dt.datetime) -> dict:
 
     kb, nb = kova(hg)
     ko, no = kova(onceki)
-    return {"sentetik": False, "bugun": bugun, "t": t, "son": son, "gunler": gunler, "bugun_odak": bugun_odak,
+    ilk = (bugun - dt.timedelta(days=200)).isoformat()
+    kova_gunluk = {g: {k: round(sum(Z[g].get(kv, 0.0) for kv in kovs), 1) for k, _, kovs in GRUPLAR}
+                   for g in Z if g >= ilk}
+    return {"sentetik": False, "kova_gunluk": kova_gunluk, "bugun": bugun, "t": t, "son": son, "gunler": gunler, "bugun_odak": bugun_odak,
             "normal_simdi": statistics.median(simdi_n) if len(simdi_n) >= 5 else None,
             "hedefler": hedefler, "hedef_gun": b["_n"].get("zihin", 0),
             "kova_bu": kb, "kova_bu_n": nb, "kova_onceki": ko, "kova_onceki_n": no}
@@ -126,11 +134,13 @@ def sentetik_topla(simdi: dt.datetime, seed: int = 7) -> dict:
     bugun = simdi.date()
     t = simdi.hour + simdi.minute / 60
     gunler = {}
-    for k in range(1, 7 * TAKVIM_HAFTA + 1):
+    kova_gunluk = {}
+    for k in range(1, 170):
         g = bugun - dt.timedelta(days=k)
+        kova_gunluk[g.isoformat()] = {a: round(rng.uniform(5, 90), 1) for a, _, _ in GRUPLAR}
         if rng.random() < 0.12:
             continue                                   # PC'siz gün
-        taban = 150 if g.weekday() < 5 else 90
+        taban = (150 if g.weekday() < 5 else 90) + 40 * (1 - k / 170)
         gunler[g.isoformat()] = {"odak": max(0.0, rng.gauss(taban, 60))}
     pay = min(1.0, max(0.0, (t - 8) / 14))
     hedefler = []
@@ -147,7 +157,7 @@ def sentetik_topla(simdi: dt.datetime, seed: int = 7) -> dict:
         hedefler.append(x)
     kb = {"ders": 180, "uretim": 420, "operasyon": 300, "review": 520, "diger": 240}
     ko = {"ders": 600, "uretim": 2100, "operasyon": 1500, "review": 2300, "diger": 900}
-    return {"sentetik": True, "bugun": bugun, "t": t, "son": t if t > 8 else None, "gunler": gunler,
+    return {"sentetik": True, "kova_gunluk": kova_gunluk, "bugun": bugun, "t": t, "son": t if t > 8 else None, "gunler": gunler,
             "bugun_odak": 150 * pay * 0.8, "normal_simdi": 150 * pay if t > 8 else 0.0,
             "hedefler": hedefler, "hedef_gun": bugun.weekday() + 1,
             "kova_bu": kb, "kova_bu_n": bugun.weekday() + 1, "kova_onceki": ko, "kova_onceki_n": 28}
@@ -405,7 +415,20 @@ def svg_takvim(T: list, W: int, cls: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------- sayfa
-def sayfa(ctx: dict) -> str:
+def baslik_harita(H: dict, bugun: dt.date) -> str:
+    nok = [x for x in H.get("noktalar", []) if x["g"] >= (bugun - dt.timedelta(days=30)).isoformat()]
+    if not nok:
+        return "Gün haritası için veri yok."
+    say: dict[int, int] = {}
+    for x in nok:
+        say[x["c"]] = say.get(x["c"], 0) + 1
+    c = max(say, key=say.get)
+    ad = H["kumeler"][c] if c < len(H["kumeler"]) else f"küme {c + 1}"
+    return f"Son 30 günün {iyelik(say[c])} “{ad}” tipinde; benzer günler haritada yan yana."
+
+
+def sayfa(ctx: dict, v: dict | None = None) -> str:
+    """v: ozet_veri.veri(...) — verilirse sayfaya gömülür ve ozet.js canlı sürümü çizer; yoksa yalnız statik sayfa."""
     normal = normal_gun(ctx)
     T = takvim(ctx, normal)
     hd = ctx["hedefler"]
@@ -413,11 +436,13 @@ def sayfa(ctx: dict) -> str:
     bg = ctx["bugun"]
     hg = hafta_gunleri(bg)
     bu_h = [ctx["gunler"][g.isoformat()]["odak"] for g in hg if g < bg and g.isoformat() in ctx["gunler"]]
-    hafta_not = (f"Bu hafta PC günlerinde ortalama {sa_dk(sum(bu_h) / len(bu_h))} odak"
-                 + (f"; normal gün {sa_dk(normal)}." if normal else ".")) if bu_h else (
-        f"Normal gün (son {NORMAL_GUN} PC gününün medyanı): {sa_dk(normal)}." if normal else "")
-    son = ctx.get("son")
-    veri = (f"son veri {int(son):02d}:{int(round(son % 1 * 60)) % 60:02d}" if son else "bugün için veri yok")
+    gun_bas = (f"Bu hafta PC günlerinde ortalama {sa_dk(sum(bu_h) / len(bu_h))} odak"
+               + (f"; normal gün {sa_dk(normal)}." if normal else ".")) if bu_h else (
+        f"Normal gün {sa_dk(normal)} odak (son {NORMAL_GUN} PC gününün medyanı)." if normal else "Günlük odak.")
+    cn = (v or {}).get("canli") or {}
+    bugun_bas = cn.get("baslik") or baslik_bugun(ctx, normal)
+    son = cn.get("son", ctx.get("son"))
+    veri_not = (f"son veri {int(son):02d}:{int(round(son % 1 * 60)) % 60:02d}" if son else "bugün için veri yok")
     kisim = "kısmi hafta, " if bg.weekday() < 6 else ""
     leg_z = "".join(f'<span><i class="k{j + 1}"></i>{_e(a)}</span>' for j, (_, a, _) in enumerate(GRUPLAR))
     diger_html = ""
@@ -425,39 +450,63 @@ def sayfa(ctx: dict) -> str:
         diger_html = ("<details><summary>Diğer hedefler (" + str(len(diger)) + ")</summary>"
                       + iki(svg_hedefler, diger) + "</details>")
     tag = '<span class="tag">örnek veri</span>' if ctx["sentetik"] else ""
+    H = (v or {}).get("harita") or {"noktalar": [], "kumeler": []}
+    gomulu = ""
+    if v is not None:
+        from cfv_site.ozet_veri import gom
+        gomulu = (f'<script type="application/json" id="ozet-veri">{gom(v)}</script>\n'
+                  '<script src="/static/ozet.js" defer></script>')
+    leg_t = ('<span><i class="t-yok"></i>PC yok</span><span><i class="t-dusuk"></i>düşük</span>'
+             '<span><i class="t-normal"></i>normal</span><span><i class="t-iyi"></i>iyi</span>')
     return f"""<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>CFV Özet</title>
-<link rel="stylesheet" href="/static/ozet.css"></head><body>
+<link rel="stylesheet" href="/static/ozet.css">
+{gomulu}</head><body>
 <header class="ust"><a class="marka" href="/">CFV</a>{tag}
 <nav><a class="on" href="/">Özet</a><a href="/saglik">Sağlık</a><a href="#ayrinti">Ayrıntı</a></nav></header>
 <main>
-<section>
-<h2>{_e(baslik_bugun(ctx, normal))}</h2>
-<p class="not">{_e(hafta_not)} · {_e(veri)}</p>
-{iki(svg_bugun, ctx, normal)}
-<div class="gosterge"><span><i class="i-cubuk"></i>geçmiş gün</span><span><i class="i-bugun"></i>bugün (sürüyor)</span>
-<span><i class="i-normal"></i>normal gün</span><span><i class="i-simdi"></i>normal, bu saate kadar</span></div>
+<section id="b-bugun" data-bolum="bugun">
+<p class="ust-etiket">Bugün<span class="canli-nokta" hidden></span></p>
+<h2>{_e(bugun_bas)}</h2>
+<p class="not">{_e(veri_not)}</p>
+<div class="kutu"></div>
 </section>
-<section>
+<section id="b-gunler" data-bolum="gunler">
+<p class="ust-etiket">Günler</p>
+<h2>{_e(gun_bas)}</h2>
+<p class="not">Her çubuk bir günün PC odağı; renk gün tipi. Kesik çizgi normal gün.</p>
+<div class="kutu">{iki(svg_bugun, ctx, normal)}</div>
+<div class="gun-panel" hidden></div>
+</section>
+<section id="b-hedef" data-bolum="hedef">
+<p class="ust-etiket">Hedefler</p>
 <h2>{_e(baslik_hedef(hd))}</h2>
 <p class="not">{kisim}{ctx["hedef_gun"]} günlük veri; saatler haftalık eşdeğer. Gri çentik taban (önceki 4 hafta), koyu çentik hedef.</p>
-{iki(svg_hedefler, gor) if gor else '<p class="not">Hedef yok.</p>'}
+<div class="kutu">{iki(svg_hedefler, gor) if gor else '<p class="not">Hedef yok.</p>'}</div>
 {diger_html}
 </section>
-<section>
+<section id="b-zaman" data-bolum="zaman">
+<p class="ust-etiket">Zaman</p>
 <h2>{_e(baslik_zaman(ctx))}</h2>
 <p class="not">Agent oturumlarına verilen dikkat, iş türüne göre (zihin kovaları).</p>
-{iki(svg_zaman, ctx)}
+<div class="kutu">{iki(svg_zaman, ctx)}</div>
 <div class="gosterge">{leg_z}</div>
 </section>
-<section>
+<section id="b-takvim" data-bolum="takvim">
+<p class="ust-etiket">Gün tipi</p>
 <h2>{_e(baslik_takvim(T, ctx))}</h2>
 <p class="not">Her kare bir gün. Normal gün = son {NORMAL_GUN} PC gününün odak medyanı{f" ({sa_dk(normal)})" if normal else ""};
 düşük &lt; %{DUSUK * 100:.0f}, iyi ≥ %{IYI * 100:.0f}.</p>
-{iki(svg_takvim, T)}
-<div class="gosterge"><span><i class="t-yok"></i>PC yok</span><span><i class="t-dusuk"></i>düşük</span>
-<span><i class="t-normal"></i>normal</span><span><i class="t-iyi"></i>iyi</span><span><i class="t-bugun"></i>bugün</span></div>
+<div class="kutu">{iki(svg_takvim, T)}</div>
+<div class="gosterge">{leg_t}<span><i class="t-bugun"></i>bugün</span></div>
+<div class="gun-panel" hidden></div>
+</section>
+<section id="b-harita" data-bolum="harita">
+<p class="ust-etiket">Harita</p>
+<h2>{_e(baslik_harita(H, bg))}</h2>
+<p class="not">Her nokta bir gün; birbirine benzeyen günler (yer, ritim, iş türü) yakın düşer. Kaydırıcıyla zamanda gez.</p>
+<div class="kutu"><p class="not">Harita etkileşimli; JavaScript gerekir.</p></div>
 </section>
 <section class="kartlar">
 <a class="kart" href="/saglik"><b>Sağlık →</b><span>kilo, kalori, uyku, sinir skoru</span></a>
@@ -471,6 +520,7 @@ düşük &lt; %{DUSUK * 100:.0f}, iyi ≥ %{IYI * 100:.0f}.</p>
 </ul>
 </section>
 </main>
+<div class="ipucu" role="tooltip" hidden></div>
 <footer>cfv · yalnız sayılar ve kategoriler</footer>
 </body></html>
 """

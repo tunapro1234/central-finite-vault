@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "site"))  #
 
 import http.client
 import json
+import re
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlencode
@@ -205,7 +206,7 @@ PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static
              "/api/meta", "/api/window?from=2024-01-01&to=2024-02-01", "/api/density?from=2024-01-01&to=2024-02-01",
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
              "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
-             "/zaman", "/static/ozet.css", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",
+             "/zaman", "/static/ozet.css", "/static/ozet.js", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",
              "/olmayan"]
 
 
@@ -443,8 +444,12 @@ def test_ozet_http(server):
     cookie = login(server)[0].getheader("Set-Cookie").split(";")[0]
     r, body = req(server, "GET", "/", headers={"Cookie": cookie})
     t = body.decode()
-    assert r.status == 200 and "örnek veri" in t and "<script" not in t and "no-store" in r.getheader("Cache-Control")
-    assert "style-src 'self'" in r.getheader("Content-Security-Policy")
+    assert r.status == 200 and "örnek veri" in t and "no-store" in r.getheader("Cache-Control")
+    # yalnız iki script: çalışmayan JSON veri bloğu + dış /static/ozet.js (satır içi çalıştırılabilir kod yok)
+    etiketler = re.findall(r"<script[^>]*>", t)
+    assert sorted(etiketler) == ['<script src="/static/ozet.js" defer>', '<script type="application/json" id="ozet-veri">']
+    csp = r.getheader("Content-Security-Policy")
+    assert "style-src 'self'" in csp and "script-src 'self'" in csp and "unsafe-inline" not in csp
     r, body = req(server, "GET", "/zaman", headers={"Cookie": cookie})
     assert r.status == 200 and b"app.js" in body
     # gelecek paneli sayfaları sentetik modda kapalı: gerçek dosya okunmaz
@@ -452,3 +457,33 @@ def test_ozet_http(server):
         r, body = req(server, "GET", p, headers={"Cookie": cookie})
         assert r.status == 200 and "örnek veri modunda kapalı".encode() in body, p
     assert req(server, "GET", "/ayrinti/baska.html", headers={"Cookie": cookie})[0].status == 404
+
+
+
+def test_ozet_api_http(server):
+    cookie = login(server)[0].getheader("Set-Cookie").split(";")[0]
+    r, body = req(server, "GET", "/api/ozet/bugun", headers={"Cookie": cookie})
+    d = json.loads(body)
+    assert r.status == 200 and len(d["gercek"]) == 97 and d["sentetik"]
+    r, body = req(server, "GET", "/api/ozet/gun?g=2024-01-02", headers={"Cookie": cookie})
+    assert r.status == 200 and json.loads(body)["g"] == "2024-01-02"
+    assert req(server, "GET", "/api/ozet/gun?g=bozuk", headers={"Cookie": cookie})[0].status == 400
+    assert req(server, "GET", "/api/ozet/gun?g=2999-01-01", headers={"Cookie": cookie})[0].status == 400
+    r, body = req(server, "GET", "/static/ozet.js", headers={"Cookie": cookie})
+    assert r.status == 200 and b"ozet-veri" in body
+
+
+def test_ozet_gercek_mod_sifresiz_503(dbfile, tmp_path, monkeypatch):
+    """Gerçek veri modu + şifre yok: oturum geçerli sayılsa bile / ve /api/ozet/* 503, gövdede veri yok."""
+    monkeypatch.setenv("CFV_SITE_STATE", str(tmp_path / "bos"))
+    app = App(Store(dbfile, Decisions(tmp_path / "d.sqlite"), require_synthetic=False), authmod.Auth())
+    app.auth.valid = lambda tok: True            # oturum kontrolünü atla: kapı yine de kapalı olmalı
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for p in ("/", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02"):
+            r, body = req(port, "GET", p)
+            assert r.status == 503 and len(body) < 40, p
+    finally:
+        httpd.shutdown()
