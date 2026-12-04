@@ -165,11 +165,15 @@ class Store:
         self._lock = threading.Lock()
         self._model: Model | None = None
         self._key = None
+        self.kapi = None      # gerçek veri kapısı (App: auth.configured) — False dönerse model açılmaz
 
     def conn(self) -> sqlite3.Connection:
         return open_ro(self.db_path)
 
     def model(self) -> Model:
+        if not self.require_synthetic and self.kapi is not None and not self.kapi():
+            self._model = None
+            raise NotSynthetic("gerçek veri: şifre ayarlanmamış")
         key = (_db_sig(self.db_path), self.decisions.version)
         with self._lock:
             if self._model is None or key != self._key:

@@ -2,17 +2,22 @@
 # src/systemd/ altına konmadı: oradaki install.sh laptop --user birimlerini cfv-* glob'uyla bağlıyor.
 # Kod src/site/cfv_site (pyproject dışı; başlatıcı src/site/cfv-site PYTHONPATH'i ayarlar).
 #
-# ŞU AN YALNIZ SENTETİK VERİ (Tuna, 2026-11-09): CFV_SITE_REQUIRE_SYNTHETIC=1 → DB'de meta.synthetic=1
-# yoksa servis açılmaz / veri dönmez. Gerçek veriye geçmek AYRI KARAR, Tuna onayı ister.
+# GERÇEK VERİ (Tuna kararı 2026-12-04; önceki: 2026-11-09 yalnız sentetik). CFV_SITE_REQUIRE_SYNTHETIC YOK.
+# Kapı: şifre dosyası (/var/lib/cfv-site/password) yoksa giriş 503, oturum geçersiz, model açılmaz → hiçbir uç veri
+# dönmez. Şifreyi Tuna koyar: `src/site/cfv-site set-password` (agent koymaz).
+# Sentetiğe dönmek: CFV_DATA=/srv/cfv/site/mock-data + CFV_SITE_REQUIRE_SYNTHETIC=1.
 [Unit]
-Description=CFV site: zaman çizgisi + kişi ağı (127.0.0.1:3050, SENTETİK veri)
+Description=CFV site: özet + zaman çizgisi + sağlık (127.0.0.1:3050, GERÇEK veri, şifre şart)
 After=network.target
 
 [Service]
 WorkingDirectory=/srv/cfv/prod
 Environment=CFV_SITE_HOST=127.0.0.1 CFV_SITE_PORT=3050
-Environment=CFV_DATA=/srv/cfv/site/mock-data
-Environment=CFV_SITE_REQUIRE_SYNTHETIC=1
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+# veri klasörüne yazılmaz: kararlar + küçük resim önbelleği servis durum dizininde
+Environment=CFV_SITE_DECISIONS=/var/lib/cfv-site/decisions.sqlite CFV_SITE_THUMBS=/var/lib/cfv-site/thumbs
+# /saglik kaynakları (yalnız /saglik'te, giriş arkasında; zihin'den yalnız ag_sinir/in_sinir sayıları)
+Environment=CFV_SITE_UYKU=/srv/cfv/uyku/uyku.tsv CFV_SITE_ZIHIN=/srv/cfv/zihin/gunluk.tsv
 ExecStart=/srv/cfv/prod/src/site/cfv-site serve
 Restart=on-failure
 RestartSec=3
@@ -20,9 +25,8 @@ RestartSec=3
 StateDirectory=cfv-site
 StateDirectoryMode=0700
 UMask=0077
-# Disk salt-okur; yazılabilen yalnız kararlar ve küçük resim önbelleği.
+# Disk salt-okur (cfv.sqlite mode=ro); yazılabilen yalnız StateDirectory (/var/lib/cfv-site).
 ProtectSystem=strict
-ReadWritePaths=/srv/cfv/site/mock-data/config /srv/cfv/site/mock-data/processed/site-thumbs
 ProtectHome=read-only
 PrivateTmp=yes
 NoNewPrivileges=yes

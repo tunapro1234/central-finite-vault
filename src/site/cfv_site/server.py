@@ -5,6 +5,12 @@
 
 Oturumsuz açılabilen yalnız: GET /login, POST /login, GET /robots.txt. Geri kalan her yol
 (sayfa, JS/CSS, API, fotoğraf, küçük resim) oturum ister; yoksa 303 /login ya da 401, gövdede veri yok.
+
+Gerçek veri (CFV_SITE_REQUIRE_SYNTHETIC kapalı, Tuna kararı 2026-12-04) YALNIZ şifre dosyası varken açılır:
+şifre yoksa giriş 503, oturum geçersiz, Store.model() NotSynthetic (503) — hiçbir uç gerçek veri dönmez.
+
+Sayfalar: /  Özet (4 görsel) · /saglik  sağlık · /zaman  zaman çizgisi + eşleşmeler (eski ana sayfa) ·
+/ayrinti/bugun-model-vs-ben.html, /ayrinti/boyle-devam-edersen.html  gelecek paneli (gerçek veri modunda).
 """
 
 from __future__ import annotations
@@ -27,11 +33,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from cfv import db
 from cfv_site import auth as authmod
-from cfv_site import saglik
+from cfv_site import ozet, saglik
 from cfv_site.data import NotSynthetic, Store
 
 STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css",
+STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css", "ozet.css": "text/css",
                 "d3-force.bundle.min.js": "text/javascript"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
@@ -39,6 +45,12 @@ _thumb_sem = threading.Semaphore(2)  # /mnt/depo1 SMR: aynı anda en çok 2 dön
 
 CSP_APP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# gelecek paneli sayfaları tek dosya (gömülü stil + font); script yok
+CSP_PANEL = ("default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; "
+             "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+PANEL_SAYFA = {"bugun-model-vs-ben.html": "gelecek", "boyle-devam-edersen.html": "gidis"}
+KAPALI_HTML = ("<!doctype html><meta charset=utf-8><title>CFV</title><p>Bu sayfa örnek veri modunda kapalı "
+               "(gerçek veri gerektirir). <a href=\"/\">Özet</a></p>")
 
 
 def thumbs_dir() -> Path:
@@ -72,6 +84,11 @@ class App:
         self.store = store or Store()
         self.auth = auth or authmod.Auth()
         self.origins = allowed_origins()
+        if not self.store.require_synthetic:          # gerçek veri: şifre dosyası yoksa model hiç açılmaz
+            self.store.kapi = self.auth.configured
+
+    def gercek_acik(self) -> bool:
+        return not self.store.require_synthetic and self.auth.configured()
 
 
 def make_handler(app: App):
@@ -186,7 +203,7 @@ def make_handler(app: App):
             except (ValueError, KeyError):
                 return self.json({"error": "istek"}, 400)
             except NotSynthetic:
-                sys.stderr.write("REDDEDİLDİ: DB sentetik değil (CFV_SITE_REQUIRE_SYNTHETIC=1)\n")
+                sys.stderr.write("REDDEDİLDİ: veri kapalı (sentetik değil ya da gerçek veri modunda şifre yok)\n")
                 return self.json({"error": "veri yok"}, 503)
             except Exception as e:  # noqa: BLE001
                 sys.stderr.write(f"hata {path}: {type(e).__name__}\n")
@@ -247,9 +264,19 @@ def make_handler(app: App):
         # ---------------------------------------------------------- oturumlu
         def authed_get(self, path: str, q: dict):
             s = app.store
-            if path in ("/", "/index.html"):
+            if path == "/":
+                if not s.require_synthetic and not app.gercek_acik():
+                    raise NotSynthetic("şifre yok")
+                ctx = ozet.topla(sentetik=s.require_synthetic)
+                return self.send(200, ozet.sayfa(ctx).encode(), "text/html; charset=utf-8", cache="private, no-store")
+            if path in ("/zaman", "/index.html"):
                 return self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8",
                                  cache="private, no-cache")
+            if path.startswith("/ayrinti/") and path[len("/ayrinti/"):] in PANEL_SAYFA:
+                if not app.gercek_acik():
+                    return self.send(200, KAPALI_HTML.encode(), "text/html; charset=utf-8", cache="private, no-store")
+                return self.send(200, panel_sayfa(PANEL_SAYFA[path[len("/ayrinti/"):]]).encode(),
+                                 "text/html; charset=utf-8", cache="private, no-store", csp=CSP_PANEL)
             if path.startswith("/static/"):
                 name = path[len("/static/"):]
                 if name not in STATIC_FILES:
@@ -381,6 +408,32 @@ def placeholder(mid: int, day: str, synthetic: bool) -> bytes:
             'font-family="sans-serif" font-size="13" fill="#888">dosya yok</text></svg>').encode()
 
 
+_panel_onbellek: dict[str, tuple[float, str]] = {}
+
+
+def panel_sayfa(ad: str) -> str:
+    """Gelecek paneli sayfasını (gelecek/gidis) gerçek veriyle üret; 60 sn önbellek (activity.jsonl okuması pahalı)."""
+    t = time.monotonic()
+    if ad in _panel_onbellek and t - _panel_onbellek[ad][0] < 60:
+        return _panel_onbellek[ad][1]
+    import datetime as _dt
+
+    from cfv.timeutil import DEFAULT_TZ
+    from cfv_site import gelecek, gidis
+    simdi = _dt.datetime.now(DEFAULT_TZ)
+    if ad == "gelecek":
+        gun = gelecek.son_tahmin_gunu(simdi.date())
+        if gun is None:
+            text = "<!doctype html><meta charset=utf-8><p>Dondurulmuş tahmin yok.</p>"
+        else:
+            text = gelecek.uret(gun, simdi if gun == simdi.date() else
+                                _dt.datetime.combine(gun, _dt.time(23, 59), DEFAULT_TZ))
+    else:
+        text = gidis.sayfa(gidis.topla(simdi.date(), simdi))
+    _panel_onbellek[ad] = (t, text)
+    return text
+
+
 def serve(host: str, port: int):
     if host not in ("127.0.0.1", "::1", "localhost"):
         sys.exit("cfv-site yalnız loopback dinler (dışa açma nginx ile, Tuna kararıyla).")
@@ -395,6 +448,8 @@ def serve(host: str, port: int):
     httpd.daemon_threads = True
     if not app.auth.configured():
         sys.stderr.write("UYARI: şifre ayarlanmamış; site hiçbir veri dönmez. `src/site/cfv-site set-password`\n")
+    if not app.store.require_synthetic:
+        sys.stderr.write("GERÇEK VERİ modu: yalnız şifre dosyası varken açılır (Tuna kararı 2026-12-04)\n")
     sys.stderr.write(f"cfv-site http://{host}:{port}  db={app.store.db_path}\n")
     httpd.serve_forever()
 

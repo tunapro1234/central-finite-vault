@@ -32,6 +32,9 @@ Key = tuple[str, str]  # (source_kind, alias)
 
 
 def default_path() -> Path:
+    """CFV_SITE_DECISIONS varsa o (gerçek veri modunda servis durum dizini: veri klasörüne yazılmaz)."""
+    if os.environ.get("CFV_SITE_DECISIONS"):
+        return Path(os.environ["CFV_SITE_DECISIONS"])
     return db.data_dir() / "config" / "decisions.sqlite"
 
 

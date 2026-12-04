@@ -33,7 +33,8 @@ def dbfile(tmp_path_factory):
 
 @pytest.fixture
 def store(dbfile, tmp_path):
-    return Store(dbfile, Decisions(tmp_path / "decisions.sqlite"))
+    # sentetik şart açık: oturumlu "/" gerçek dosyalara (data/ → gerçek veri) hiç bakmaz
+    return Store(dbfile, Decisions(tmp_path / "decisions.sqlite"), require_synthetic=True)
 
 
 # ------------------------------------------------------------------ eşleşme
@@ -204,6 +205,7 @@ PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static
              "/api/meta", "/api/window?from=2024-01-01&to=2024-02-01", "/api/density?from=2024-01-01&to=2024-02-01",
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
              "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
+             "/zaman", "/static/ozet.css", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",
              "/olmayan"]
 
 
@@ -435,3 +437,18 @@ def test_saglik_http(server, store, tmp_path, monkeypatch):
     monkeypatch.setattr(store, "require_synthetic", True)
     r, body = req(server, "GET", "/saglik", headers={"Cookie": cookie})
     assert r.status == 503 and b"80" not in body
+
+
+def test_ozet_http(server):
+    cookie = login(server)[0].getheader("Set-Cookie").split(";")[0]
+    r, body = req(server, "GET", "/", headers={"Cookie": cookie})
+    t = body.decode()
+    assert r.status == 200 and "örnek veri" in t and "<script" not in t and "no-store" in r.getheader("Cache-Control")
+    assert "style-src 'self'" in r.getheader("Content-Security-Policy")
+    r, body = req(server, "GET", "/zaman", headers={"Cookie": cookie})
+    assert r.status == 200 and b"app.js" in body
+    # gelecek paneli sayfaları sentetik modda kapalı: gerçek dosya okunmaz
+    for p in ("/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html"):
+        r, body = req(server, "GET", p, headers={"Cookie": cookie})
+        assert r.status == 200 and "örnek veri modunda kapalı".encode() in body, p
+    assert req(server, "GET", "/ayrinti/baska.html", headers={"Cookie": cookie})[0].status == 404
