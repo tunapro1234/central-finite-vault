@@ -335,3 +335,22 @@ def test_main_gonderir_ve_durumu_yazar(tmp_path, monkeypatch, capsys):
     assert "title" not in json.dumps(st) and "YouTube" not in json.dumps(st) and "dizi" not in json.dumps(st)
     ou.main([])                                             # hemen tekrar: aynı seri, 15 dk dolmadı
     assert len(sent) == 1 and json.loads(ou.state_path().read_text())["son_tur"]["sebep"] == "tekrar-bekle"
+
+
+def test_main_gelis_ani_current_json(tmp_path, monkeypatch, capsys):
+    """activity.jsonl uzun süredir değişmedi (tek pencere), current.json yeni geldi → veri eski sayılmaz."""
+    now = dt.datetime.now(TR).replace(hour=15, minute=0, second=0, microsecond=0)
+    _kur(tmp_path, monkeypatch, seq(now.timestamp() - 45 * 60, [(45, *VIDEO)]))
+
+    class Saat(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(ou.dt, "datetime", Saat)
+    eski = now.timestamp() - 40 * 60
+    monkeypatch.setattr(ou, "gelis_ani", lambda p: now.timestamp() if p.name == "current.json" else eski)
+    assert ou.main(["--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out)["sebep"] == "veri-eski"        # current.json yok
+    (ou.SRC / "current.json").write_text("{}")
+    assert ou.main(["--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out).get("sebep") != "veri-eski"

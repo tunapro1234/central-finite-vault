@@ -538,7 +538,9 @@ def main(argv: list[str] | None = None) -> int:
     p = SRC / "activity.jsonl"
     try:
         rows = read_tail(p)
-        geldi = None if args.simdi else gelis_ani(p)
+        # activity.jsonl yalnız odak değişince değişir (rsync değişmeyeni atlar → ctime durur); current.json her
+        # senkronda değişir: geliş anı ikisinin en yenisi
+        geldi = None if args.simdi else max(gelis_ani(x) for x in (p, SRC / "current.json") if x.exists())
     except OSError as e:
         print(json.dumps({"karar": "yok", "sebep": f"kaynak yok: {e}"}, ensure_ascii=False))
         return 0
