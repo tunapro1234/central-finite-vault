@@ -78,3 +78,22 @@ func TestNewDataRestalesAncestorsOnly(t *testing.T) {
 		t.Errorf("kök girdisi alt raporlardan olmalı:\n%s", in)
 	}
 }
+
+func TestDossierSeparatesAgentWrittenWhatsApp(t *testing.T) {
+	db := testDB(t)
+	for _, r := range [][3]string{
+		{"w1", "2025-03-21T09:00:00Z", `{"chat":"Ekip","chat_type":"group","from_me":true,"sender":"ben","yazan":"tuna"}`},
+		{"w2", "2025-03-21T09:05:00Z", `{"chat":"Ekip","chat_type":"group","from_me":true,"sender":"ornek-bot","yazan":"agent:ornek-bot","agent":"ornek-bot"}`},
+		{"w3", "2025-03-21T09:06:00Z", `{"chat":"Ekip","chat_type":"group","from_me":false,"sender":"Ayşe"}`},
+	} {
+		_, err := db.Exec(`INSERT INTO event (source_id, external_id, kind, start_utc, tz_offset_min, local_date, title, body, payload)
+			VALUES (1, ?, 'whatsapp', ?, 180, '2025-03-21', 'Ekip', 'metin', ?)`, r[0], r[1], r[2])
+		check(err)
+	}
+	out := dossier(db, "2025-03-21", 0, 24, false, false)
+	for _, want := range []string{"3 mesaj, 1 benden", "agent:ornek-bot: metin", "ben: metin", "Ayşe: metin"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q yok:\n%s", want, out)
+		}
+	}
+}

@@ -271,7 +271,7 @@ def build_prompt(conn: sqlite3.Connection, d: dict) -> tuple[str, dict]:
        lambda r: f"- #{r[0]} {r[1]} {r[2]}", 30)
     ev("WhatsApp (sohbet × gün; Tuna'nın kendi mesajlarından kesit)", q(
         "SELECT min(e.id), e.local_date, e.title, count(*), group_concat(CASE WHEN json_extract(e.payload,'$.from_me') "
-        "THEN substr(replace(e.body, char(10), ' '),1,100) END, ' | ') FROM event e WHERE e.kind='whatsapp'" + w[0]
+        "AND json_extract(e.payload,'$.agent') IS NULL THEN substr(replace(e.body, char(10), ' '),1,100) END, ' | ') FROM event e WHERE e.kind='whatsapp'" + w[0]
         + " GROUP BY 2, 3 ORDER BY 4 DESC", *w[1:]),
        lambda r: f"- #{r[0]} {r[1]} {r[2]} ({r[3]} mesaj): {(r[4] or '')[:400]}", 40)
     ev("Fotoğraf/video (gün başına)", q(

@@ -279,7 +279,7 @@ func dossier(db *sql.DB, day string, h0, h1 int, skeleton, weekTodos bool) strin
 		for _, c := range order {
 			msgs, mine := chats[c], 0
 			for _, e := range msgs {
-				if e.str("from_me") == "true" {
+				if e.str("from_me") == "true" && e.str("agent") == "" {
 					mine++
 				}
 			}
@@ -287,7 +287,9 @@ func dossier(db *sql.DB, day string, h0, h1 int, skeleton, weekTodos bool) strin
 			w("### %s (%s; %d mesaj, %d benden)", c, typ, len(msgs), mine)
 			for _, e := range msgs {
 				who := e.str("sender")
-				if e.str("from_me") == "true" {
+				if ag := e.str("agent"); ag != "" {
+					who = "agent:" + ag // Tuna'nın hesabından agent yazdı
+				} else if e.str("from_me") == "true" {
 					who = "ben"
 				} else if who == "" {
 					who = c

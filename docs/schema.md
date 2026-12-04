@@ -53,7 +53,7 @@ person 1─* person_alias            (kaynaklar arası aynı insan)
 | NoteStore "Ödevler YYYY" | `todo` | hash(not, hafta, gün, metin, sıra) | hafta+gün → `local_date` (`time_quality` day/week), title = madde | done, week, weekday, section |
 | Calendar.sqlitedb | `calendar` | etkinlik UUID | başlangıç/bitiş, title, konum | takvim adı, tekrar kuralı |
 | Apple Music Play Activity | `play` | (zaman+parça hash'i) | zaman, süre → `event_track` | end reason (skip/tam), cihaz |
-| WhatsApp ChatStorage | `whatsapp` | sohbet JID / stanza id | zaman, title = sohbet adı (FTS'e girmez), body = metin | sender, from_me, chat_type, type |
+| WhatsApp ChatStorage | `whatsapp` | sohbet JID / stanza id | zaman, title = sohbet adı (FTS'e girmez), body = metin | sender, from_me, yazan (giden: `tuna` / `agent:<ad>` / `bilinmiyor`; agent ise `agent`=<ad>), chat_type, type |
 | Zepp | `zepp_day` / `sleep` / `workout` | `day/…`, `sleep/…`, `workout/…` | gün / uyku aralığı / egzersiz aralığı | adım, PAI, nabız; uyku evreleri; spor türü |
 | Snapchat | `snap` / `chat` / `memory` | export kimliği | zaman, karşı taraf → `event_person` | medya türü |
 | BeReal | `bereal` | post id | zaman, konum, medya ×2 | geç mi, retake sayısı |

@@ -1,6 +1,7 @@
 """WhatsApp mesajları → sohbet oturumları.
 
-Aynı sohbette GAP'ten uzun sessizlik yeni oturum başlatır. Sistem mesajları sayılmaz.
+Aynı sohbette GAP'ten uzun sessizlik yeni oturum başlatır. Sistem mesajları ve agent'ların Tuna hesabından
+yazdıkları (payload.agent) sayılmaz.
 Kişiler: DM'de karşı taraf, grupta yazan (event_person.counterpart/sender).
 """
 
@@ -18,6 +19,7 @@ SELECT e.id, json_extract(e.payload,'$.chat_jid'), e.title, json_extract(e.paylo
          WHERE ep.event_id = e.id AND ep.role IN ('counterpart','sender'))
 FROM event e
 WHERE e.kind = 'whatsapp' AND coalesce(json_extract(e.payload,'$.type'),'') != 'system'
+  AND json_extract(e.payload,'$.agent') IS NULL
 ORDER BY 2, e.start_utc, e.id
 """
 

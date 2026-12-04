@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS person_alias (
 CREATE TABLE IF NOT EXISTS event_person (
     event_id   INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,
     person_id  INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
-    role       TEXT NOT NULL,             -- 'in_photo' | 'attendee' | 'counterpart' | 'mentioned'
+    role       TEXT NOT NULL,             -- 'in_photo' | 'attendee' | 'counterpart' | 'agent_counterpart' (WA: agent Tuna hesabından yazdı) | 'mentioned'
     confidence REAL,                      -- 1.0 = elle etiket; otomatik eşleşmede < 1
     PRIMARY KEY (event_id, person_id, role)
 );

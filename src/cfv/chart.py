@@ -51,7 +51,8 @@ def collect(conn) -> dict:
             conn.execute(f"SELECT {W}, count(*) FROM event WHERE kind=? GROUP BY 1", (kind,)))
 
     put("Genel", "WhatsApp (gönderdiğim)", conn.execute(
-        f"SELECT {W}, count(*) FROM event WHERE kind='whatsapp' AND json_extract(payload,'$.from_me') GROUP BY 1"))
+        f"SELECT {W}, count(*) FROM event WHERE kind='whatsapp' AND json_extract(payload,'$.from_me') "
+        "AND json_extract(payload,'$.agent') IS NULL GROUP BY 1"))  # agent'ların Tuna hesabından yazdıkları hariç
     put("Genel", "Ödev (tamamlanan)", conn.execute(
         f"SELECT {W}, count(*) FROM event WHERE kind='todo' AND json_extract(payload,'$.done') GROUP BY 1"))
     put("Genel", "Takvim (saat)", conn.execute(

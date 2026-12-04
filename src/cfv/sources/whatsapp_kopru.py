@@ -9,7 +9,8 @@
          Atlanan: stanza id'si iPhone 'whatsapp' kaynağında olan (iPhone zengin: medya, alıntı, tepki);
          iPhone yedeğinden ESKİ olup iPhone'da olmayan (telefonda silinmiş sayılır — telefon esas);
          Rüya grubu; içeriği yazılmamış giden ('[icerik kaydedilmedi]', routes.icerik_yazma).
-         Agent'ların Tuna hesabından attığı mesajlar payload.agent=<ad> ile işaretlenir.
+         Giden mesajın yazanı payload.yazan = tuna | agent:<ad> | bilinmiyor (cfv.sources.wa_yazan); agent'ın
+         Tuna hesabından attığı mesajda ayrıca payload.agent=<ad>, sender=<ad>; DM karşı tarafı 'agent_counterpart'.
 Yeni iPhone yedeği gelince o güne kadarki köprü mesajları whatsapp-kopru'dan whatsapp'a geçer (azalma denetimi
 bunu bilir: akis.gunluk.drops).
 """
@@ -26,13 +27,14 @@ from pathlib import Path
 from cfv import db
 from cfv.ingest import Batch
 from cfv.ruya import is_dream_chat
+from cfv.sources import wa_yazan
 
-IMPORTER = "cfv.sources.whatsapp_kopru@1"
+IMPORTER = "cfv.sources.whatsapp_kopru@2"  # @2: yazan alanı, declared?:x agent adları
 KIND = "whatsapp-kopru"
 STORE = Path(os.environ.get("CFV_WA_STORE", "/srv/whatsapp/messages.jsonl"))
 HIDDEN = "[icerik kaydedilmedi]"
-AGENT_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")      # bp agent adı biçimi (server-main, cfv-akis ...)
-AGENT_PREFIX = re.compile(r"\[([a-z0-9]+(?:-[a-z0-9]+)*)\]")
+AGENT_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")      # bp agent adı biçimi; /srv/cfv/uyku/sinyal.py içe aktarıyor
+AGENT_PREFIX = wa_yazan.AGENT_PREFIX                       # /srv/cfv/uyku/sinyal.py da içe aktarıyor
 MEDIA = {"-audio": "[ses]", "-image": "[foto]", "-video": "[video]", "-sticker": "[çıkartma]",
          "-document": "[belge]"}
 
@@ -136,19 +138,6 @@ def _iphone(conn) -> tuple[set[str], dt.datetime | None]:
     return ids, cut
 
 
-def agent_of(rec: dict, known: set[str] | frozenset = frozenset()) -> str | None:
-    """Tuna'nın hesabından agent'ın attığı mesaj mı? Köprünün giden kaydında senderName = agent adı;
-    telefondan dönen yankıda metin '[<agent>] ' ile başlar — yalnız köprü kayıtlarında görülmüş bir agent adıysa
-    (Tuna'nın kendi yazdığı "[not] ..." agent sayılmasın)."""
-    if not rec.get("fromMe"):
-        return None
-    sn = rec.get("senderName") or ""
-    if AGENT_NAME.fullmatch(sn):
-        return sn
-    m = AGENT_PREFIX.match(rec.get("text") or "")
-    return m.group(1) if m and m.group(1) in known else None
-
-
 def _body(rec: dict) -> tuple[str, str]:
     text, f = rec.get("text") or "", rec.get("file")
     if not f:
@@ -166,7 +155,7 @@ def ingest(conn, raw: Path | None = None) -> dict:
         raise FileNotFoundError(raw)
     ids, cut = _iphone(conn)
     stats = {"satir": 0, "mesaj": 0, "iphone_da_var": 0, "iphone_yedeginden_eski": 0, "ruya": 0,
-             "icerik_yok": 0, "cift": 0, "agent": 0, "bozuk": 0}
+             "icerik_yok": 0, "cift": 0, "agent": 0, "yazan_tuna": 0, "yazan_bilinmiyor": 0, "bozuk": 0}
     last = None
     recs = []
     seen: set[str] = set()
@@ -193,30 +182,29 @@ def ingest(conn, raw: Path | None = None) -> dict:
             stats["icerik_yok"] += 1
         else:
             recs.append((t, k, rec))
-    known = {r.get("senderName") for _, _, r in recs
-             if r.get("fromMe") and AGENT_NAME.fullmatch(r.get("senderName") or "")}
+    idx = wa_yazan.load(raw)                 # tüm raw (iPhone'a geçenler dahil): bilinen agent adları, köprü başlangıcı
     batch = Batch(conn, KIND, raw, IMPORTER)
     for t, k, rec in sorted(recs, key=lambda x: x[0]):
         chat_jid, ctype = rec.get("chatJid") or "", rec.get("chatType") or "other"
         name = rec.get("chatName")
         chat = name if name and name != "(giden)" else chat_jid
         from_me = bool(rec.get("fromMe"))
-        agent = agent_of(rec, known)
-        sender = (agent or "ben") if from_me else (rec.get("senderName") or rec.get("senderJid"))
+        sender = "ben" if from_me else (rec.get("senderName") or rec.get("senderJid"))
         body, mtype = _body(rec)
         payload = {"chat": chat, "chat_type": ctype, "chat_jid": chat_jid, "from_me": from_me, "sender": sender,
                    "type": mtype, "kaynak": "kopru"}
-        if agent:
-            payload["agent"] = agent
-            stats["agent"] += 1
+        agent = None
+        if from_me:
+            agent = wa_yazan.mark(payload, idx.yazan(rec.get("id"), t, rec.get("text")))
+            stats["agent" if agent else "yazan_" + payload["yazan"]] += 1
         if rec.get("file"):
             payload["file"] = rec["file"]
         eid = batch.event(f"{chat_jid}/{k}", "whatsapp", t, title=chat, body=body, payload=payload)
         stats["mesaj"] += 1
         last = t if last is None or t > last else last
         # karşı taraf: DM'de sohbet kişisi, grupta mesajı atan (iPhone okuyucusuyla aynı alias türü: 'whatsapp')
-        if ctype == "dm" and chat_jid and chat != chat_jid:
-            batch.link_person(eid, batch.person(chat_jid, chat, "whatsapp"), "counterpart")
+        if ctype == "dm" and chat_jid and chat != chat_jid:   # agent'ın yazdığı: kişi önemine girmesin
+            batch.link_person(eid, batch.person(chat_jid, chat, "whatsapp"), "agent_counterpart" if agent else "counterpart")
         elif ctype == "group" and not from_me and rec.get("senderJid") and rec.get("senderName"):
             batch.link_person(eid, batch.person(rec["senderJid"], rec["senderName"], "whatsapp"), "sender")
     if last:

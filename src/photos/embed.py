@@ -122,7 +122,8 @@ def stickers():
     agg = {}
     for p, utc, chat, mine in db.execute("""SELECT m.path, e.start_utc, json_extract(e.payload,'$.chat'),
             coalesce(json_extract(e.payload,'$.from_me'),0) FROM event e JOIN media m ON m.event_id = e.id
-            WHERE m.role = 'attachment' AND json_extract(e.payload,'$.type') = 'sticker' ORDER BY e.start_utc"""):
+            WHERE m.role = 'attachment' AND json_extract(e.payload,'$.type') = 'sticker'
+            AND json_extract(e.payload,'$.agent') IS NULL ORDER BY e.start_utc"""):
         if not os.path.exists(p):
             continue
         a = agg.setdefault("sticker-" + md5(p), {"yol": p, "gonderdin": 0, "geldi": 0, "sohbetler": {}, "ilk": utc})

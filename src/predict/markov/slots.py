@@ -47,7 +47,8 @@ def load(cfv: sqlite3.Connection, common: sqlite3.Connection, first: str, last: 
 
     for ts, me in cfv.execute(
             "SELECT start_utc, coalesce(json_extract(payload,'$.from_me'),0) FROM event "
-            "WHERE kind='whatsapp' AND coalesce(json_extract(payload,'$.type'),'') != 'system'"):
+            "WHERE kind='whatsapp' AND coalesce(json_extract(payload,'$.type'),'') != 'system' "
+            "AND json_extract(payload,'$.agent') IS NULL"):   # agent'ın Tuna hesabından yazdığı: Tuna etkinliği değil
         add(_local_hour(ts), 0 if me else 1, 1)
     for ts, n_me in common.execute("SELECT start_utc, n_me FROM session"):
         k = _local_hour(ts)

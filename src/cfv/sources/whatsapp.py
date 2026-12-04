@@ -1,4 +1,9 @@
-"""WhatsApp (Business) ChatStorage.sqlite → 'whatsapp' event'leri (mesaj başına bir event)."""
+"""WhatsApp (Business) ChatStorage.sqlite → 'whatsapp' event'leri (mesaj başına bir event).
+
+Giden mesajlarda payload.yazan = tuna | agent:<ad> | bilinmiyor: sunucu agentları da Tuna'nın hesabından yazar;
+stanza id köprü store'unun kopyasıyla (raw/whatsapp-kopru) eşlenir (cfv.sources.wa_yazan). Agent'ın yazdığında
+ayrıca payload.agent=<ad>, sender=<ad>; DM karşı tarafı 'agent_counterpart' (kişi önemine girmesin).
+"""
 
 from __future__ import annotations
 
@@ -6,9 +11,10 @@ from pathlib import Path
 
 from cfv.ingest import Batch, drop_other_snapshots, iphone_extract, open_ro, snapshot_of
 from cfv.ruya import is_dream_chat
+from cfv.sources import wa_yazan
 from cfv.timeutil import from_coredata
 
-IMPORTER = "cfv.sources.whatsapp@1"
+IMPORTER = "cfv.sources.whatsapp@2"  # @2: giden mesajda yazan (tuna/agent/bilinmiyor)
 SHARED = ("AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared",)  # en yeni extract-<tarih>/ altında
 
 SESSION_TYPE = {0: "dm", 1: "group", 2: "broadcast", 3: "status", 4: "community"}
@@ -21,13 +27,18 @@ PLACEHOLDER = {"image": "[foto]", "video": "[video]", "audio": "[ses]", "contact
 SKIP_SESSIONS = {3}  # durum (status) güncellemeleri
 
 
-def ingest(conn, shared: Path | None = None) -> dict:
+def ingest(conn, shared: Path | None = None, kopru_raw: Path | None = None) -> dict:
     shared = shared or iphone_extract().joinpath(*SHARED)
+    if kopru_raw is None:
+        from cfv.sources.whatsapp_kopru import raw_dir
+        kopru_raw = raw_dir()
+    yazan_idx = wa_yazan.load(kopru_raw)
     db_path = shared / "ChatStorage.sqlite"
     src = open_ro(db_path)
     batch = Batch(conn, "whatsapp", db_path, IMPORTER, snapshot=snapshot_of(db_path))
     drop_other_snapshots(conn, "whatsapp", batch.source_id)
-    stats = {"messages": 0, "skipped_system": 0, "chats": 0, "with_media": 0, "skipped_dream": 0}
+    stats = {"messages": 0, "skipped_system": 0, "chats": 0, "with_media": 0, "skipped_dream": 0,
+             "yazan_tuna": 0, "yazan_agent": 0, "yazan_bilinmiyor": 0}
 
     sessions = {r["Z_PK"]: r for r in src.execute(
         "SELECT Z_PK, ZSESSIONTYPE, ZPARTNERNAME, ZCONTACTJID FROM ZWACHATSESSION")}
@@ -83,17 +94,19 @@ def ingest(conn, shared: Path | None = None) -> dict:
         if ext in seen:
             ext = f"{ext}#{r['Z_PK']}"
         seen.add(ext)
-        eid = batch.event(
-            ext, "whatsapp", t, title=chat, body=body,
-            lat=lat, lon=lon,
-            payload={"chat": chat, "chat_type": ctype, "chat_jid": s["ZCONTACTJID"],
-                     "from_me": from_me, "sender": sender, "type": mtype,
-                     "starred": bool(r["ZSTARRED"]) or None})
+        payload = {"chat": chat, "chat_type": ctype, "chat_jid": s["ZCONTACTJID"],
+                   "from_me": from_me, "sender": sender, "type": mtype,
+                   "starred": bool(r["ZSTARRED"]) or None}
+        agent = None
+        if from_me:
+            agent = wa_yazan.mark(payload, yazan_idx.yazan(r["ZSTANZAID"], t, text))
+            stats["yazan_" + payload["yazan"].split(":")[0]] += 1
+        eid = batch.event(ext, "whatsapp", t, title=chat, body=body, lat=lat, lon=lon, payload=payload)
         stats["messages"] += 1
 
-        # karşı taraf: DM'de sohbet kişisi, grupta mesajı atan
+        # karşı taraf: DM'de sohbet kişisi, grupta mesajı atan (agent'ın yazdığı DM kişi önemine girmesin)
         if ctype == "dm" and s["ZCONTACTJID"]:
-            batch.link_person(eid, batch.person(s["ZCONTACTJID"], chat), "counterpart")
+            batch.link_person(eid, batch.person(s["ZCONTACTJID"], chat), "agent_counterpart" if agent else "counterpart")
         elif sender_jid:
             batch.link_person(eid, batch.person(sender_jid, sender), "sender")
         if r["ZMEDIALOCALPATH"]:

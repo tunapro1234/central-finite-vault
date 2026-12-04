@@ -230,7 +230,8 @@ func signals(db *sql.DB) {
 	nGallery := len(pics)
 	rows, err = db.Query(`SELECT e.id, m.path, e.start_utc, coalesce(json_extract(e.payload,'$.chat'),''),
 		coalesce(json_extract(e.payload,'$.from_me'),0) FROM event e JOIN media m ON m.event_id = e.id
-		WHERE m.role = 'attachment' AND json_extract(e.payload,'$.type') = 'image'`)
+		WHERE m.role = 'attachment' AND json_extract(e.payload,'$.type') = 'image'
+		AND json_extract(e.payload,'$.agent') IS NULL`) // agent'ın Tuna hesabından attığı görsel Tuna'nın değil
 	check(err)
 	for rows.Next() {
 		var p pic
@@ -474,7 +475,7 @@ func countLaughs(db *sql.DB, p pic) int {
 	n := 0
 	for _, body := range strs(db, `SELECT coalesce(body,'') FROM event WHERE kind = 'whatsapp'
 		AND json_extract(payload,'$.chat') = ? AND json_extract(payload,'$.from_me') = 1
-		AND start_utc > ? AND start_utc <= ?`, p.chat, p.t.Format(time.RFC3339),
+		AND json_extract(payload,'$.agent') IS NULL AND start_utc > ? AND start_utc <= ?`, p.chat, p.t.Format(time.RFC3339),
 		p.t.Add(laughMin*time.Minute).Format(time.RFC3339)) {
 		if laugh.MatchString(body) {
 			n++

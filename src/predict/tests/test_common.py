@@ -35,6 +35,11 @@ def db(tmp_path):
     _ev(conn, "whatsapp", "2025-03-01T10:00:00Z", "2025-03-01", dm | {"from_me": 0}, "A", people=[(7, "counterpart")])
     _ev(conn, "whatsapp", "2025-03-01T10:20:00Z", "2025-03-01", dm | {"from_me": 1}, "A", people=[(7, "counterpart")])
     _ev(conn, "whatsapp", "2025-03-01T11:00:00Z", "2025-03-01", dm | {"from_me": 0}, "A", people=[(7, "counterpart")])
+    # agent Tuna'nın hesabından yazdı (payload.agent): oturum/gönderilen sayısına girmez
+    _ev(conn, "whatsapp", "2025-03-01T10:10:00Z", "2025-03-01", dm | {"from_me": 1, "agent": "x", "yazan": "agent:x"},
+        "A", people=[(7, "agent_counterpart")])
+    _ev(conn, "whatsapp", "2025-03-01T13:00:00Z", "2025-03-01", dm | {"from_me": 1, "agent": "x", "yazan": "agent:x"},
+        "A", people=[(7, "agent_counterpart")])
     _ev(conn, "whatsapp", "2025-03-01T11:01:00Z", "2025-03-01", dm | {"type": "system"}, "A")
     # grupta benden mesaj → chats'e girer, people'a girmez
     _ev(conn, "whatsapp", "2025-03-02T09:00:00Z", "2025-03-02", grp | {"from_me": 0}, "G", people=[(8, "sender")])
