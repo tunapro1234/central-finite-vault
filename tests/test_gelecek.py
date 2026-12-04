@@ -186,6 +186,10 @@ def test_tahmin_dondur_yazar_ve_ustune_yazmaz(tmp_path, monkeypatch):
     assert d["golge"]["secilen"]["odak_dk"]["nokta"] == 2.0
     assert d["golge"]["duz"]["odak_dk"]["nokta"] == 1.0 and d["golge"]["agirlikli"]["odak_dk"]["nokta"] == 2.0
     assert d["gecis"]["odak_dk"]["n"] == 1 and d["gecis"]["odak_dk"]["gecer"] is False
+    assert d["dondurma"]["surum"] == 4 and d["golge"]["tabpfn"] is None and "TabPFN" in d["golge_uyarilar"][0]
+    assert "uyarilar" in d and not any("TabPFN" in u for u in d["uyarilar"])    # panelin eksik girdi uyarısına girmez
+    assert d["gecis_tabpfn"]["odak_dk"]["n"] == 0 and d["gecis_tabpfn"]["odak_dk"]["bakis"] == 1
+    assert len((don / "LOOKS-canli.jsonl").read_text().splitlines()) == 6        # 3 hedef × (taze TabPFN + CV LightGBM)
     assert d["agirlik"]["mae"]["odak_dk"] == {"duz": 10.0, "agirlikli": 5.0}
     w = json.loads((cal / "tahmin-agirlikli" / "agirlik.json").read_text())
     assert w == pytest.approx([0.5 ** (34 / 21), 0.5 ** (13 / 21), 1.0])  # en yeni gün 1, yarı ömür 21 gün
@@ -350,3 +354,165 @@ def test_sayfada_gun_ici(ortam):
     html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(12, 40), DEFAULT_TZ))
     assert "12:00 güncel" in html and "16:00 güncel" not in html.split("<details>")[0]
     assert GIZLI not in html
+
+
+# ------------------------------------------------------------------ SURUM 4: gün içi aktif/dağılma, TabPFN gölgesi, LOOKS
+def test_gun_ici_aktif_ve_dagilma():
+    """Basit tavan (öğrenilmiş sapma yok): aktif = bugün [0,c) + son7 [c,24); dağılma = dağıtıcı toplamı / aktif."""
+    cat = wa.Kategorici([])
+    rows = []
+    for k in range(1, 8):                                       # geçmiş: 14–16 kitty (120 aktif) + 16–16:30 mpv (30 dağıtıcı)
+        gk = GUN - dt.timedelta(days=k)
+        rows += _blok_satirlari(gk, 14.0, 16.0) + _blok_satirlari(gk, 16.0, 16.5, "mpv")
+    rows += _blok_satirlari(GUN, 9.0, 11.0) + _blok_satirlari(GUN, 11.0, 11.5, "mpv")   # bugün 150 aktif, 30 dağıtıcı
+    bl = g.odak_bloklari(rows, cat)
+    gec = g.gecerli_gunler(rows, [GUN - dt.timedelta(days=k) for k in range(1, 8)])
+    sad = g.saat_aktif_dag(rows, sorted(gec) + [GUN], cat)
+    s7_ad = g.son7_aktif_dag(sad, GUN, gec)
+    assert sum(s7_ad["aktif"]) == pytest.approx(150, abs=1) and sum(s7_ad["dag"]) == pytest.approx(30, abs=1)
+    gi = g.gun_ici(bl, g.son7_saat(bl, GUN, gec), GUN, 16.5, 16.4, None, s7_ad, sad[GUN])
+    x12, x16 = gi
+    assert x12["aktif"] == pytest.approx(150 + 150, abs=1)          # bugün 150 + son7 12–24 150
+    assert x12["dagilma"] == pytest.approx((30 + 30) / 300, abs=0.01)
+    assert x16["aktif"] == pytest.approx(150 + 30, abs=1)           # 16:00'dan sonra yalnız 16–16:30
+    assert x16["dagilma"] == pytest.approx(60 / 180, abs=0.01)
+    # profil yoksa yalnız odak (eski davranış)
+    assert "aktif" not in g.gun_ici(bl, g.son7_saat(bl, GUN, gec), GUN, 16.5, 16.4)[0]
+
+
+def test_sayfada_gun_ici_aktif_dagilma(ortam):
+    a = ortam / "activity.jsonl"
+    rows = []
+    for k in range(1, 8):
+        rows += _blok_satirlari(GUN - dt.timedelta(days=k), 14.0, 16.0)
+    a.write_text("".join(json.dumps(r) + "\n" for r in rows) + a.read_text())
+    html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(12, 40), DEFAULT_TZ))
+    ust = html.split("<details>")[0]
+    assert ust.count("12:00 güncel") >= 3 and "12:00 güncel %" in ust   # odak + net aktif + dağılma
+    assert GIZLI not in html
+
+
+def _donmus_tabpfn(don, gun, tabpfn, son7):
+    don.mkdir(parents=True, exist_ok=True)
+    d = {"hedef": gun, "golge": {"tabpfn": {"hedefler": {"odak_dk": {"nokta": tabpfn, "taban": son7}}}}}
+    (don / f"{gun}.json").write_text(json.dumps(d))
+
+
+def test_taze_kume_ciftleri_ve_gecis(tmp_path):
+    from cfv_site import tahmin_dondur as td
+    don, th = tmp_path / "donmus", tmp_path / "tahmin"
+    th.mkdir()
+    gunler = [(dt.date(2030, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(70)]
+    satir = ["tarih\todak_dk"]
+    for i, gg in enumerate(gunler):
+        y = 200 + (i % 5) * 10
+        satir.append(f"{gg}\t{y}")
+        _donmus_tabpfn(don, gg, y + 5, y + 20)                       # TabPFN 15 dk daha yakın
+    _donmus_tabpfn(don, "2029-12-31", 0, 0)                          # küme dışı: sayılmaz
+    (don / "2030-01-03.json").chmod(0o600)
+    (th / "ozellikler.tsv").write_text("\n".join(satir) + "\n2030-03-20\t\n")
+    kume = ("2030-01-01", "2030-02-28")
+    c = td.taze_ciftler(don, th, "2030-03-20", "odak_dk", kume)
+    assert len(c) == 59 and c[0]["tarih"] == "2030-01-01" and c[-1]["tarih"] == "2030-02-28"
+    g1 = td.taze_gecis(c)
+    assert g1["n"] == 59 and g1["fark"] == pytest.approx(-15) and g1["aralik_95"][1] < 0 and not g1["gecer"]  # 59 < 60
+    g2 = td.taze_gecis(td.taze_ciftler(don, th, "2030-03-20", "odak_dk", ("2030-01-01", "2030-03-15")))
+    assert g2["n"] == 70 and g2["gecer"]
+    # hedef günü ve sonrası, gerçeği olmayan gün alınmaz
+    assert len(td.taze_ciftler(don, th, "2030-01-10", "odak_dk", kume)) == 9
+    assert td.taze_gecis([])["gecer"] is False
+    p = tmp_path / "test_gunleri.json"
+    p.write_text(json.dumps({"ileriye_donuk": {"bas": "2026-12-04", "son": "2027-01-31"}}))
+    assert td.taze_kume(p) == ("2026-12-04", "2027-01-31") and td.taze_kume(tmp_path / "yok") == td.TAZE_VARSAYILAN
+
+
+def test_looks_sayaci(tmp_path):
+    from cfv_site import tahmin_dondur as td
+    p = tmp_path / "LOOKS-canli.jsonl"
+    s = dt.datetime(2030, 1, 1, 5, 45, tzinfo=DEFAULT_TZ)
+    g_ = {"n": 3, "fark": -1.0, "aralik_95": [-2.0, 0.5], "gecer": False}
+    assert td.bakis_yaz(p, "taze", "B4_tabpfn_kalinti", "odak_dk", "2030-01-01", g_, s) == 1
+    assert td.bakis_yaz(p, "taze", "B4_tabpfn_kalinti", "odak_dk", "2030-01-02", g_, s) == 2
+    assert td.bakis_yaz(p, "taze", "B4_tabpfn_kalinti", "net_aktif_dk", "2030-01-02", g_, s) == 1
+    satirlar = [json.loads(x) for x in p.read_text().splitlines()]
+    assert [r["bakis"] for r in satirlar] == [1, 2, 1] and satirlar[0]["n"] == 3
+    assert p.stat().st_mode & 0o777 == 0o600
+
+
+def test_birincil_tabpfn_yalniz_taze_gecerse(tmp_path):
+    from cfv_site import tahmin_dondur as td
+    lg = {h: {"nokta": 999.0, "mae": {"model": 1.0}, "mae_son15": {}, "cv_gun": 38} for h in td.HEDEFLER}
+    d = {"hedef": "2029-06-01", "hedefler": lg, "agirlik": {"secim": {h: "duz" for h in td.HEDEFLER}},
+         "yarin_ozellik": {"son7_odak": 200.0, "son7_aktif": 400.0, "son7_dagilma": 0.1}}
+    tp = {"hedefler": {h: {"nokta": v, "taban": t} for h, v, t in
+                       (("odak_dk", 230.0, 200.0), ("net_aktif_dk", 410.0, 400.0), ("dagilma_payi", 0.12, 0.1))}}
+    gecmez = {h: {"gecer": False} for h in td.HEDEFLER}
+    cv = _cv_dizin(tmp_path, 38, 10)
+    b = td.birincil_yap(d, cv, tp, gecmez)
+    assert b["birincil"]["yontem"]["odak_dk"] == "son7" and b["golge"]["tabpfn"] == tp
+    assert b["hedefler"]["odak_dk"]["nokta"] == 200.0 and b["gecis_tabpfn"] == gecmez
+    b2 = td.birincil_yap(d, cv, tp, dict(gecmez, odak_dk={"gecer": True}))
+    o = b2["hedefler"]["odak_dk"]
+    assert o["yontem"] == "tabpfn_kalinti" and o["nokta"] == 230.0 and o["taban_son7"] == 200.0
+    assert o["cv_aralik_10_90"] == pytest.approx([190.0, 270.0])      # son7 aralığı (±40) TabPFN noktasına kaydı
+    assert b2["birincil"]["yontem"]["net_aktif_dk"] == "son7"
+
+
+def test_tabpfn_ozellik_hazirligi():
+    """tabpfn_golge.hazirla (stdlib): deney2 ile aynı 9 sütun; taban son7 → dün → son gözlem; hedef satırı eğitime girmez;
+    uyku_son7 d−2..d−8 geceleri (güven yüksek/orta)."""
+    from cfv_site import tabpfn_golge as tg
+    oz = [{"tarih": "2030-01-01", "dow": "1", "son7_odak": "100", "dun_odak": "90", "odak_dk": "120", "hafta_sonu": "0",
+           "yer_okul": "1", "tkv_saat": "2", "son_kullanim": "1.5", "gece_pc_dk": "10", "son7_aktif": "",
+           "dun_aktif": "300", "net_aktif_dk": "310", "son7_dagilma": "", "dun_dagilma": "", "dagilma_payi": "0.2"},
+          {"tarih": "2030-01-02", "dow": "2", "son7_odak": "", "dun_odak": "", "odak_dk": "nan", "son7_aktif": "",
+           "dun_aktif": "", "net_aktif_dk": "", "son7_dagilma": "", "dun_dagilma": "", "dagilma_payi": "0.3"},
+          {"tarih": "2030-01-05", "dow": "5", "son7_odak": "110", "dun_odak": "130", "odak_dk": "", "son7_aktif": "",
+           "dun_aktif": "", "son7_dagilma": "", "dun_dagilma": ""}]
+    uyku = [{"gece": "2030-01-03", "süre_sa": "7", "güven": "yüksek"}, {"gece": "2030-01-02", "süre_sa": "5", "güven": "orta"},
+            {"gece": "2030-01-01", "süre_sa": "1", "güven": "düşük"}, {"gece": "2030-01-04", "süre_sa": "9", "güven": "yüksek"}]
+    H = tg.hazirla(oz, uyku, "2030-01-05")
+    o = H["odak_dk"]
+    assert o["r"] == [20.0] and o["taban"] == 110.0 and len(o["x"]) == 9 and o["x"][-1] == 110.0
+    assert o["x"][0] == 20.0 and o["x"][5] == 6.0                   # dün − son7; uyku (7+5)/2, 4 Oca gecesi hariç
+    a = H["net_aktif_dk"]
+    assert a["r"] == [10.0] and a["taban"] == 310.0                  # son7/dün yok → son gözlem
+    dg = H["dagilma_payi"]
+    assert dg["taban"] == 0.3 and len(dg["r"]) == 1                  # ilk gün tabansız: eğitime girmez
+    assert tg.hazirla(oz, uyku, "2030-01-06") == {}                  # hedef satırı yok
+
+
+def test_tahmin_dondur_tabpfn_golge_ve_taze_gecis(tmp_path, monkeypatch):
+    """TabPFN ayrı süreçte (sahte betik); çıktısı golge.tabpfn'e; taze kümede önceki donmuş TabPFN tahminleri skorlanır."""
+    from cfv_site import tahmin_dondur as td
+    v, t = _sahte_betikler(tmp_path)
+    sahte = tmp_path / "tabpfn-py"
+    sahte.write_text("#!/bin/sh\n"
+                     "echo '{\"hedefler\": {\"odak_dk\": {\"nokta\": 170.0, \"taban\": 150.0, \"kalinti\": 20.0, "
+                     "\"egitim_n\": 1}}, \"cihaz\": \"cpu\"}' > \"$5\"\n")
+    sahte.chmod(0o700)
+    kume = tmp_path / "test_gunleri.json"
+    kume.write_text(json.dumps({"ileriye_donuk": {"bas": "2029-11-01", "son": "2030-01-31"}}))
+    for k, val in (("CFV_VERIM", v), ("CFV_TAHMIN", t), ("CFV_VERIM_PY", sys.executable), ("CFV_TAHMIN_PY", sys.executable),
+                   ("CFV_TABPFN_PY", sahte), ("CFV_TAZE_KUME", kume)):
+        monkeypatch.setenv(k, str(val))
+    don, cal = tmp_path / "donmus", tmp_path / "calisma"
+    _donmus_tabpfn(don, "2029-12-01", 205.0, 190.0)                # gerçek 210 (sahte ozellikler.tsv)
+    td.main(["--hedef", "2030-01-05", "--donmus", str(don), "--calisma", str(cal)])
+    d = json.loads((don / "2030-01-05.json").read_text())
+    assert d["golge"]["tabpfn"]["hedefler"]["odak_dk"]["nokta"] == 170.0 and "golge_uyarilar" not in d
+    g_ = d["gecis_tabpfn"]["odak_dk"]
+    assert g_["n"] == 1 and g_["fark"] == pytest.approx(5 - 20) and not g_["gecer"] and g_["kume"] == ["2029-11-01", "2030-01-31"]
+    assert d["birincil"]["yontem"]["odak_dk"] == "son7" and d["birincil"]["taze_gun"] == td.TAZE_GUN
+    L = [json.loads(x) for x in (don / "LOOKS-canli.jsonl").read_text().splitlines()]
+    assert {r["yontem"] for r in L} == {"B4_tabpfn_kalinti", "lightgbm_golge"} and all(r["bakis"] == 1 for r in L)
+
+
+def test_sayfada_tabpfn_golge(ortam):
+    d = _yeni_bicim()
+    d["golge"]["tabpfn"] = {"hedefler": {"odak_dk": {"nokta": 240.0, "taban": 200.0}}}
+    (ortam / "tahmin" / "donmus" / f"{GUN}.json").write_text(json.dumps(d))
+    T = g.tahmin_oku(ortam / "tahmin" / "donmus" / f"{GUN}.json")
+    assert [k[0] for k in T["kiyas"]] == ["Son 7 gün (birincil)", "LightGBM (gölge)", "TabPFN (gölge)"]
+    html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(22, 30), DEFAULT_TZ))
+    assert "TabPFN" in html and ">+150<" in html                   # 240 − 90

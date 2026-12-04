@@ -12,6 +12,12 @@ Sıra (hiçbir paylaşılan dosyanın üstüne yazılmaz; ara çıktılar --cali
      (2026-12-03, deney/sonuc/tablolar.txt): hiçbir sabah modeli son7'yi anlamlı geçmedi, LightGBM dağılmada
      anlamlı kötü. Geçiş ölçütü (hedef başına): son ≤ GECIS_GUN CV gününde eşleştirilmiş fark |model| − |son7|'nin
      %95 blok-bootstrap aralığının üst sınırı < 0 VE en az GECIS_GUN gün → o hedefte birincil LightGBM olur.
+  3b. (SURUM 4, deney2 RAPOR.md) TabPFN kalıntı ikinci gölge: tabpfn_golge.py TabPFN venv'inde ayrı süreç
+     (CFV_TABPFN_PY; süreç çıkınca GPU bırakılır), "golge"."tabpfn"ye yazılır. Geçişi YALNIZ taze ileriye dönük
+     kümede (deney2/test_gunleri.json "ileriye_donuk": 2026-12-04 – 2027-01-31): o günlerin DONMUŞ TabPFN tahmini ile
+     donmuş son7 tabanı gerçekle karşılaştırılır; en az TAZE_GUN gün VE fark aralığı üst sınırı < 0 → o hedefte
+     birincil TabPFN. Her geçiş değerlendirmesi LOOKS-canli.jsonl'a bir bakış satırı yazar (kume, yöntem, hedef, n,
+     toplam bakış); taze küme aşınırsa görünür. TabPFN düşerse dondurma sürer ("golge_uyarilar", çıkış 2).
   4. sonuc + panel ekleri → donmus/<gün>.json, O_EXCL ile (dosya varsa DOKUNMAZ), salt okunur (0400).
 Panel ekleri, donmuş dosyayı kendi kendine yeter kılar: birincilin CV hataları, geçmiş günlerin odak toplamı,
 saat profili.
@@ -32,8 +38,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Europe/Istanbul")
-SURUM = 3                            # 3: birincil son7 + golge LightGBM + gecis
+SURUM = 4                            # 3: birincil son7 + golge LightGBM + gecis; 4: + golge TabPFN, taze küme, LOOKS
 GECIS_GUN = 90                       # geçiş için gereken eşleştirilmiş CV günü (Tuna/server-cfv, 2026-12-03)
+TAZE_GUN = 60                        # TabPFN geçişi: taze kümede en az bu kadar gün (deney2 RAPOR.md §4)
+TAZE_VARSAYILAN = ("2026-12-04", "2027-01-31")     # test_gunleri.json okunamazsa (aynı değerler)
 YARI_OMUR = 21.0                     # gün; geçmişe azalan ağırlık (yarı ömür 3 hafta)
 HEDEFLER = ("odak_dk", "net_aktif_dk", "dagilma_payi")
 KISA = {"odak_dk": "odak", "net_aktif_dk": "aktif", "dagilma_payi": "dagilma"}     # yarin_ozellik son7_*/dun_*
@@ -138,6 +146,73 @@ def gecis(cv: list[dict], n_gun: int = GECIS_GUN) -> dict:
             "gecer": len(fark) >= n_gun and math.isfinite(b) and b < 0}
 
 
+def taze_kume(p: Path | None = None) -> tuple[str, str]:
+    """deney2/test_gunleri.json → ileriye dönük (taze) kümenin [bas, son]'u; skorlamadan önce sabitlendi."""
+    p = p or ortam("CFV_TAZE_KUME", "/srv/cfv/tahmin/deney2/test_gunleri.json")
+    try:
+        k = json.loads(p.read_text())["ileriye_donuk"]
+        return k["bas"], k["son"]
+    except (OSError, ValueError, KeyError):
+        return TAZE_VARSAYILAN
+
+
+def taze_ciftler(donmus: Path, tahmin: Path, hedef: str, h: str, kume: tuple[str, str]) -> list[dict]:
+    """Taze kümedeki, hedeften önceki günler: donmuş TabPFN noktası + donmuş son7 tabanı + gerçek (bu gecenin
+    ozellikler.tsv'si). Yalnız donmuş tahmin kullanılır: geriye dönük yeniden tahmin yok."""
+    gercek = {r["tarih"]: _sayi(r.get(h)) for r in _tsv(tahmin / "ozellikler.tsv")}
+    out = []
+    for f in sorted(donmus.glob("????-??-??.json")):
+        g = f.stem
+        if not (kume[0] <= g <= kume[1]) or g >= hedef or gercek.get(g) is None:
+            continue
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        t = (((d.get("golge") or {}).get("tabpfn") or {}).get("hedefler") or {}).get(h) or {}
+        if _sayi(t.get("nokta")) is None or _sayi(t.get("taban")) is None:
+            continue
+        out.append({"tarih": g, "gercek": gercek[g], "tabpfn": t["nokta"], "son7": t["taban"]})
+    return out
+
+
+def taze_gecis(ciftler: list[dict], n_gun: int = TAZE_GUN) -> dict:
+    """fark_i = |TabPFN − gerçek| − |son7 − gerçek| (taze küme, donmuş tahminler); üst sınır < 0 VE n ≥ n_gun."""
+    fark = [abs(c["tabpfn"] - c["gercek"]) - abs(c["son7"] - c["gercek"]) for c in ciftler]
+    if not fark:
+        return {"n": 0, "gerekli_n": n_gun, "fark": None, "aralik_95": None, "gecer": False}
+    a, b = blok_bootstrap_ort(fark)
+    return {"n": len(fark), "gerekli_n": n_gun, "fark": round(sum(fark) / len(fark), 4),
+            "aralik_95": [round(a, 4), round(b, 4)] if math.isfinite(b) else None,
+            "gecer": len(fark) >= n_gun and math.isfinite(b) and b < 0}
+
+
+def bakis_yaz(p: Path, kume: str, yontem: str, hedef_h: str, gun: str, g: dict, simdi: dt.datetime) -> int:
+    """LOOKS sayacı: geçiş değerlendirmesi bir test kümesine bakıştır. Satır ekler, (kume, yöntem, hedef) için
+    toplam bakış sayısını döner. Kilitli ekleme; eski satırlara dokunulmaz."""
+    import fcntl
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        onceki = 0
+        for ln in f:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            onceki += (r.get("kume"), r.get("yontem"), r.get("hedef")) == (kume, yontem, hedef_h)
+        toplam = onceki + 1
+        f.write(json.dumps({"zaman": simdi.isoformat(timespec="seconds"), "dondurulan_gun": gun, "kume": kume,
+                            "yontem": yontem, "hedef": hedef_h, "n": g.get("n"), "fark": g.get("fark"),
+                            "aralik_95": g.get("aralik_95"), "gecer": g.get("gecer"), "bakis": toplam},
+                           ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    return toplam
+
+
 def son7_birincil(d: dict, tahmin: Path, h: str) -> dict:
     """Hedef h için birincil tahmin: son7 (yoksa dün, yoksa son gözlem); aralık son7'nin CV kalıntılarından."""
     yo = d.get("yarin_ozellik") or {}
@@ -161,15 +236,32 @@ def son7_birincil(d: dict, tahmin: Path, h: str) -> dict:
     return b
 
 
-def birincil_yap(d: dict, golge_kaynak: Path) -> dict:
+def tabpfn_birincil(b: dict, t: dict) -> dict:
+    """Son7 birincilini TabPFN noktasına taşı: aralıklar son7 CV kalıntısından, yeni noktaya kaydırılır."""
+    x = dict(b, yontem="tabpfn_kalinti", taban_son7=b.get("nokta"), nokta=t["nokta"])
+    kay = t["nokta"] - (b.get("nokta") or t["nokta"])
+    for ad in ("cv_aralik_10_90", "cv_aralik_25_75"):
+        if b.get(ad):
+            x[ad] = [max(0.0, b[ad][0] + kay), b[ad][1] + kay]
+    return x
+
+
+def birincil_yap(d: dict, golge_kaynak: Path, tabpfn: dict | None = None, taze: dict | None = None) -> dict:
     """d (birleştirilmiş LightGBM sonucu) → birincil son7 hedefleri + "golge" + "gecis" + "birincil".
-    Bir hedefte geçiş ölçütü sağlanırsa o hedefin birincili LightGBM olur (seçilen ağırlık koşusu)."""
+    Bir hedefte geçiş ölçütü sağlanırsa o hedefin birincili LightGBM olur (seçilen ağırlık koşusu).
+    taze[h] TabPFN'in taze küme değerlendirmesi; geçerse birincil TabPFN (taze kanıt CV'den önce gelir)."""
     d = json.loads(json.dumps(d))
     lg = d["hedefler"]
+    th = (tabpfn or {}).get("hedefler") or {}
+    taze = taze or {}
     yeni, yontem, gc = {}, {}, {}
     for h in HEDEFLER:
         gc[h] = gecis(cv_satirlari(golge_kaynak, h))
-        if gc[h]["gecer"]:
+        tp = th.get(h) or {}
+        if (taze.get(h) or {}).get("gecer") and _sayi(tp.get("nokta")) is not None:
+            b = son7_birincil(d, golge_kaynak, h)
+            yeni[h] = tabpfn_birincil(b, tp) if b["nokta"] is not None else dict(lg[h], yontem="lightgbm_yedek")
+        elif gc[h]["gecer"]:
             yeni[h] = dict(lg[h], yontem="lightgbm")
         else:
             yeni[h] = son7_birincil(d, golge_kaynak, h)
@@ -177,12 +269,14 @@ def birincil_yap(d: dict, golge_kaynak: Path) -> dict:
                 yeni[h] = dict(lg[h], yontem="lightgbm_yedek")
                 d.setdefault("uyarilar", []).append(f"{h}: son7/dün/son gözlem yok, birincil LightGBM")
         yontem[h] = yeni[h]["yontem"]
-    d["golge"] = {"aciklama": "LightGBM, birincil değil; geçiş ölçütü sağlanınca birincil olur",
-                  "secilen": lg, "secim": (d.get("agirlik") or {}).get("secim")}
+    d["golge"] = {"aciklama": "LightGBM ve TabPFN kalıntı, birincil değil; geçiş ölçütü sağlanınca birincil olur",
+                  "secilen": lg, "secim": (d.get("agirlik") or {}).get("secim"), "tabpfn": tabpfn}
     d["hedefler"] = yeni
     d["gecis"] = gc
-    d["birincil"] = {"yontem": yontem, "gecis_gun": GECIS_GUN,
-                     "gerekce": "gece deneyi 2026-12-03: hiçbir sabah modeli son7'yi anlamlı geçmedi"}
+    d["gecis_tabpfn"] = taze
+    d["birincil"] = {"yontem": yontem, "gecis_gun": GECIS_GUN, "taze_gun": TAZE_GUN,
+                     "gerekce": "gece deneyleri 2026-12-03/04: hiçbir sabah modeli son7'yi anlamlı geçmedi; "
+                                "TabPFN geçişi yalnız taze ileriye dönük kümede"}
     return d
 
 
@@ -293,7 +387,36 @@ def main(argv: list[str] | None = None) -> int:
     if agir is None:
         d.setdefault("uyarilar", []).append("ağırlıklı model koşmadı; yalnız ağırlıksız")
     kaynak = ca if secim["odak_dk"] == "agirlikli" else ct
-    d = birincil_yap(d, kaynak)
+    # TabPFN kalıntı gölgesi (ayrı süreç, kendi venv'i); düşerse dondurma sürer
+    tabpfn, tp_uyari = None, None
+    tp_py = ortam("CFV_TABPFN_PY", str(tahmin_kok / "deney2/.venv/bin/python"))
+    if tp_py.exists():
+        try:
+            cik = calisma / "tabpfn.json"
+            cik.unlink(missing_ok=True)
+            r = subprocess.run(["nice", "-n", "19", str(tp_py), str(Path(__file__).with_name("tabpfn_golge.py")),
+                                str(kaynak / "ozellikler.tsv"), str(ortam("CFV_UYKU", "/srv/cfv/uyku") / "uyku.tsv"),
+                                hedef, str(cik)], capture_output=True, text=True, timeout=900)
+            if r.returncode != 0:
+                raise RuntimeError(f"çıkış {r.returncode}: {r.stderr.strip()[-300:]}")
+            tabpfn = json.loads(cik.read_text())
+        except Exception as ex:
+            tp_uyari = f"TabPFN gölgesi koşmadı ({str(ex)[:200]})"
+    else:
+        tp_uyari = f"TabPFN venv yok ({tp_py})"
+    kume = taze_kume()
+    looks = ortam("CFV_LOOKS", str(donmus / "LOOKS-canli.jsonl"))
+    taze = {}
+    for hh in HEDEFLER:
+        taze[hh] = taze_gecis(taze_ciftler(donmus, kaynak, hedef, hh, kume))
+        taze[hh]["kume"] = list(kume)
+        taze[hh]["bakis"] = bakis_yaz(looks, f"ileriye_donuk {kume[0]}..{kume[1]}", "B4_tabpfn_kalinti", hh,
+                                      hedef, taze[hh], simdi)
+    d = birincil_yap(d, kaynak, tabpfn, taze)
+    for hh, g in d["gecis"].items():           # LightGBM geçişi de bir bakış (CV kümesi: son ≤ GECIS_GUN gün)
+        g["bakis"] = bakis_yaz(looks, f"cv_son{GECIS_GUN}", "lightgbm_golge", hh, hedef, g, simdi)
+    if tp_uyari:                           # birincili etkilemez: panelin "eksik girdi" uyarısına girmez
+        d["golge_uyarilar"] = [tp_uyari]
     d["golge"]["duz"] = duz["hedefler"]
     d["golge"]["agirlikli"] = agir["hedefler"] if agir else None
     p = dondur(d, ekler(kaynak, cv, d["birincil"]["yontem"]["odak_dk"]), hedef, donmus, simdi)
@@ -302,14 +425,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     d = json.loads(p.read_text())
     h = d["hedefler"]
-    for u in d.get("uyarilar", []):
+    for u in d.get("uyarilar", []) + d.get("golge_uyarilar", []):
         print(f"UYARI: {u}", file=sys.stderr)
     print(f"birincil: {d['birincil']['yontem']} · gölge LightGBM seçimi: {secim} (yarı ömür {YARI_OMUR:.0f} gün)")
     for hh, g in d["gecis"].items():
-        print(f"geçiş {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}")
+        print(f"geçiş {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}"
+              f" (bakış {g.get('bakis')})")
+    for hh, g in (d.get("gecis_tabpfn") or {}).items():
+        print(f"TabPFN taze {hh}: n={g['n']}/{g['gerekli_n']} fark={g['fark']} aralık={g['aralik_95']} → {g['gecer']}"
+              f" (bakış {g.get('bakis')})")
     print(f"{hedef}: donduruldu → {p} (odak {h['odak_dk']['nokta']:.0f} dk, aktif {h['net_aktif_dk']['nokta']:.0f} dk, "
           f"dağılma %{100 * h['dagilma_payi']['nokta']:.0f})")
-    return 2 if d.get("uyarilar") else 0     # dosya yazıldı ama eksik girdiyle: servis "failed" görünsün
+    return 2 if d.get("uyarilar") or d.get("golge_uyarilar") else 0   # dosya yazıldı ama eksikle: "failed" görünsün
 
 
 if __name__ == "__main__":
