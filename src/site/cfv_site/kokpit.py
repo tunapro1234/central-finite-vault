@@ -290,7 +290,8 @@ def _ritim(K: dict, H: dict, D: dict, gecmis: list[dict], gun: dt.date, t: float
         yarin = gun + dt.timedelta(days=1)
         tip_y = (("okul günü" if yarin.weekday() in (1, 3) else gun_tipi(yarin, None)) if sentetik
                  else gun_tipi(yarin, _bugun_yer(yarin)[0]))
-        pen_y = pencere.oner(6.0, [], pencere.saat_payi(gecmis, yarin, tip_y) if gecmis else None, tip_y)
+        pen_y = pencere.oner(6.0, H.get("etkinlikler_yarin") or [],
+                             pencere.saat_payi(gecmis, yarin, tip_y) if gecmis else None, tip_y)
         K["yarina"] = gunritmi.yarina(pen_y, (K["kapanis"] or {}).get("kacan"))
         if K["yarina"]:
             K["yarina"]["ekli"] = bool(kayit.plan(yarin, sentetik))
@@ -406,7 +407,8 @@ def eylem(d: dict, simdi: dt.datetime, sentetik: bool, store=None) -> dict:
         raise ValueError("tur")
     gun, ts = simdi.date(), simdi.timestamp()
     t = simdi.hour + simdi.minute / 60
-    if tur == "tahmin" and not (t < gunritmi.TAHMIN_SON_SAAT and kayit.durum(gun, sentetik, ts)["tahmin"] is None):
+    if tur == "tahmin" and not (t < gunritmi.TAHMIN_SON_SAAT and kayit.durum(gun, sentetik, ts)["tahmin"] is None
+                                and topla(simdi, sentetik, store=store)["tahmin_acik"]):   # arayüzle aynı kural (odak < 60)
         raise ValueError("tahmin kapalı")
     if tur == "sayilir":
         k = (simdi_veri(simdi, sentetik).get("simdi_kat") or {}).get("kod")
@@ -629,6 +631,7 @@ def _ham_gercek(simdi: dt.datetime, gun: dt.date, t: float, store, canli_d: dict
     if H["son_veri"] is None:
         H["son_veri"] = son
     H["etkinlikler"] = takvim_bugun(store, gun)
+    H["etkinlikler_yarin"] = takvim_bugun(store, gun + dt.timedelta(days=1))   # akşam "yarına" penceresi için
     H["yer"] = _yer_serit(yer, misafir)
     H["gun_sonu"] = _gun_sonu(cn)
     H["model"] = _model(cn, H["gun_sonu"])

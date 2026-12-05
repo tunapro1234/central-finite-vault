@@ -409,3 +409,26 @@ def test_bildirim_sinirlari(kdir):
     assert r and giden and kayit.durum(simdi.date(), False)["bildirimler"][0]["neden"] == "mola"
     assert bildirim.bir_tur(lambda s: K, an(13, 1), gonder_fn=lambda m: giden.append(m) or True) is None
     assert bildirim.bir_tur(lambda s: K, an(9, 0), gonder_fn=lambda m: True) is None         # pencere dışı
+
+
+def test_tahmin_ucu_odak_60_sonrasi_kapali(kdir):
+    simdi = an(10, 50, dt.date(2026, 12, 6))                    # sentetik: 10:50'de odak ≥ 60
+    assert not kokpit.topla(simdi, True)["tahmin_acik"]
+    with pytest.raises(ValueError):
+        kokpit.eylem({"tur": "tahmin", "dk": 200}, simdi, True)
+    assert kayit.durum(simdi.date(), True)["tahmin"] is None
+
+
+def test_yarina_yarinin_takvimine_bakar(kdir, monkeypatch):
+    simdi = an(21, 10, dt.date(2026, 12, 7))
+    once = kokpit.topla(simdi, True)["yarina"]
+    assert once
+    asil = kokpit._ham_sentetik
+
+    def takvimli(*a, **k):
+        H = asil(*a, **k)
+        H["etkinlikler_yarin"] = [{"a": once["a"] - 1, "b": once["b"] + .5, "ad": "Etkinlik"}]
+        return H
+    monkeypatch.setattr(kokpit, "_ham_sentetik", takvimli)
+    sonra = kokpit.topla(simdi, True)["yarina"]
+    assert sonra and sonra["a"] >= once["b"] + .5                  # dolu saat önerilmez
