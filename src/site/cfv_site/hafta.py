@@ -398,8 +398,44 @@ def topla(simdi: dt.datetime | None = None, sentetik: bool = True, store=None, h
             "onceki": f"/hafta/{etiket(once)}" if once >= HAFTA_ILK else None,
             "sonraki": None if acik else ("/hafta" if pzt + dt.timedelta(days=7) > bugun - dt.timedelta(days=7)
                                           else f"/hafta/{etiket(pzt + dt.timedelta(days=7))}"),
-            "baslik": baslik(hd, acik, veri_gun), "hedefler": hd, "deneyler": den,
+            "baslik": baslik(hd, acik, veri_gun), "hakem": hakem_satiri(pzt, bugun, sentetik),
+            "hedefler": hd, "deneyler": den,
             "gunler": gunler, "odak_top": odak_top}
+
+
+HAKEM_SATIR = re.compile(r"^1\.\s+\*\*[^*\n]*\*\*\s*(.+)$", re.M)   # "1. **Zaman nereye gitti?** …"
+HAKEM_SENT = "Agent dikkati 31,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %41, operasyon %22, ders+öğrenme %12, meta %9."
+
+
+def hakem_cumlesi(metin: str) -> str | None:
+    """Hakem md'sinin ilk hüküm satırının ilk cümlesi (markdown işaretsiz, ≤ 240 harf). Sağlık sözcüğü varsa None."""
+    from cfv_site.data import saglik_basligi
+    m = HAKEM_SATIR.search(metin or "")
+    s = re.sub(r"[*_`#]", "", m.group(1)).strip() if m else ""
+    c = re.match(r"(.+?[.!?])(?=\s|$)", s)
+    s = (c.group(1) if c else s)[:240].strip()
+    return None if not s or saglik_basligi(s) else s
+
+
+def hakem_satiri(pzt: dt.date, bugun: dt.date, sentetik: bool) -> dict | None:
+    """Gösterilen haftanın hakem cümlesi; açık haftada henüz yoksa geçen haftanınki. Dosya yoksa None (hiçbir şey
+    gösterilmez). Gerçek kip: <CFV_DATA>/processed/hakem/<YYYY-Www>.md salt okunur. Sentetik: uydurma cümle."""
+    adaylar = [(pzt, False)]
+    if pzt + dt.timedelta(days=6) >= bugun:
+        adaylar.append((pzt - dt.timedelta(days=7), True))
+    for p, gecen in adaylar:
+        if sentetik:
+            metin = f"1. **Zaman nereye gitti?** {HAKEM_SENT}" if p + dt.timedelta(days=6) < bugun else ""
+        else:
+            from cfv import db
+            try:
+                metin = (db.data_dir() / "processed" / "hakem" / f"{etiket(p)}.md").read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                metin = ""
+        c = hakem_cumlesi(metin)
+        if c:
+            return {"metin": c, "gecen": gecen}
+    return None
 
 
 # ------------------------------------------------------------------------------------------- HTML
@@ -534,8 +570,11 @@ def sayfa(W: dict) -> str:
               + '</section>')
     gun_ = (f'<section class="tablo h-gun"><p class="etiket">7 gün · toplam {_e(bicim.sure(W["odak_top"]))} odak</p>'
             + "".join(gun_satir(x, gun_olcek(W["gunler"])) for x in W["gunler"]) + '</section>')
+    hk = W.get("hakem")
+    hakem_ = (f'<p class="h-hakem" title="{_e(hk["metin"])}"><span class="h-hakem-et">Hakem'
+              f'{" · geçen hafta" if hk["gecen"] else ""}</span> {_e(hk["metin"])}</p>' if hk else "")
     govde = (f'<main class="sutun hafta"><div class="h-bas"><p class="h-ust">Hafta {W["no"]} · {_e(W["aralik"])}'
              f' · {_e(W["gun_metin"])}</p>{nav}</div><h1 class="h-baslik">{_e(W["baslik"])}</h1>'
-             f'{hedef_}{gun_}</main>')
+             f'{hakem_}{hedef_}{gun_}</main>')
     return kabuk.sayfa(f"Hafta {W['no']} · CFV", govde, "hafta", css=("tablo.css", "hafta.css"),
                        sentetik=W["sentetik"])

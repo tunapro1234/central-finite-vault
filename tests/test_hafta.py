@@ -177,3 +177,32 @@ def test_slayt_dakikalari_yalniz_gercek_ziyaretci(tmp_path):
     hafta._yol_onbellek.clear()
     Y = hafta.slayt_dakikalari(dt.date(2026, 12, 4), str(kayit), str(kok))
     assert Y == {"2026-12-08": 2, "2026-12-09": 1}
+
+
+def test_hakem_cumlesi_ilk_satirin_ilk_cumlesi():
+    md = ("# Hakem 2026-W49\n\nÜretildi: 2026-12-06 · karşılaştırma\n\n"
+          "1. **Zaman nereye gitti?** Agent dikkati 30,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %40. Hedef: 2 hedefte.\n"
+          "2. **Hangi metrik hangi hedefle çelişiyor?** Yok.\n")
+    assert hafta.hakem_cumlesi(md) == "Agent dikkati 30,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %40."
+    bayat = "1. **Zaman nereye gitti?** VERİ BAYAT: zihin son gün 2026-12-03 (3 gün eksik). [4/7 gün] Agent…\n"
+    assert hafta.hakem_cumlesi(bayat).startswith("VERİ BAYAT") and "[4/7" not in hafta.hakem_cumlesi(bayat)
+    assert hafta.hakem_cumlesi("") is None and hafta.hakem_cumlesi("# Hakem\n\nbozuk") is None
+    assert hafta.hakem_cumlesi("1. **Zaman nereye gitti?** Diyet günlerinde uyku 6 sa.\n") is None   # sağlık sızmaz
+
+
+def test_hakem_satiri_dosyadan_yoksa_hicbir_sey(tmp_path, monkeypatch):
+    monkeypatch.setenv("CFV_DATA", str(tmp_path))
+    pzt, bugun = dt.date(2026, 11, 30), dt.date(2026, 12, 2)               # açık hafta (W49), Çarşamba
+    assert hafta.hakem_satiri(pzt, bugun, False) is None                   # klasör yok → hiçbir şey
+    d = tmp_path / "processed" / "hakem"
+    d.mkdir(parents=True)
+    (d / "2026-W48.md").write_text("1. **Zaman nereye gitti?** Geçen haftanın cümlesi. İkinci.\n", encoding="utf-8")
+    assert hafta.hakem_satiri(pzt, bugun, False) == {"metin": "Geçen haftanın cümlesi.", "gecen": True}
+    (d / "2026-W49.md").write_text("1. **Zaman nereye gitti?** Bu haftanın cümlesi.\n", encoding="utf-8")
+    assert hafta.hakem_satiri(pzt, dt.date(2026, 12, 6), False) == {"metin": "Bu haftanın cümlesi.", "gecen": False}
+    assert hafta.hakem_satiri(dt.date(2026, 11, 16), bugun, False) is None  # kapalı hafta, dosyası yok: geriye bakmaz
+    W = hafta.topla(dt.datetime(2026, 12, 2, 12, tzinfo=DEFAULT_TZ), sentetik=True)
+    assert W["hakem"] and W["hakem"]["gecen"]
+    html_ = hafta.sayfa(W)
+    assert html_.count('class="h-hakem"') == 1 and "Hakem · geçen hafta" in html_
+    assert 'class="h-hakem"' not in hafta.sayfa({**W, "hakem": None})

@@ -3,6 +3,9 @@
 .h-ust{color:var(--muted);font-size:var(--t-label)}
 .h-nav{display:flex;gap:2px;margin-right:-8px}
 .h-baslik{font-size:var(--t-h1);font-weight:600;letter-spacing:-.01em;line-height:1.3;margin-top:var(--s2);max-width:30em}
+.h-hakem{margin-top:var(--s2);color:var(--text-2);font-size:var(--t-label);line-height:1.5;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
+.h-hakem-et{color:var(--text);font-weight:600;margin-right:4px}
 .hafta .tablo{margin-top:var(--s8)}
 .hafta .tablo .etiket{margin-bottom:var(--s3)}
 .hafta .t-ad:has(.nokta){position:relative;padding-left:15px}
@@ -50,6 +53,7 @@
 @media (max-width:599px){
   .hafta .tablo{margin-top:var(--s7)}
   .h-baslik{font-size:22px}
+  .h-hakem{-webkit-line-clamp:2}
   .m-cift{grid-template-columns:minmax(0,1fr) 52px;gap:8px}
   .m-kiv{width:52px}
   .hafta .t-dg{min-width:84px}
