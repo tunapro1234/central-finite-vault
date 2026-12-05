@@ -66,7 +66,8 @@ const bandGap = () => Math.max(46, S.H * 0.13);
 // şerit geometrisi (tek yerde): eksen · 6 şerit · tarih etiketleri
 const saatModu = () => (S.t1 - S.t0) / DAY <= SAAT_GUN;
 function laneGeo() {  // izTop: iz şeritleri (eksenin hemen altı) · top: nabız şeritleri
-  const m = S.W < 600, hr = saatModu(), h = hr ? (m ? 12 : 14) : (m ? 7 : 8), gap = hr ? 3 : 2, izTop = axisY() + 6;
+  const m = S.W < 600, hr = saatModu(), h = hr ? (m ? 13 : 14) : (m ? 12 : 13), gap = 3,   // okunur: şerit 12–14 px, yazı 11 px
+    izTop = axisY() + 6;
   const np = S.pins.length, top = izTop + np * (h + gap) + (np ? 4 : 0);
   const bottom = top + LANES.length * (h + gap) - gap;
   return { h, gap, izTop, top, bottom, tickY: bottom + 8 };
@@ -421,7 +422,7 @@ function paintHourLanes() {  // her şerit dakika blokları; zincir açıksa zin
     const ilk = kaynak[L.k], xs = ilk ? Math.min(xe, xOf(Date.parse(ilk + 'T00:00:00Z'))) : xe;
     if (xs > 0) { ctx.fillStyle = hatchPattern(); ctx.fillRect(0, y, xs, G.h); }
   });
-  ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = `500 ${S.W < 600 ? 9 : 10}px ${C.font}`;
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = `500 11px ${C.font}`;
   // çakışan takvim blokları: sonra başlayan üstte çizilir; öncekinin etiketi onun başladığı yerde biter
   // (önü dar kalırsa etiket, üstteki blokların bittiği yerden sonraki kuyruğa yazılır)
   const tak = S.saat.filter(e => e.s === 'takvim').sort((p, q) => p.a - q.a || q.b - p.b), kes = new Map(), kuyruk = new Map(), ust = new Set();
@@ -547,14 +548,14 @@ function laneTip(b) {  // yerinde gün/hafta/ay kartı: yalnız sayı
 function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizilir
   const C = S.colors, G = laneGeo(), m = S.W < 600;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  ctx.font = `500 ${m ? 9 : 10}px ${C.font}`;
+  ctx.font = `500 11px ${C.font}`;
   LANES.forEach((L, i) => {
     const y = G.top + i * (G.h + G.gap) + G.h / 2, w = ctx.measureText(L.ad).width;
     ctx.fillStyle = C.bg; ctx.globalAlpha = 0.85; ctx.fillRect(4, y - G.h / 2, w + 8, G.h); ctx.globalAlpha = 1;
     ctx.fillStyle = C.muted; ctx.fillText(L.ad, 8, y + 0.5);
   });
   S.izLab = [];
-  ctx.font = `600 ${m ? 9 : 10}px ${C.font}`;
+  ctx.font = `600 11px ${C.font}`;
   S.pins.forEach((p, i) => {   // ad: tıkla → ayrıntı paneli · × → izi kaldır
     const y = G.izTop + i * (G.h + G.gap) + G.h / 2, ad = p.ad.length > 24 ? p.ad.slice(0, 23) + '…' : p.ad;
     const w = ctx.measureText(ad).width, xa = 8 + w + 6, xb = xa + ctx.measureText('×').width + 8;
