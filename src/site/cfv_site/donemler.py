@@ -127,7 +127,7 @@ def donemler(store, sentetik_mi: bool) -> list[dict]:
     gizle, adlar = set(map(str, duz.get("gizle") or [])), duz.get("ad") or {}
     D = []
     for p in albumlerden(yapi):
-        if p["anahtar"] in gizle:
+        if p["anahtar"] in gizle or p["ad"] in gizle or str(adlar.get(p["anahtar"], "")) in gizle:
             continue
         D.append({"ad": str(adlar.get(p["anahtar"], p["ad"])), "a": p["a"], "b": p["b"]})
     for p in duz.get("ekle") or []:

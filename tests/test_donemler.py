@@ -136,6 +136,7 @@ def test_eklenen_donem_ustte_cizilir(tmp_path, monkeypatch):
         json.dumps({"y-a": {"baslik": "15 · Okul yılı · ilk", "tarih": tarih}}), encoding="utf-8")
     p = tmp_path / "donemler.json"
     p.write_text(json.dumps({"ekle": [{"ad": "2024 Güz", "a": "2024-09-23", "b": "2024-12-19", "sira": 0}]}), encoding="utf-8")
+    monkeypatch.setenv("CFV_SITE_DONEMLER", str(p))
     monkeypatch.setenv("CFV_DATA", str(tmp_path))
     monkeypatch.setenv("CFV_SITE_DONEMLER", str(p))
     dn._onb.clear()
@@ -144,3 +145,21 @@ def test_eklenen_donem_ustte_cizilir(tmp_path, monkeypatch):
         def meta(self):
             return {"first": "2024-01-01", "last": "2025-12-31"}
     assert [x["ad"] for x in dn.donemler(St(), False)] == ["Okul yılı", "2024 Güz"]
+
+
+def test_albüm_kisa_adla_gizlenir(tmp_path, monkeypatch):
+    from cfv_site import donemler as dn
+    (tmp_path / "processed" / "instagram-v4").mkdir(parents=True)
+    tarih = {str(i): (dt.date(2024, 10, 2) + dt.timedelta(days=i * 20)).isoformat() for i in range(11)}
+    (tmp_path / "processed" / "instagram-v4" / "_yapi.json").write_text(
+        json.dumps({"y-a": {"baslik": "15 · Okul yılı · ilk", "tarih": tarih}}), encoding="utf-8")
+    p = tmp_path / "donemler.json"
+    p.write_text(json.dumps({"gizle": ["Okul yılı"]}), encoding="utf-8")
+    monkeypatch.setenv("CFV_DATA", str(tmp_path))
+    monkeypatch.setenv("CFV_SITE_DONEMLER", str(p))
+    dn._onb.clear()
+
+    class St:
+        def meta(self):
+            return {"first": "2024-01-01", "last": "2025-12-31"}
+    assert dn.donemler(St(), False) == []
