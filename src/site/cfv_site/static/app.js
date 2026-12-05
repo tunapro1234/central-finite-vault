@@ -557,7 +557,7 @@ function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizili
   S.izLab = [];
   ctx.font = `600 11px ${C.font}`;
   S.pins.forEach((p, i) => {   // ad: tıkla → ayrıntı paneli · × → izi kaldır
-    const y = G.izTop + i * (G.h + G.gap) + G.h / 2, ad = p.ad.length > 24 ? p.ad.slice(0, 23) + '…' : p.ad;
+    const y = G.izTop + i * (G.h + G.gap) + G.h / 2, k = kisaAd(p.ad), ad = k.length > 24 ? k.slice(0, 23) + '…' : k;
     const w = ctx.measureText(ad).width, xa = 8 + w + 6, xb = xa + ctx.measureText('×').width + 8;
     ctx.fillStyle = C.bg; ctx.globalAlpha = 0.9; ctx.fillRect(4, y - G.h / 2, xb - 4, G.h); ctx.globalAlpha = 1;
     ctx.fillStyle = C.text; ctx.fillText(ad, 8, y + 0.5);
@@ -568,6 +568,8 @@ function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizili
 
 // ------------------------------------------------------------------ iz (iğnelenen şerit)
 const izKey = p => p.tur + ':' + p.id;
+// adı olmayan e-posta kişisi: ilk katmanda yalnız '@' öncesi (tam adres ipucunda/panelde)
+const kisaAd = s => /^[^\s@]+@[^\s@]+$/.test(s || '') ? s.split('@')[0] : s;
 const nodePin = n => ({ tur: n.type === 'person' ? 'kisi' : 'grup', id: n.id.slice(2), ad: n.label });
 function izGuncel() {
   S.pinIds = new Set(S.pins.map(p => (p.tur === 'kisi' ? 'p:' : 'g:') + p.id));
@@ -665,12 +667,12 @@ function paint() {
   }
 
   // bağlar
-  const uzun = (S.t1 - S.t0) / DAY > 120;   // uzun aralıkta bağ yumağı okunmuyor: yalnız odaktaki düğümün bağları
+  // her ölçekte yalnız üzerindeki/seçili düğümün ve iğnelenen düğümlerin bağları (yoksa yumak okunmayı bozar)
   for (const l of S.links) {
     const a = l.source, b = l.target;
     if (typeof a !== 'object') continue;
-    const on = focus && (a === focus || b === focus);
-    if (uzun && !on) continue;
+    const on = focus && (a === focus || b === focus), pin = S.pinIds.has(a.id) || S.pinIds.has(b.id);
+    if (!on && !pin) continue;
     ctx.strokeStyle = on ? C.linkOn : C.link; ctx.lineWidth = on ? 1.4 : 1;
     ctx.globalAlpha = focus && !on ? 0.35 : 1;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -717,7 +719,7 @@ function paint() {
   const boxes = [];
   for (const [, d] of cand) {
     ctx.font = `${d.type === 'person' ? 600 : 400} 12px ${C.font}`;
-    const label = d.label.length > 28 ? d.label.slice(0, 27) + '…' : d.label;
+    const ad = kisaAd(d.label), label = ad.length > 28 ? ad.slice(0, 27) + '…' : ad;
     const y = d.y + d.r * (d.type === 'note' ? 1.3 : d.type === 'calendar' ? 0.8 : 1) + 4;
     const w = ctx.measureText(label).width + 6, box = [d.x - w / 2, y, d.x + w / 2, y + 14];
     if (d !== focus && boxes.some(o => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1])) continue;
