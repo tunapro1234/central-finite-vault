@@ -13,6 +13,7 @@ Sentetik kipte gerçek dosyaların hiçbiri açılmaz.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import html
 import json
 import os
@@ -168,6 +169,9 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
         satir = "Askıdaki gün · normale, deneylere ve modele girmez"
     # gün sonu aralığı (model): 5 dk yuvarlak; P10–P90 > 4 sa ise "emin değil"
     gs = H.get("gun_sonu")
+    M = H.get("model")
+    if gs and M and not gecmis_gun and odak is not None:
+        gs, M = _capa(gs, M, odak, t)
     if gs and gs["hi"] - gs["lo"] > EMIN_DEGIL_DK:
         gs = {**gs, "emin_degil": True}
     olcek = max(360.0, (odak or 0) + 30, (gs["hi"] if gs and not gs.get("emin_degil") else 0), (b["hi"] if b else 0))
@@ -240,7 +244,7 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
                             "atla": p["id"] in atla} for p in (plan or [])],
                   "elle": elle_bloklar, "askida": D["askida"]},
         "siradaki": siradaki, "pencereler": pencereler, "plan_var": plan is not None,
-        "model": H.get("model"), "dun": H.get("dun"), "uyarilar": uyarilar,
+        "model": M, "dun": H.get("dun"), "uyarilar": uyarilar,
         "son_veri": bicim.saat(son_dk) if son_dk is not None else None,
         "taze": bool(son_dk is not None and (t - son_dk) * 60 <= 20) if not gecmis_gun else False,
         "halka": halka, "tip": H["tip"], "elle": elle, "mola": mola, "askida": D["askida"],
@@ -270,7 +274,7 @@ def _ritim(K: dict, H: dict, D: dict, gecmis: list[dict], gun: dt.date, t: float
         noktalar = gunritmi.yirmi_nokta(sabah_lo, sabah_hi)
         egri = ta.get("egri") or []
         kalan = max(0.0, (egri[-1] if egri else 0) - (_at(egri, t) if egri else 0)) if K["bugun"] else 0.0
-        gidis = K["odak"] + kalan
+        gidis = gs["nokta"] if (gs and gs.get("capa")) else K["odak"] + kalan
         K["yirmi"] = {"noktalar": [round(v, 1) for v in noktalar], "gidis": round(gidis, 1),
                       "gecer": gunritmi.gecer(gidis, noktalar)}
     # akşam / kapanmış gün
@@ -350,7 +354,7 @@ def _bilgi(bloklar: list[dict], kat: dict | None, suren: int | None, t: float, g
         return f"{bicim.saat_den(bas)} beri · {kat['ad']} · {bicim.sure(suren)} sürüyor"
     if bloklar:
         b = max(bloklar, key=lambda x: x["b"])
-        return f"Son blok {bicim.saat(b['a'])}–{bicim.saat(b['b'])} · {bicim.sure(b['dk'])}"
+        return f"Son blok {bicim.saat(b['a'])}–{bicim.saat(b['b'])} · {bicim.sure(b['dk'])} odak"
     return "Henüz odak bloğu yok"
 
 
@@ -689,11 +693,42 @@ def _gun_sonu(cn: dict) -> dict | None:
             "guncel": gu[-1]["saat"] if gu else None}
 
 
+def _kalan(F: list | None, t: float) -> float | None:
+    if not F or any(v is None for v in F):
+        return None
+    return max(0.0, F[-1] - _at(F, t))
+
+
+def _capa(gs: dict, M: dict, odak: float, t: float) -> tuple[dict, dict]:
+    """Gün içi gidiş: şu ana kadarki gerçek sabit + modelin t'den gün sonuna KALAN beklentisi (nokta/P10/P90).
+    Gün sonu tahmini hiçbir zaman şu anki gerçekten küçük olamaz. Grafik için gidiş eğrileri de üretilir."""
+    kn = _kalan(M.get("egri"), t)
+    if kn is None:
+        return gs, M
+    klo, khi = _kalan(M.get("lo"), t), _kalan(M.get("hi"), t)
+    klo = kn * .75 if klo is None else min(klo, kn)
+    khi = kn * 1.25 if khi is None else max(khi, kn)
+    taban = 5 * math.ceil(odak / 5 - 1e-9)          # 5'e yuvarlama gerçeğin altına düşürmesin
+    gs = {**gs, "nokta": max(taban, bicim.yuvarla5(odak + kn)), "lo": max(taban, bicim.yuvarla5(odak + klo)),
+          "hi": max(taban, bicim.yuvarla5(odak + khi)), "capa": True}
+
+    def egri(F):
+        if not F or any(v is None for v in F):
+            return None
+        n = len(F) - 1
+        f0 = _at(F, t)
+        return [(t, odak)] + [(i * 24 / n, odak + F[i] - f0) for i in range(n + 1) if i * 24 / n > t]
+    M = {**M, "gidis": egri(M.get("egri")), "gidis_lo": egri(M.get("lo")), "gidis_hi": egri(M.get("hi")),
+         "t_capa": t, "cumle": f"Şimdiki gidişle gün sonu {bicim.tahmin(gs['nokta'])}",
+         "not": f"100'de 80 ihtimalle {bicim.aralik(gs['lo'], gs['hi'])}"}
+    return gs, M
+
+
 def _model(cn: dict, gs: dict | None) -> dict | None:
     ta = cn.get("tahmin")
     if not ta or not gs:
         return None
-    return {"cumle": f"Model gün sonu {bicim.tahmin(gs['nokta'])} görüyor",
+    return {"cumle": f"Sabah tahmini gün sonu {bicim.tahmin(gs['nokta'])}",
             "not": (f"100'de 80 ihtimalle {bicim.aralik(gs['lo'], gs['hi'])}" if not gs.get("emin_degil")
                     else "Model bugün emin değil"),
             "gercek": cn.get("gercek"), "egri": ta.get("egri"), "lo": ta.get("lo"), "hi": ta.get("hi"),
@@ -831,10 +866,14 @@ def bullet(K: dict) -> str:
     if b_et:
         b = b_et
         et.append(f'<span class="et-normal{" kenar-sol" if orta < 8 else " kenar-sag" if orta > 92 else ""}" style="--x:{_yuzde((b["lo"] + b["hi"]) / 2, o)}">normal</span>')
+    sag = False
     if gs and not gs.get("emin_degil") and K["bugun"]:
-        et.append(f'<span class="et-gunsonu" style="--x:{_yuzde((gs["lo"] + gs["hi"]) / 2, o)}">gün sonu '
+        sag = 100 * (gs["lo"] + gs["hi"]) / 2 / o > 72        # sağ kenara yakınsa sağa yasla, ölçek etiketi düşer
+        et.append(f'<span class="et-gunsonu{" kenar-sag" if sag else ""}" style="--x:{_yuzde((gs["lo"] + gs["hi"]) / 2, o)}">gidişle '
                   f'{_e(bicim.tahmin(gs["nokta"]))}</span>')
-    et.append(f'<span class="et-son">{int(o // 60)} sa</span></div>')
+    if not sag:
+        et.append(f'<span class="et-son">{int(o // 60)} sa</span>')
+    et.append('</div>')
     return "".join(parca) + "".join(et)
 
 
@@ -981,7 +1020,9 @@ def siradaki_html(K: dict) -> str:
 
 def model_svg(M: dict, W: int = 400, H: int = 110, eksen: bool = False) -> str:
     """Birikimli: gerçek (2 px accent), model (1,5 px kesik), model aralığı (açık accent bant), normal (gri)."""
-    seri = [v for k in ("gercek", "egri", "hi", "normal") for v in (M.get(k) or []) if v is not None]
+    capa = M.get("gidis") is not None
+    seri = [v for k in ("gercek", "egri", "normal") + (() if capa else ("hi",)) for v in (M.get(k) or [])
+            if v is not None] + [v for _, v in (M.get("gidis_hi") or M.get("gidis") or [])]
     ust = max(seri + [60]) * 1.08
     a0, a1 = 6.0, 24.0
 
@@ -1001,7 +1042,14 @@ def model_svg(M: dict, W: int = 400, H: int = 110, eksen: bool = False) -> str:
 
     parca = [f'<svg class="model-svg" viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" '
              f'aria-label="{_e(M["cumle"])}">']
-    if M.get("lo") and M.get("hi"):
+    def cift(pts):
+        return [(X(h * 4), Y(v)) for h, v in pts if h >= a0]
+    if capa:
+        hi, lo = cift(M.get("gidis_hi") or M["gidis"]), cift(M.get("gidis_lo") or M["gidis"])
+        if hi and lo:
+            d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in hi) + " L" + " L".join(f"{x:.1f},{y:.1f}" for x, y in reversed(lo)) + "Z"
+            parca.append(f'<path class="m-aralik" d="{d}"/>')
+    elif M.get("lo") and M.get("hi"):
         lo = [(X(i), Y(v)) for i, v in enumerate(M["lo"]) if v is not None and i / 4 >= a0]
         hi = [(X(i), Y(v)) for i, v in enumerate(M["hi"]) if v is not None and i / 4 >= a0]
         d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in hi) + " L" + " L".join(f"{x:.1f},{y:.1f}" for x, y in reversed(lo)) + "Z"
@@ -1009,7 +1057,15 @@ def model_svg(M: dict, W: int = 400, H: int = 110, eksen: bool = False) -> str:
     if M.get("normal"):
         parca.append(f'<path class="m-normal" d="{yol(M["normal"])}"/>')
     if M.get("egri"):
-        parca.append(f'<path class="m-model" d="{yol(M["egri"])}"/>')
+        eg = M["egri"]
+        if capa:                         # sabah tahmini yalnız şimdiye kadar; sonrası gidiş
+            n = len(eg) - 1
+            eg = [v if i * 24 / n <= M["t_capa"] + 1e-9 else None for i, v in enumerate(eg)]
+        parca.append(f'<path class="m-model" d="{yol(eg)}"/>')
+    if capa:
+        g = cift(M["gidis"])
+        parca.append('<path class="m-model m-gidis" d="' + " ".join(
+            f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(g)) + '"/>')
     if M.get("gercek"):
         parca.append(f'<path class="m-gercek" d="{yol(M["gercek"])}"/>')
         son = [(i, v) for i, v in enumerate(M["gercek"]) if v is not None and i / 4 >= a0]
@@ -1040,8 +1096,9 @@ def yirmi_html(K: dict) -> str:
     n = Y["gecer"]
     nok = "".join(f'<i class="{"gecti" if i < n else ""}"></i>' for i in range(20))
     return (f'<div class="yirmi" role="img" aria-label="Modelin 20 gününden {n} tanesini geçer">{nok}'
-            f'<span class="yirmi-et">{_e(bicim.tahmin(Y["gidis"]))}</span></div>'
-            f'<p class="not yirmi-not">Modelin 20 gününden {n}{_e(_iyelik_ek(n))} geçer</p>')
+            f'<span class="yirmi-et">şimdiki gidiş {_e(bicim.tahmin(Y["gidis"]))}</span></div>'
+            f'<p class="not yirmi-not">Noktalar modelin sabah gördüğü 20 olası gün · şimdiki gidiş '
+            f'{n}{_e(_iyelik_ek(n))} geçer</p>')
 
 
 def _iyelik_ek(n: int) -> str:
@@ -1116,7 +1173,7 @@ def skor_html(K: dict) -> str:
     if S["sen"] is not None:
         p.append(f'sen {_e(bicim.sure(S["sen"]))}')
     if S["model"] is not None:
-        p.append(f'model {_e(bicim.tahmin(S["model"]))}')
+        p.append(f'sabah tahmini {_e(bicim.tahmin(S["model"]))}')
     p.append(f'gerçek <b>{_e(bicim.sure(S["gercek"]))}</b>')
     hafta = (f'<p class="skor-hafta">Bu hafta: Model {S["hafta_model"]} – Sen {S["hafta_sen"]}</p>'
              if S["hafta_model"] + S["hafta_sen"] else "")
@@ -1157,7 +1214,7 @@ def anlat_html(K: dict) -> str:
              '<div class="anlat-serit">' + "".join(
                  f'<i style="left:{100 * (b["a"] - 6) / 18:.1f}%;width:{100 * (b["b"] - b["a"]) / 18:.1f}%"></i>'
                  for b in K["serit"]["bloklar"] if b["b"] > 6) + '</div>'),
-            ("Model vs Ben", (f'model {bicim.tahmin(S["model"])}' if S.get("model") else "model yok"),
+            ("Model vs Ben", (f'sabah tahmini {bicim.tahmin(S["model"])}' if S.get("model") else "model yok"),
              (f'gerçek {bicim.sure(S["gercek"])}' + (f' · sen {bicim.sure(S["sen"])}' if S.get("sen") is not None else ""))
              if S else "", model_svg(K["model"]) if K.get("model") else ""),
             ("En uzun an", bicim.sure(C["iyi"]["dk"]) if C.get("iyi") else "—",
@@ -1206,8 +1263,9 @@ def _model_sayfa(K: dict) -> str:
             f'<h2 id="sm-b">Model vs Ben</h2><p class="kart-cumle">{_e(M["cumle"])}</p>'
             f'<div class="model-cizim buyuk">{model_svg(M, 800, 260)}</div>'
             f'<div class="model-eksen">{"".join(f"<span>{h:02d}</span>" for h in range(6, 25, 3))}</div>'
-            f'<p class="not">Düz mavi: bugün gerçekleşen birikimli odak. Kesik: modelin beklediği gidiş '
-            f'({_e(M.get("ad") or "model")}). Açık mavi: modelin aralığı. Gri: normal gün. {_e(M["not"])}.</p>'
+            f'<p class="not">Düz mavi: bugün gerçekleşen birikimli odak. Kesik: sabah tahmininin '
+            f'beklediği yol ({_e(M.get("ad") or "model")}); şimdiden sonrası şimdiki gidiş (gerçek + modelin kalan '
+            f'beklentisi). Açık mavi: gidişin aralığı. Gri: normal gün. {_e(M["not"])}.</p>'
             f'<p><a class="bag" href="/ayrinti/bugun-model-vs-ben.html">Tam karşılaştırma</a></p></dialog>')
 
 
@@ -1225,7 +1283,7 @@ def sayfa(K: dict, nonce: str, etag: str = "") -> str:
            + f'<section class="dun" id="p-dun">{dun_html(K)}</section>'
            f'<footer class="alt-not"><details><summary>Nasıl okunur</summary><p>Büyük sayı bugünkü odak dakikası '
            f'(25 dk ve üstü bloklar). “Normal”, aynı gün tipinin ({_e(K["tip"])}) aynı saatteki orta yarısıdır '
-           f'(son 8 haftanın P25–P75’i). Gri bant normal, mavi dolgu sen, köşeli alan modelin gün sonu aralığı.</p>'
+           f'(son 8 haftanın P25–P75’i). Gri bant normal, mavi dolgu sen, köşeli alan şimdiki gidişle gün sonu aralığı (şu ana kadarki odak + modelin kalan beklentisi).</p>'
            f'</details>{alt_kontrol(K)}{"<span class=cip>Örnek veri</span>" if K["sentetik"] else ""}</footer>'
            f'{_dakika_sayfa(K)}{_model_sayfa(K)}{anlat_html(K)}</main>')
     return kabuk.sayfa(

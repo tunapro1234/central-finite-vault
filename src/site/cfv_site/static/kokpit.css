@@ -39,6 +39,7 @@ number-flow{font-variant-numeric:tabular-nums;--number-flow-char-height:1em}
 .et-gunsonu{color:var(--accent-ink);font-weight:500}
 .et-normal.kenar-sol{left:0;transform:none}.et-normal.kenar-sag{left:auto;right:0;transform:none}
 .et-son{right:0}
+.et-gunsonu.kenar-sag{left:auto;right:0;transform:none}
 .hero-sag{min-height:224px}
 .oneri-cumle{font-size:var(--t-h2);font-weight:500;line-height:1.3;margin-top:var(--s3)}
 .dakikalar{display:grid;grid-template-columns:repeat(20,1fr);gap:3px;margin-top:var(--s4)}
@@ -205,11 +206,11 @@ a.dugme{display:inline-flex;align-items:center;justify-content:center;text-decor
 .benzer .satir{display:flex;justify-content:space-between;gap:var(--s3);padding:var(--s2) 0}
 
 /* 20 nokta */
-.yirmi{display:flex;align-items:center;gap:4px;margin-top:var(--s3)}
+.yirmi{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:var(--s3)}
 .yirmi i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--line-2);flex:none;
   transition:background var(--d-gecis) var(--e-inout),border-color var(--d-gecis) var(--e-inout)}
 .yirmi i.gecti{background:var(--accent);border-color:var(--accent)}
-.yirmi-et{margin-left:var(--s2);font-size:var(--t-small);color:var(--text-2);white-space:nowrap}
+.yirmi-et{flex-basis:100%;margin-top:2px;font-size:var(--t-small);color:var(--text-2);white-space:nowrap}
 .yirmi-not{margin-top:var(--s1)}
 
 /* üç soru */

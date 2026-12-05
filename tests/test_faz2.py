@@ -432,3 +432,25 @@ def test_yarina_yarinin_takvimine_bakar(kdir, monkeypatch):
     monkeypatch.setattr(kokpit, "_ham_sentetik", takvimli)
     sonra = kokpit.topla(simdi, True)["yarina"]
     assert sonra and sonra["a"] >= once["b"] + .5                  # dolu saat önerilmez
+
+
+def test_gun_sonu_gercegin_altina_dusmez_ve_etiketler(kdir):
+    for g in range(1, 12):
+        for h in (9, 13, 17, 21):
+            K = kokpit.topla(an(h, 10, dt.date(2026, 12, g)), True)
+            gs = K["gun_sonu"]
+            if gs and K["odak"] is not None:
+                assert gs["lo"] >= K["odak"] and gs["nokta"] >= K["odak"], (g, h, gs, K["odak"])
+                if K.get("yirmi"):
+                    assert K["yirmi"]["gidis"] == gs["nokta"]            # 20 nokta ▲ = bullet "gidişle"
+                M = K["model"]
+                assert abs(M["gidis"][0][0] - K["t"]) < 1e-2 and M["gidis"][0][1] == K["odak"]
+    K = kokpit.topla(an(21, 10, dt.date(2026, 12, 7)), True)
+    h = N(kokpit.sayfa(K, "n"))
+    assert "Model gün sonu" not in h and "Şimdiki gidişle gün sonu" in h and "sabah tahmini" in h
+    assert "gidişle ≈" in h and "şimdiki gidiş ≈" in h and "model ≈" not in h
+    assert 'class="m-model m-gidis"' in h
+
+
+def test_son_blok_net_odak():
+    assert N(kokpit._bilgi([{"a": 9.0, "b": 9 + 40 / 60, "dk": 30}], None, None, 12.0, False)).endswith("· 30 dk odak")
