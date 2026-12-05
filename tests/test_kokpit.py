@@ -233,7 +233,7 @@ def test_hex_yalniz_tokens():
     hex_re = re.compile(r"#[0-9a-fA-F]{3,8}\b")
     dosyalar = [STATIC / n for n in ("temel.css", "kokpit.css", "hafta.css", "kokpit.js", "bicim.js", "style.css",
                                      "app.js", "saglik.css", "ozet.css", "plan.css", "plan.js")]
-    dosyalar += [KOK / "src" / "site" / "cfv_site" / n for n in ("kokpit.py", "kabuk.py", "hafta.py", "oneri.py", "yarin.py", "gunritmi.py", "pencere.py")]
+    dosyalar += [KOK / "src" / "site" / "cfv_site" / n for n in ("kokpit.py", "kabuk.py", "hafta.py", "oneri.py", "yarin.py", "gunritmi.py", "pencere.py", "rapor.py")]
     for p in dosyalar:
         if p.exists():
             bul = [m for m in hex_re.findall(p.read_text(encoding="utf-8")) if not m.startswith(("#b-", "#e"))]

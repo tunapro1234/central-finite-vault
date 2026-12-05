@@ -53,6 +53,7 @@ STATIC_ACIK = {"tokens.css", "temel.css", "favicon.svg", "font/hanken-grotesk-la
                "font/hanken-grotesk-latin-ext.woff2"}
 GUN_YOL = re.compile(r"^/gun/(\d{4}-\d{2}-\d{2})$")
 PLAN_YOL = re.compile(r"^/plan/(\d{4}-\d{2}-\d{2})$")
+HAFTA_YOL = re.compile(r"^/hafta/(\d{4}-W\d{2})$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
 _thumb_sem = threading.Semaphore(2)  # /mnt/depo1 SMR: aynı anda en çok 2 dönüştürme
@@ -308,8 +309,8 @@ def make_handler(app: App):
             gm = GUN_YOL.match(path)
             if (path == "/" and q.get("eski") != "1") or gm or path in ("/api/kokpit", "/api/simdi"):
                 return self.kokpit(path, q, gm)
-            if path in ("/hafta", "/kesif"):
-                return self.kabuk_sayfa(path)
+            if path in ("/hafta", "/kesif") or HAFTA_YOL.match(path):
+                return self.kabuk_sayfa(path, q)
             if path == "/" or path.startswith("/api/ozet"):
                 sent = s.require_synthetic
                 if not sent and not app.gercek_acik():
@@ -453,7 +454,8 @@ def make_handler(app: App):
             return self.send(200, yarin.sayfa(g, sent, app.store, nonce, simdi.date()).encode(),
                              "text/html; charset=utf-8", cache="private, no-store", csp=csp_kokpit(nonce))
 
-        def kabuk_sayfa(self, path: str):
+        def kabuk_sayfa(self, path: str, q: dict | None = None):
+            q = q or {}
             from cfv_site import hafta
             s = app.store
             sent = s.require_synthetic
@@ -462,8 +464,16 @@ def make_handler(app: App):
                                  cache="private, no-store", csp=CSP_KABUK)
             if not sent and not app.gercek_acik():
                 raise NotSynthetic("şifre yok")
-            ctx = onbellek(("ctx", sent), 60, lambda: ozet.topla(sentetik=sent))
-            return self.send(200, hafta.sayfa(ctx).encode(), "text/html; charset=utf-8", cache="private, no-store",
+            hm = HAFTA_YOL.match(path)
+            et = hm.group(1) if hm else None
+            simdi = simdi_al()
+            try:
+                W = onbellek(("hafta", sent, et, simdi.date()), 300,
+                             lambda: hafta.topla(simdi, sent, store=None if sent else s, hafta=et))
+            except ValueError:
+                return self.redirect("/hafta")
+            return self.send(200, hafta.sayfa(W, hareketsiz=q.get("hareket") == "0").encode(),
+                             "text/html; charset=utf-8", cache="private, no-store",
                              csp=CSP_KABUK)
 
         def authed_post(self, path: str, d: dict):
@@ -494,7 +504,7 @@ def make_handler(app: App):
                     if path == "/api/sessiz":
                         d = {"tur": "sessiz", "dk": d.get("dk", 60)}
                     r = kokpit.eylem(d, simdi, sent, store=s)
-                onbellek_sil(("kokpit", "canli", "simdi"))
+                onbellek_sil(("kokpit", "canli", "simdi", "hafta"))
                 return self.json(r)
             return self.json({"error": "yok"}, 404)
 
