@@ -495,6 +495,42 @@ def test_takvim_tum_gun_baskasinin_musait_sayilmaz(tmp_path, monkeypatch):
     assert w and w[0]["a"] < 10
 
 
+def test_takvim_payload_alanlari_once_events_json_okunmaz(tmp_path, monkeypatch):
+    """cfv-calendar ingest'i access_role/transparency/event_type yazınca ham events.json hiç açılmaz; payload karar verir."""
+    import json as _j
+    import sqlite3 as _sq
+    from contextlib import contextmanager
+    monkeypatch.setenv("CFV_DATA", str(tmp_path))                     # events.json yok: okunursa da boş meta
+    okundu = []
+    monkeypatch.setattr(kokpit, "takvim_meta", lambda *a, **k: okundu.append(1) or (frozenset(), frozenset()))
+    db = _sq.connect(":memory:")
+    db.execute("CREATE TABLE event (kind, local_date, title, start_utc, end_utc, external_id, payload)")
+    g = "2026-12-06"
+    def ekle(a, b, cal, eid, rol="owner", sef="opaque", tip="default"):
+        db.execute("INSERT INTO event VALUES ('calendar', ?, 'X', ?, ?, ?, ?)",
+                   (g, a, b, f"{cal}/{eid}", _j.dumps({"calendar": cal, "all_day": False, "access_role": rol,
+                                                       "transparency": sef, "event_type": tip})))
+    ekle("2026-12-06T03:00:00Z", "2026-12-06T03:30:00Z", "ben@ornek", "sayilir")
+    ekle("2026-12-06T05:30:00Z", "2026-12-06T15:00:00Z", "arkadas@ornek", "uzun", rol="reader")
+    ekle("2026-12-06T16:00:00Z", "2026-12-06T17:00:00Z", "ben@ornek", "acik", sef="transparent")
+    ekle("2026-12-06T18:00:00Z", "2026-12-06T19:00:00Z", "ben@ornek", "dogum", tip="birthday")
+
+    class S:
+        @contextmanager
+        def conn(self):
+            yield db
+    neden = []
+    E = kokpit.takvim_bugun(S(), dt.date(2026, 12, 6), neden)
+    assert [(e["a"], e["b"]) for e in E] == [(6.0, 6.5)]
+    assert sorted(n for *_, n in neden) == ["baskasinin", "hatirlatici", "musait"]
+    assert okundu == []
+    # payload'da alan yoksa (eski ingest) yine events.json'a düşülür
+    db.execute("INSERT INTO event VALUES ('calendar', ?, 'X', '2026-12-06T10:00:00Z', '2026-12-06T10:30:00Z', "
+               "'ben@ornek/eski', ?)", (g, _j.dumps({"calendar": "ben@ornek", "all_day": False})))
+    kokpit.takvim_bugun(S(), dt.date(2026, 12, 6), [])
+    assert okundu == [1]
+
+
 # ------------------------------------------------------------------------------------------- Faz 2.5: sadelik
 def _ilk_katman(h: str) -> str:
     """Alttan sayfalar (dialog) ikinci katman: ilk ekranda görünen = <main> eksi dialoglar."""

@@ -625,15 +625,24 @@ def takvim_meta(yol: Path | None = None) -> tuple[frozenset, frozenset]:
 
 
 def takvim_sayilmaz(ext: str | None, payload: dict, meta: tuple[frozenset, frozenset], sure_sa: float) -> str | None:
-    """Etkinlik meşgul saymazsa nedeni (tum_gun / baskasinin / musait / hatirlatici), sayarsa None."""
+    """Etkinlik meşgul saymazsa nedeni (tum_gun / baskasinin / musait / hatirlatici), sayarsa None.
+
+    Önce cfv.sqlite payload'ı (cfv-calendar, 5 Ara: access_role, transparency, event_type). Alanlar yoksa (eski ingest)
+    ham events.json'dan gelen meta'ya düşer."""
     okur, acik = meta
     cal, _, eid = (ext or "").partition("/")
     cal = payload.get("calendar") or cal
     if payload.get("all_day") or sure_sa >= 20:
         return "tum_gun"
-    if cal in okur:
+    if "access_role" in payload:
+        if payload["access_role"] in ("reader", "freeBusyReader"):
+            return "baskasinin"
+    elif cal in okur:
         return "baskasinin"
-    if (cal, eid) in acik or (cal, _ORNEK_SON.sub("", eid)) in acik:
+    if "transparency" in payload:
+        if payload["transparency"] == "transparent":
+            return "musait"
+    elif (cal, eid) in acik or (cal, _ORNEK_SON.sub("", eid)) in acik:
         return "musait"
     if payload.get("event_type") in ("workingLocation", "birthday", "task"):
         return "hatirlatici"
@@ -654,8 +663,8 @@ def takvim_bugun(store, gun: dt.date, neden: list | None = None) -> list[dict]:
                              "AND local_date=? AND end_utc IS NOT NULL", (gun.isoformat(),)).fetchall()
     except Exception:  # noqa: BLE001  takvim yoksa sayfa yine açılır
         return []
-    meta = takvim_meta() if rows else (frozenset(), frozenset())
     d0 = dt.datetime.combine(gun, dt.time(), DEFAULT_TZ)
+    meta = None                          # events.json yalnız payload'da rol/işaret alanı olmayan satır varsa okunur
     for title, s, e, ext, pl in rows:
         try:
             a = (dt.datetime.fromisoformat(s.replace("Z", "+00:00")) - d0).total_seconds() / 3600
@@ -670,7 +679,9 @@ def takvim_bugun(store, gun: dt.date, neden: list | None = None) -> list[dict]:
             P = {}
         if not isinstance(P, dict):
             P = {}
-        n = takvim_sayilmaz(ext, P, meta, b - a)
+        if meta is None and not ("access_role" in P and "transparency" in P):
+            meta = takvim_meta()
+        n = takvim_sayilmaz(ext, P, meta or (frozenset(), frozenset()), b - a)
         if n:
             if neden is not None:
                 neden.append((round(a, 2), round(b, 2), n))
