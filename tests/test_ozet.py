@@ -208,9 +208,20 @@ def test_baslik_hedef_toplam_tum_durumlar():
     sayilar = [int(n) for n in re.findall(r"(\d+)'", b.split("hedefin", 1)[1])]
     assert sum(sayilar) == len(hd), b
     assert sum(n for _, n in ozet.hedef_sayimi(hd)) == len(hd)
-    assert "geride" not in b and "için veri yok" in b and "sınırı aştı" in b, b
+    assert "geride" not in b and "için veri yok" in b and "tavanı aştı" in b, b
     assert ozet.baslik_hedef([{"durum": "veri yok"}] * 3) == "Bu hafta hedefler için veri yok."
     assert ozet.baslik_hedef([]) == "Hedef dosyası yok."
+
+
+def test_tavanli_hedefte_tabanda_denmez():
+    """cfv-main 5 Ara: tavanlı (azalt / sınır) hedefte aşım "tavanı aştı" ve uyarı sınıfı; "tabanda" yalnız artır'da."""
+    assert ozet.durum_ad("geride", "azalt") == "tavanı aştı" and ozet.durum_sinif("geride", "azalt") == "asti"
+    assert ozet.durum_ad("sınır aşıldı", "sinir") == "tavanı aştı"
+    assert ozet.durum_ad("geride", "artir") == "tabanda" and ozet.durum_sinif("geride", "artir") == "kotu"
+    hd = [{"durum": "geride", "yon": "azalt"}, {"durum": "geride", "yon": "artir"}, {"durum": "hedefte", "yon": "azalt"}]
+    b = ozet.baslik_hedef(hd)
+    assert "1'i tavanı aştı" in b and "1'i tabanda" in b, b
+    assert "tabanda" not in ozet.baslik_hedef([{"durum": "geride", "yon": "azalt"}])
 
 
 def test_gun_sayisi_ondaliksiz():

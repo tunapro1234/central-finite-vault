@@ -316,7 +316,7 @@ def veri(ctx: dict, canli_d: dict, harita_d: dict) -> dict:
                        "c": kume.get(g.isoformat()), "k": Z.get(g.isoformat())})
     hd = [{"ad": x["ad"], "deger": x["deger"], "taban": x["taban"], "hedef": x["hedef"], "metin": x["metin"],
            "hedef_metin": x["hedef_metin"], "taban_metin": ozet.bicim(x.get("olcu", ""), x["taban"]),
-           "durum": ozet.durum_ad(x["durum"]), "sinif": ozet.DURUM_SINIF.get(x["durum"], "yok"), "aralik": x.get("aralik")}
+           "durum": ozet.durum_ad(x["durum"], x.get("yon")), "sinif": ozet.durum_sinif(x["durum"], x.get("yon")), "aralik": x.get("aralik")}
           for x in ctx["hedefler"]]
     return {
         "sentetik": ctx["sentetik"], "bugun": bugun.isoformat(), "normal": None if normal is None else round(normal, 1),

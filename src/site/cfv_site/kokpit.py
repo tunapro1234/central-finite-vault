@@ -113,7 +113,9 @@ def kiyas(odak: float | None, b: dict | None, durum: str) -> tuple[str, float | 
         return ("Bu gün tipi için henüz yeterli geçmiş yok", None)
     if b["hi"] < 5:
         return ("Bu saatte normalde henüz odak olmaz" + (" · az örnek" if b.get("az_ornek") else ""), None)
-    s = f"bu saatte normal {bicim.aralik(b['lo'], b['hi'])}"
+    # alt sınır sıfıra yuvarlanıyorsa "0 dk – 10 dk" değil "en çok 10 dk" (sabah "0 dk" çıkmaz, PLAN Faz 1)
+    s = (f"bu saatte normal en çok {bicim.sure(b['hi'])}" if b["lo"] < 5
+         else f"bu saatte normal {bicim.aralik(b['lo'], b['hi'])}")
     f = None
     if odak is not None:
         if odak > b["hi"]:
@@ -909,16 +911,16 @@ def _gecmis_gun_ham(gun: dt.date, gecmis: list[dict], simdi: dt.datetime, store)
 
 # ------------------------------------------------------------------------------------------- sentetik
 def _gecmis_sentetik(gun: dt.date) -> list[dict]:
-    from cfv_site.ozet_veri import _profil_sentetik
-    F = _profil_sentetik()
+    """Geçmiş günler (sentetik): eğri ve toplam o günün KENDİ bloklarından (ozet_veri._gun_sentetik; /gun sayfasıyla
+    aynı). Eskiden tek profil × toplamdı: Hafta'nın 7 gün şeritleri birebir aynı desende çıkıyordu (cfv-main, 5 Ara)."""
+    from cfv_site.ozet_veri import _gun_sentetik
     out = []
     for k in range(1, BAND_HAFTA * 7 + 1):
         g = gun - dt.timedelta(days=k)
-        rng = random.Random(g.toordinal() * 13 + 5)
         tip = "hafta sonu" if g.weekday() >= 5 else ("okul günü" if g.weekday() in (1, 3) else "ev hafta içi")
-        top = {"okul günü": 120, "ev hafta içi": 220, "hafta sonu": 170}[tip] * rng.uniform(.6, 1.4)
-        egri = [round(top * F[min(h * 4, 96)], 1) for h in range(25)]
-        out.append({"gun": g.isoformat(), "tip": tip, "egri": egri, "odak": round(top, 1)})
+        bl = _bloklar(_gun_sentetik(g)["bloklar"])
+        egri = egri_bloklardan(bl)
+        out.append({"gun": g.isoformat(), "tip": tip, "egri": egri, "odak": egri[-1]})
     return sorted(out, key=lambda x: x["gun"])
 
 
@@ -1261,8 +1263,9 @@ def _t_satir(ad: str, alt: str, cizim: str, deger: str, aciklama: str, href: str
     return f'<a class="t-satir{sinif}" href="{_e(href)}">{ic}</a>'
 
 
-def _mini_gun(saatlik: list[float]) -> str:
-    mx = max(saatlik[6:] + [1])
+def _mini_gun(saatlik: list[float], mx: float | None = None) -> str:
+    """06–24 saatlik odak çubukları. mx verilirse ortak ölçek (Hafta'nın 7 günü birbiriyle kıyaslanır)."""
+    mx = mx or max(saatlik[6:] + [1])
     return '<span class="m-gun">' + "".join(f'<i style="--h:{v / mx:.2f}"></i>' for v in saatlik[6:]) + '</span>'
 
 

@@ -98,6 +98,24 @@ def test_yedi_gun_tablosu(kdir):
     assert [x["tur"] for x in W["gunler"]] == ["gecti"] * 3 + ["bugun"] + ["gelecek"] * 3
 
 
+def test_yedi_gun_seridi_gunun_kendi_bloklarindan(kdir):
+    """cfv-main 5 Ara: mini şerit o günün kendi bloklarından; saatlik toplam = satırdaki odak, günler farklı desen,
+    ortak ölçek (en yoğun saat tam boy). Sentetikte de, /gun sayfasıyla aynı bloklar."""
+    from cfv_site import kokpit, ozet_veri
+    W = hafta.topla(PER, True, hafta="2026-W49")
+    G = [x for x in W["gunler"] if x["saatlik"]]
+    assert len(G) == 7
+    for x in G:
+        assert abs(sum(x["saatlik"]) - x["odak"]) <= 2, x["g"]                  # şerit toplamı = gösterilen toplam
+        assert abs(ozet_veri._gun_sentetik(dt.date.fromisoformat(x["g"]))["odak"] - x["odak"]) <= 2   # /gun ile aynı
+    desen = [tuple(round(v / max(x["saatlik"]), 2) for v in x["saatlik"]) for x in G]
+    assert len(set(desen)) == len(desen)                                        # hiçbir iki gün aynı desende değil
+    mx = hafta.gun_olcek(W["gunler"])
+    h = [float(v) for v in re.findall(r"--h:([\d.]+)", hafta.gun_satir(G[0], mx))]
+    assert max(h) <= 1 and max(max(x["saatlik"][6:]) for x in G) == mx
+    assert kokpit._mini_gun(G[0]["saatlik"], mx).count("<i ") == 18
+
+
 def test_hafta_gezinme(kdir):
     W = hafta.topla(PER, True)
     assert W["onceki"] == "/hafta/2026-W49" and W["sonraki"] is None and W["acik"]

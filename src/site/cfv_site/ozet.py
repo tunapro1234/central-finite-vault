@@ -48,8 +48,10 @@ DURUM_SINIF = {"hedefte": "iyi", "sınırda": "iyi", "ilerliyor": "orta", "gerid
 # hakem.hedef_durumu'nun durum adları → ekranda görünen ad (PLAN ilke 7: "geride" denmez)
 DURUM_AD = {"geride": "tabanda", "sınırda": "sınır içinde"}
 # başlık sayımı: (görünen ad, hangi durumlar) — sıralı; listede olmayan durum kendi adıyla sona eklenir
+# "tabanda" yalnız alt sınırlı (artır) hedefte; tavanlı hedefte (azalt / sınır) aşım "tavanı aştı" (cfv-main, 5 Ara)
 DURUM_GRUP = (("hedefte", ("hedefte", "sınırda")), ("ilerliyor", ("ilerliyor",)), ("tabanda", ("geride",)),
-              ("sınırı aştı", ("sınır aşıldı",)))
+              ("tavanı aştı", ("sınır aşıldı",)))
+TAVANLI = ("azalt", "sinir")
 
 
 def _e(s) -> str:
@@ -63,8 +65,17 @@ def sa_dk(dk: float) -> str:
     return f"{dk // 60} sa {dk % 60:02d} dk" if dk % 60 else f"{dk // 60} sa"
 
 
-def durum_ad(durum: str) -> str:
-    return DURUM_AD.get(durum, durum)
+def tavan_asti(durum: str, yon: str | None = None) -> bool:
+    return durum == "sınır aşıldı" or (durum == "geride" and yon in TAVANLI)
+
+
+def durum_ad(durum: str, yon: str | None = None) -> str:
+    return "tavanı aştı" if tavan_asti(durum, yon) else DURUM_AD.get(durum, durum)
+
+
+def durum_sinif(durum: str, yon: str | None = None) -> str:
+    """Ekran sınıfı; tavan aşımı uyarı renginde ("asti")."""
+    return "asti" if tavan_asti(durum, yon) else DURUM_SINIF.get(durum, "yok")
 
 
 def bicim(olcu: str, v) -> str:
@@ -281,7 +292,7 @@ def hedef_sayimi(hd: list[dict]) -> list[tuple[str, int]]:
     grup = {d: ad for ad, ds in DURUM_GRUP for d in ds}
     say: dict[str, int] = {}
     for x in hd:
-        ad = grup.get(x["durum"]) or durum_ad(x["durum"])
+        ad = "tavanı aştı" if tavan_asti(x["durum"], x.get("yon")) else grup.get(x["durum"]) or durum_ad(x["durum"])
         say[ad] = say.get(ad, 0) + 1
     sira = [ad for ad, _ in DURUM_GRUP] + sorted(k for k in say if k not in {a for a, _ in DURUM_GRUP} and k != "veri yok")
     return [(ad, say[ad]) for ad in sira + ["veri yok"] if say.get(ad)]
@@ -421,8 +432,8 @@ def svg_hedefler(hd: list[dict], W: int, cls: str) -> str:
         def X(v):
             return x0 + (v / vmax) * (x1 - x0)
 
-        sinif = DURUM_SINIF.get(x["durum"], "yok")
-        dad = durum_ad(x["durum"])
+        sinif = durum_sinif(x["durum"], x.get("yon"))
+        dad = durum_ad(x["durum"], x.get("yon"))
         ty = y0 + 13 if dar else yb + 4
         o.append(f'<text class="h-ad" x="0" y="{ty:.1f}">{_e(x["ad"])}</text>')
         if x.get("aralik"):

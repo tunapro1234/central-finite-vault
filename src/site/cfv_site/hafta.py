@@ -468,8 +468,9 @@ def hedef_satir(x: dict) -> str:
            else '<span class="m-bullet"></span>')
     cizim = f'<span class="m-cift">{bul}{kivilcim(x["seri"], x["hedef"])}</span>'
     ad = re.sub(r"\s*\((sınır)\)", "", x["ad"])
-    s = kokpit._t_satir(ad, alt, cizim, _deger(x), ozet.durum_ad(x["durum"]))
-    nok = f'<i class="nokta d-{DURUM_SINIF.get(x["durum"], "yok")}" aria-hidden="true"></i>'
+    asti = ozet.tavan_asti(x["durum"], x["yon"])
+    s = kokpit._t_satir(ad, alt, cizim, _deger(x), ozet.durum_ad(x["durum"], x["yon"]), sinif=" t-asti" if asti else "")
+    nok = f'<i class="nokta d-{"asti" if asti else DURUM_SINIF.get(x["durum"], "yok")}" aria-hidden="true"></i>'
     return s.replace('<span class="t-ad">', f'<span class="t-ad">{nok}', 1)
 
 
@@ -483,12 +484,17 @@ def deney_satir(D: dict) -> str:
     return kokpit._t_satir(D["ad"], f"deney · {D['aralik']}", cizim, _e(deger), D["sonuc"], sinif=" t-deney")
 
 
-def gun_satir(x: dict) -> str:
+def gun_olcek(gunler: list[dict]) -> float:
+    """7 gün şeritlerinin ortak ölçeği: haftanın en yoğun saati (06–24)."""
+    return max([v for x in gunler if x["saatlik"] for v in x["saatlik"][6:]] + [1.0])
+
+
+def gun_satir(x: dict, mx: float | None = None) -> str:
     from cfv_site import kokpit
     alt = x["tarih"] + (" · okul" if x["tip"] == "okul günü" else "")
     if x["tur"] == "bugun":
         alt = "bugün"
-    cizim = kokpit._mini_gun(x["saatlik"]) if x["saatlik"] else '<span class="m-gun m-bos"></span>'
+    cizim = kokpit._mini_gun(x["saatlik"], mx) if x["saatlik"] else '<span class="m-gun m-bos"></span>'
     deger = _e(bicim.sure(x["odak"])) if x["odak"] is not None else "—"
     href = None if x["tur"] == "gelecek" else "/" if x["tur"] == "bugun" else f"/gun/{x['g']}"
     return kokpit._t_satir(x["ad"], alt, cizim, deger, x["kelime"], href=href,
@@ -527,7 +533,7 @@ def sayfa(W: dict) -> str:
               + ('<p class="t-duzenle"><a href="/ayarlar#hafta_hedef">hedefleri düzenle</a></p>' if hd and W["acik"] else "")
               + '</section>')
     gun_ = (f'<section class="tablo h-gun"><p class="etiket">7 gün · toplam {_e(bicim.sure(W["odak_top"]))} odak</p>'
-            + "".join(gun_satir(x) for x in W["gunler"]) + '</section>')
+            + "".join(gun_satir(x, gun_olcek(W["gunler"])) for x in W["gunler"]) + '</section>')
     govde = (f'<main class="sutun hafta"><div class="h-bas"><p class="h-ust">Hafta {W["no"]} · {_e(W["aralik"])}'
              f' · {_e(W["gun_metin"])}</p>{nav}</div><h1 class="h-baslik">{_e(W["baslik"])}</h1>'
              f'{hedef_}{gun_}</main>')

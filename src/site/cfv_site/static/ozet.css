@@ -60,6 +60,7 @@ rect:hover, circle:hover { opacity: .8; }
 .h-yol.iyi { stroke: var(--iyi); } .h-yol.orta { stroke: var(--orta); } .h-yol.kotu { stroke: var(--kotu); }
 .h-nokta { stroke: var(--bg); stroke-width: 2; }
 .h-nokta.iyi { fill: var(--iyi); } .h-nokta.orta { fill: var(--orta); } .h-nokta.kotu { fill: var(--kotu); }
+.h-yol.asti { stroke: var(--warn); } .h-nokta.asti { fill: var(--warn); } .ipucu .ip-asti { color: var(--warn); }
 .h-nokta.yok { fill: var(--line-2); }
 .h-deger { font-weight: 600; font-variant-numeric: tabular-nums; }
 .grafik text.h-aralik { font-size: 11px; fill: var(--muted); }

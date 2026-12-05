@@ -79,6 +79,23 @@ def olcek_dk(lo, hi, toplam: int) -> int:
 
 
 # ------------------------------------------------------------------------------------------- veri
+def sigdir(oneriler: list[dict], hi: float | None) -> list[dict]:
+    """Öneri gerçekçi aralığın üstüne çıkmasın: toplam > hi iken kısalabilen en düşük skorlu blok 15 dk kısalır; hiçbiri
+    en kısa sürenin altına inmeden kısalamıyorsa en zayıfı atılır. Kayıtlı plana dokunulmaz; yalnız ilk öneri."""
+    if not hi:
+        return oneriler
+    out = [dict(o) for o in oneriler]
+    while out and sum((o["b"] - o["a"]) * 60 for o in out) > hi + 1e-6:
+        kisalir = [x for x in out if x["b"] - x["a"] - 0.25 >= pencere.EN_KISA - 1e-9]
+        if kisalir:                       # önce kısalt (blok sayısı kalsın), hiçbiri kısalamıyorsa en zayıfı at
+            o = min(kisalir, key=lambda x: (x.get("skor", 0), -x["a"]))
+            o["b"] = round(o["b"] - 0.25, 2)
+            o["dk"] = int(round((o["b"] - o["a"]) * 60))
+        else:
+            out.remove(min(out, key=lambda x: (x.get("skor", 0), -x["a"])))
+    return out
+
+
 def veri(g, sentetik: bool, store, bugun, simdi: dt.datetime | None = None) -> dict:
     g, bugun = _tarih(g), _tarih(bugun)
     simdi = simdi or dt.datetime.now(DEFAULT_TZ)
@@ -104,7 +121,7 @@ def veri(g, sentetik: bool, store, bugun, simdi: dt.datetime | None = None) -> d
     kayitli = kayit.plan(g, sentetik)
     if kayitli is None:
         pay = pencere.saat_payi(gecmis, g, tip) if gecmis else None
-        oneriler = pencere.oner(t, etk, pay, tip, en_cok=3)
+        oneriler = sigdir(pencere.oner(t, etk, pay, tip, en_cok=3), hi)
         bloklar = [{"id": f"o{i + 1}", "a": p["a"], "b": p["b"], "kat": kat0} for i, p in enumerate(oneriler)]
     else:
         bloklar = [dict(b) for b in kayitli]

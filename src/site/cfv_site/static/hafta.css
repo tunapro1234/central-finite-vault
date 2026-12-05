@@ -16,6 +16,8 @@
 .d-orta{background:var(--accent-band);border-color:var(--accent)}
 .d-kotu{background:transparent;border-color:var(--text-2)}
 .d-yok{border-style:dashed}
+.d-asti{background:var(--warn);border-color:var(--warn)}   /* tavanlı hedefte aşım: uyarı */
+.t-asti .t-ac{color:var(--warn)}
 
 /* bullet + 12 hafta kıvılcımı yan yana */
 .m-cift{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:14px;align-items:center}
