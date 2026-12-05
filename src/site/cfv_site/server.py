@@ -371,6 +371,11 @@ def make_handler(app: App):
                 from cfv_site import seritler
                 st = q.get("step") if q.get("step") in ("day", "week", "month") else "day"
                 return self.json(seritler.lanes(s, *self.range(q), st, s.require_synthetic))
+            if path == "/api/iz":          # iz şeridi: tek kişi/grup × kova sayısı (iğnelenen şerit)
+                from cfv_site import seritler
+                st = q.get("step") if q.get("step") in ("day", "week", "month") else "day"
+                r = seritler.iz(s, q.get("tur", ""), q.get("id", "")[:20], *self.range(q), st)
+                return self.json(r) if r else self.json({"error": "yok"}, 404)
             if path == "/api/saat":        # saat düzeyi (≤ 4 gün): şerit × dakika blokları
                 from cfv_site import saat
                 return self.json(saat.saat(s, *self.range(q), s.require_synthetic))

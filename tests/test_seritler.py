@@ -65,3 +65,28 @@ def test_gercek_okuyucu_yalniz_sayi(tmp_path, monkeypatch):
     G = seritler.gunluk_gercek()
     assert G["2026-11-02"] == {"odak": 180, "video": 42, "yer": "okul"}
     assert G["2026-11-04"] == {"yer": "disari"} and "2026-11-03" not in G
+
+
+@pytest.mark.parametrize("step", ["day", "week"])
+def test_iz_kisi_ve_grup(store, step):
+    m = store.meta()
+    M = store.model()
+    cid = max((c for c in M.pday if c not in M.dugumsuz), key=lambda c: sum(n for *_, n in M.pday[c]))
+    r = seritler.iz(store, "kisi", str(cid), m["first"], m["last"], step)
+    assert r["ad"] == M.name[cid] and r["step"] == step
+    assert sum(b["n"] for b in r["buckets"]) == sum(n for *_, n in M.pday[cid])
+    assert all(set(b) <= {"d", "n", "mesaj", "foto", "diger"} for b in r["buckets"])
+    assert all(b["n"] == b.get("mesaj", 0) + b.get("foto", 0) + b.get("diger", 0) for b in r["buckets"])
+    jid = max(M.chat_day, key=lambda j: sum(n for _, n in M.chat_day[j]))
+    g = seritler.iz(store, "grup", seritler.grup_kimligi(jid), m["first"], m["last"], step)
+    assert g["ad"] == M.chat_name[jid] and sum(b["n"] for b in g["buckets"]) == sum(n for _, n in M.chat_day[jid])
+    assert jid not in str(g)                                              # jid dışarı çıkmaz
+
+
+def test_iz_bilinmeyen_ve_dugumsuz(store):
+    M = store.model()
+    assert seritler.iz(store, "kisi", "999999", "2020-01-01", "2030-01-01", "day") is None
+    assert seritler.iz(store, "grup", "deadbeef0000", "2020-01-01", "2030-01-01", "day") is None
+    assert seritler.iz(store, "baska", "1", "2020-01-01", "2030-01-01", "day") is None
+    for c in M.dugumsuz:
+        assert seritler.iz(store, "kisi", str(c), "2020-01-01", "2030-01-01", "day") is None

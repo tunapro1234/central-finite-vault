@@ -399,7 +399,7 @@ class Store:
                 tmean = sum(dt.date.fromisoformat(d).toordinal() * k for d, k in sel) / n
                 chats.append((n, jid, tmean))
         for n, jid, tmean in sorted(chats, reverse=True)[:MAX["chat"]]:
-            nid = "g:" + hashlib.sha1(jid.encode()).hexdigest()[:12]
+            nid = "g:" + hashlib.sha1(jid.encode()).hexdigest()[:12]      # = seritler.grup_kimligi
             nodes.append({"id": nid, "type": "chat", "label": m.chat_name.get(jid) or "grup", "w": n,
                           "t": dt.date.fromordinal(round(tmean)).isoformat(), "n": n})
             for cid, k in m.chat_members[jid].items():

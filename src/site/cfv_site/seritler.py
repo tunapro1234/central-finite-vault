@@ -144,3 +144,48 @@ def kaynaklar(store, gun: dict) -> dict[str, str | None]:
     for k in ("odak", "video", "yer"):
         ilk[k] = min((g for g, v in gun.items() if v.get(k) is not None), default=None)
     return ilk
+
+
+# ------------------------------------------------------------------ iz şeridi (iğnelenen kişi / grup)
+IZ_TUR = {"whatsapp": "mesaj", "photo": "foto", "video": "foto"}      # gerisi "diger" (takvim, e-posta, not…)
+
+
+def grup_kimligi(jid: str) -> str:
+    """Grup düğümünün kimliği (g:<bu>): jid dışarı çıkmaz."""
+    import hashlib
+    return hashlib.sha1(jid.encode()).hexdigest()[:12]
+
+
+def iz(store, tur: str, kimlik: str, d0: str, d1: str, step: str) -> dict | None:
+    """Tek kişinin ya da grubun kova × sayı izi. Yalnız ad + sayı; düğüm olmayan kişi (Tuna, adı çözülmemiş) ve
+    gizli (sağlık) kayıtlar yok. Bilinmeyen kimlik → None."""
+    from bisect import bisect_left, bisect_right
+    from cfv_site.data import bucket_of
+    m = store.model()
+    out: dict[str, dict] = {}
+    if tur == "kisi":
+        if not kimlik.isdigit() or int(kimlik) not in m.members or int(kimlik) in m.dugumsuz:
+            return None
+        cid = int(kimlik)
+        ad = m.name.get(cid) or "kişi"
+        for day, kind, n in m.person_rows(cid, d0, d1):
+            b = bucket_of(day, step)
+            x = out.setdefault(b, {"d": b, "n": 0})
+            x["n"] += n
+            k = IZ_TUR.get(kind, "diger")
+            x[k] = x.get(k, 0) + n
+    elif tur == "grup":
+        jid = next((j for j in m.chat_day if grup_kimligi(j) == kimlik), None)
+        if jid is None:
+            return None
+        ad = m.chat_name.get(jid) or "grup"
+        rows = m.chat_day[jid]
+        days = [d for d, _ in rows]
+        for day, n in rows[bisect_left(days, d0):bisect_right(days, d1)]:
+            b = bucket_of(day, step)
+            x = out.setdefault(b, {"d": b, "n": 0, "mesaj": 0})
+            x["n"] += n
+            x["mesaj"] += n
+    else:
+        return None
+    return {"tur": tur, "id": kimlik, "ad": ad, "step": step, "buckets": [out[k] for k in sorted(out)]}

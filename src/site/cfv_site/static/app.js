@@ -54,6 +54,7 @@ const S = {
   nodes: new Map(), links: [], lanes: { step: 'day', kaynak: {}, buckets: [] },
   hidden: new Set(), hover: null, selected: null, seq: 0, colors: {}, thumbs: new Map(),
   saat: null, saatKey: '', zincir: null, zincirSabit: null,   // saat düzeyi olayları; üzerindeki / sabitlenen zincir
+  pins: [], pinIds: new Set(), izVeri: new Map(), izLab: [],    // iz şeritleri: iğnelenen kişi/grup (en çok 3)
 };
 const cv = $('#cv'), ctx = cv.getContext('2d');
 const axisY = () => Math.round(S.H * 0.5);
@@ -62,10 +63,11 @@ const tOf = x => S.t0 + x / S.W * (S.t1 - S.t0);
 const bandGap = () => Math.max(46, S.H * 0.13);
 // şerit geometrisi (tek yerde): eksen · 6 şerit · tarih etiketleri
 const saatModu = () => (S.t1 - S.t0) / DAY <= SAAT_GUN;
-function laneGeo() {
-  const m = S.W < 600, hr = saatModu(), h = hr ? (m ? 12 : 14) : (m ? 7 : 8), gap = hr ? 3 : 2, top = axisY() + 6;
+function laneGeo() {  // izTop: iz şeritleri (eksenin hemen altı) · top: nabız şeritleri
+  const m = S.W < 600, hr = saatModu(), h = hr ? (m ? 12 : 14) : (m ? 7 : 8), gap = hr ? 3 : 2, izTop = axisY() + 6;
+  const np = S.pins.length, top = izTop + np * (h + gap) + (np ? 4 : 0);
   const bottom = top + LANES.length * (h + gap) - gap;
-  return { h, gap, top, bottom, tickY: bottom + 8 };
+  return { h, gap, izTop, top, bottom, tickY: bottom + 8 };
 }
 function bucketStep() {  // kova genişliği ≥ 2,5 px olacak en ince adım (saat düzeyinde gün: "kayıt yok" ve kart için)
   if (saatModu()) return 'day';
@@ -136,13 +138,19 @@ async function fetchWindow() {
   const span = S.t1 - S.t0, seq = ++S.seq;
   const d0 = toD(S.t0 - span * 0.12), d1 = toD(S.t1 + span * 0.12);
   const hr = saatModu(), s0 = toD(S.t0 - DAY * 0.3), s1 = toD(S.t1 + DAY * 0.3), sk = `${s0}..${s1}`;
-  const [w, lanes, saat] = await Promise.all([
+  const kq = `from=${toD(S.t0 - span)}&to=${toD(S.t1 + span)}&step=${bucketStep()}`, pins = [...S.pins];
+  const [w, lanes, saat, izler] = await Promise.all([
     api(`/api/window?from=${d0}&to=${d1}`),
-    api(`/api/lanes?from=${toD(S.t0 - span)}&to=${toD(S.t1 + span)}&step=${bucketStep()}`),
+    api(`/api/lanes?${kq}`),
     hr && sk !== S.saatKey ? api(`/api/saat?from=${s0}&to=${s1}`) : null,
+    Promise.all(pins.map(p => api(`/api/iz?tur=${p.tur}&id=${encodeURIComponent(p.id)}&${kq}`).catch(() => null))),
   ]);
   if (seq !== S.seq) return;  // daha yeni istek var
   S.lanes = lanes;
+  pins.forEach((p, i) => {   // bilinmeyen / düğümü olmayan kimlik: iz kalkar
+    if (izler[i]) { p.ad = izler[i].ad; S.izVeri.set(izKey(p), izler[i]); }
+    else if (S.pins.includes(p)) togglePin(p);
+  });
   if (saat) { S.saat = saat.olaylar.map(e => ({ ...e, a: parseL(e.a), b: parseL(e.b) })); S.saatKey = sk; }
   if (!hr) { S.saat = null; S.saatKey = ''; }
   mergeData(w);
@@ -268,7 +276,35 @@ function hatchPattern() {  // "kayıt yok": kaynak başlamadan önceki alan
   return (hatch = ctx.createPattern(p, 'repeat'));
 }
 
+function paintIz(G) {  // iğnelenen kişi/grup şeritleri: gün/hafta/ay ısı (vurgu rengi); saat düzeyinde mesaj blokları
+  const C = S.colors, hr = saatModu() && S.saat;
+  S.pins.forEach((p, i) => {
+    const y = G.izTop + i * (G.h + G.gap), h = G.h;
+    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, S.W, h);
+    if (hr) {
+      for (const e of S.saat) {
+        if (e.s !== 'mesaj' || e.kim !== p.ad) continue;
+        const x0 = xOf(e.a), x1 = xOf(e.b);
+        if (x1 < 0 || x0 > S.W) continue;
+        ctx.globalAlpha = 0.55 + 0.45 * Math.min(1, (e.n || 1) / 12); ctx.fillStyle = C.accent;
+        roundRect(x0, y + 1, Math.max(3, x1 - x0), h - 2, 2); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      return;
+    }
+    const r = S.izVeri.get(izKey(p));
+    if (!r) return;
+    const mx = Math.max(1, ...r.buckets.map(b => b.n));
+    for (const b of r.buckets) {
+      const x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = xOf(bucketEnd(b.d, r.step));
+      if (x1 < 0 || x0 > S.W) continue;
+      ctx.fillStyle = C.accent; ctx.globalAlpha = 0.15 + 0.85 * Math.sqrt(b.n / mx);
+      ctx.fillRect(x0, y, Math.max(1, x1 - x0 - (x1 - x0 > 4 ? 1 : 0)), h); ctx.globalAlpha = 1;
+    }
+  });
+}
+
 function paintLanes() {
+  paintIz(laneGeo());
   if (saatModu() && S.saat) return paintHourLanes();
   const C = S.colors, G = laneGeo(), { step, kaynak, buckets } = S.lanes, mx = {};
   for (const b of buckets) for (const L of LANES) if (L.k !== 'yer') mx[L.k] = Math.max(mx[L.k] || 1, b[L.k] || 0);
@@ -298,7 +334,7 @@ function paintLanes() {
   if (S.hoverLane) {  // üzerindeki kova: bütün şeritlerde aynı sütun (çapraz imleç)
     const b = S.hoverLane, x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = xOf(bucketEnd(b.d, step));
     ctx.strokeStyle = C.text; ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(x0) + .5, G.top - 1.5, Math.max(2, Math.round(x1 - x0) - 1), G.bottom - G.top + 3);
+    ctx.strokeRect(Math.round(x0) + .5, G.izTop - 1.5, Math.max(2, Math.round(x1 - x0) - 1), G.bottom - G.izTop + 3);
   }
 }
 
@@ -414,6 +450,10 @@ function laneTip(b) {  // yerinde gün/hafta/ay kartı: yalnız sayı
   const s2 = [b.odak != null && `odak ${ort(b.odak)}`, b.video != null && `video ${ort(b.video)}`].filter(Boolean);
   if (s2.length) sat.push(s2.join(' · '));
   if (b.yer) sat.push('yer: ' + Object.entries(b.yer).sort((p, q) => q[1] - p[1]).map(([k, n]) => tek ? YER_AD[k] || '?' : `${YER_AD[k] || '?'} ${+n}`).join(' · '));
+  for (const p of S.pins) {   // iz: ad (sunucudan, kaçışlı) + sayı
+    const r = S.izVeri.get(izKey(p)), x = r && r.step === step && r.buckets.find(q => q.d === b.d);
+    if (x) sat.push(`<span class="odak">${esc(p.ad)}: ${fmtN(x.n)}</span>`);
+  }
   if (!sat.length) sat.push('<span class="muted">kayıt yok</span>');
   // satırlarda yalnız sayı ve sabit sözcük var (sunucudan metin gelmez); yer adı YER_AD'dan
   return `<b>${esc(bas)}</b>${sat.join('<br>')}` +
@@ -429,6 +469,63 @@ function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizili
     ctx.fillStyle = C.bg; ctx.globalAlpha = 0.85; ctx.fillRect(4, y - G.h / 2, w + 8, G.h); ctx.globalAlpha = 1;
     ctx.fillStyle = C.muted; ctx.fillText(L.ad, 8, y + 0.5);
   });
+  S.izLab = [];
+  ctx.font = `600 ${m ? 9 : 10}px ${C.font}`;
+  S.pins.forEach((p, i) => {   // ad: tıkla → ayrıntı paneli · × → izi kaldır
+    const y = G.izTop + i * (G.h + G.gap) + G.h / 2, ad = p.ad.length > 24 ? p.ad.slice(0, 23) + '…' : p.ad;
+    const w = ctx.measureText(ad).width, xa = 8 + w + 6, xb = xa + ctx.measureText('×').width + 8;
+    ctx.fillStyle = C.bg; ctx.globalAlpha = 0.9; ctx.fillRect(4, y - G.h / 2, xb - 4, G.h); ctx.globalAlpha = 1;
+    ctx.fillStyle = C.text; ctx.fillText(ad, 8, y + 0.5);
+    ctx.fillStyle = C.muted; ctx.fillText('×', xa + 2, y + 0.5);
+    S.izLab.push({ x0: xa - 2, x1: xb + 4 });
+  });
+}
+
+// ------------------------------------------------------------------ iz (iğnelenen şerit)
+const izKey = p => p.tur + ':' + p.id;
+const nodePin = n => ({ tur: n.type === 'person' ? 'kisi' : 'grup', id: n.id.slice(2), ad: n.label });
+function izGuncel() {
+  S.pinIds = new Set(S.pins.map(p => (p.tur === 'kisi' ? 'p:' : 'g:') + p.id));
+  const q = S.pins.map(izKey).join(',');
+  try { history.replaceState(null, '', location.pathname + (q ? '?iz=' + q : '') + location.hash); } catch (e) { /* yok say */ }
+}
+function togglePin(p) {
+  const k = S.pins.findIndex(x => izKey(x) === izKey(p));
+  if (k >= 0) { S.izVeri.delete(izKey(S.pins[k])); S.pins.splice(k, 1); }
+  else {
+    S.pins.unshift({ tur: p.tur, id: String(p.id), ad: p.ad || '…' });
+    if (S.pins.length > 3) S.izVeri.delete(izKey(S.pins.pop()));
+  }
+  izGuncel(); showTip(null); scheduleFetch(); sim.alpha(Math.max(sim.alpha(), 0.2)).restart(); draw();
+}
+function hitIz(x, y) {  // iz şeridi: ad/× etiketi ya da imlecin altındaki kova (saat düzeyinde mesaj bloğu)
+  const G = laneGeo(), np = S.pins.length;
+  if (!np || y < G.izTop - 3 || y >= G.top - 1) return null;
+  const i = Math.min(np - 1, Math.max(0, Math.floor((y - G.izTop) / (G.h + G.gap)))), p = S.pins[i], lab = S.izLab[i];
+  if (lab && x <= lab.x1) return { p, lab: x >= lab.x0 ? 'x' : 'ad' };
+  const t = tOf(x);
+  if (saatModu() && S.saat) {
+    const tol = 4 / S.W * (S.t1 - S.t0);
+    return { p, hour: true, e: S.saat.find(e => e.s === 'mesaj' && e.kim === p.ad && t >= e.a - tol && t <= e.b + tol) || null };
+  }
+  const r = S.izVeri.get(izKey(p));
+  return { p, step: r?.step, b: r?.buckets.find(b => Date.parse(b.d + 'T00:00:00Z') <= t && t < bucketEnd(b.d, r.step)) || null };
+}
+function izTip(h) {
+  const bas = `<b>${esc(h.p.ad)}</b>`;
+  if (h.lab) return bas + `<br><small>${h.lab === 'x' ? 'tıkla: izi kaldır' : 'tıkla: ayrıntı · ×: izi kaldır'}</small>`;
+  if (h.hour) return bas + (h.e ? `${fmtT(h.e.a)}–${fmtT(h.e.b)} · ${h.e.n} mesaj` : '<span class="muted">bu saatte mesaj yok</span>') +
+    '<br><small>saat düzeyinde yalnız mesajlar</small>';
+  if (!h.b) return bas + '<span class="muted">kayıt yok</span>';
+  const b = h.b, son = toD(bucketEnd(b.d, h.step) - DAY);
+  const sat = [b.mesaj && `${fmtN(b.mesaj)} mesaj`, b.foto && `${fmtN(b.foto)} foto`, b.diger && `${fmtN(b.diger)} diğer`].filter(Boolean);
+  return bas + `${fmtD(b.d)}${h.step === 'day' ? '' : ' – ' + fmtD(son)}<br>${sat.join(' · ')}`;
+}
+function izAyrinti(p) {
+  if (p.tur === 'kisi') return openPerson(+p.id);
+  const n = S.nodes.get('g:' + p.id);
+  if (n) return openChat(n);
+  openPanel(`<div class="kind">WhatsApp grubu</div><h2>${esc(p.ad)}</h2><div class="empty">Bu aralıkta görünmüyor.</div>`);
 }
 
 function paint() {
@@ -516,7 +613,7 @@ function paint() {
       ctx.fillStyle = col; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill();
       if (d.type === 'chat') { ctx.fillStyle = C.bg; ctx.beginPath(); ctx.arc(d.x, d.y, d.r * 0.45, 0, Math.PI * 2); ctx.fill(); }
     }
-    if (d === S.selected) {
+    if (d === S.selected || S.pinIds.has(d.id)) {
       ctx.strokeStyle = C.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, d.r + 4, 0, Math.PI * 2); ctx.stroke();
     }
   }
@@ -625,6 +722,12 @@ cv.addEventListener('pointermove', e => {
     }
     return;
   }
+  const iz = hitIz(e.offsetX, e.offsetY);
+  if (iz) {
+    if (S.hover || S.hoverLane || S.zincir) { S.hover = null; S.hoverLane = null; S.zincir = null; draw(); }
+    cv.classList.toggle('hover', !!iz.lab); tipHtml(izTip(iz), e.offsetX, e.offsetY);
+    return;
+  }
   const n = hit(e.offsetX, e.offsetY), lane = n ? null : hitLane(e.offsetX, e.offsetY);
   if (lane?.hour) {   // saat düzeyi: bloğun zinciri
     const z = lane.e ? (S.zincirSabit && S.zincirSabit.kok === lane.e ? S.zincirSabit : zincirOf(lane.e)) : null;
@@ -646,8 +749,16 @@ const endPtr = e => {
   const d = drag; drag = null;
   if (d.node) { d.node.fx = d.node.fy = null; sim.alphaTarget(0); }
   if (!d.moved && e.type === 'pointerup') {
-    const lane = d.node ? null : hitLane(e.offsetX, e.offsetY);   // dokunmatikte hover yok: dokununca gün kartı
-    if (d.node) select(d.node);
+    const iz = d.node ? null : hitIz(e.offsetX, e.offsetY);
+    const lane = d.node || iz ? null : hitLane(e.offsetX, e.offsetY);   // dokunmatikte hover yok: dokununca gün kartı
+    if (iz?.lab === 'x') togglePin(iz.p);
+    else if (iz?.lab) izAyrinti(iz.p);
+    else if (iz) tipHtml(izTip(iz), e.offsetX, e.offsetY);
+    else if (d.node && (d.node.type === 'person' || d.node.type === 'chat')) {   // panel değil: iz şeridi iğnelenir
+      togglePin(nodePin(d.node));
+      if (S.pinIds.has(d.node.id)) tipHtml(`<b>${esc(d.node.label)}</b><br><small>çizgide izleniyor · şerit adına tıkla: ayrıntı</small>`, e.offsetX, e.offsetY);
+    }
+    else if (d.node) select(d.node);
     else if (lane?.hour && lane.e) {   // blok: zinciri sabitle (aynı bloğa yine dokununca bırak)
       S.zincirSabit = S.zincirSabit && S.zincirSabit.kok === lane.e ? null : zincirOf(lane.e);
       S.zincir = S.zincirSabit; if (S.zincirSabit) tipZincir(S.zincirSabit); else showTip(null); draw();
@@ -673,7 +784,9 @@ cv.addEventListener('dblclick', e => {
   const n = hit(e.offsetX, e.offsetY);
   if (n && n.type === 'photos') return zoomTo(n.from, n.to, 2);
   if (n && n.t0) return zoomTo(n.t0, n.t1, 10);
-  const lane = n ? null : hitLane(e.offsetX, e.offsetY);
+  const iz = n ? null : hitIz(e.offsetX, e.offsetY);
+  if (iz?.lab) return;
+  const lane = n ? null : iz?.b ? { d: iz.b.d } : iz ? null : hitLane(e.offsetX, e.offsetY);
   if (lane && !lane.hour && S.lanes.step !== 'day') return zoomTo(lane.d, toD(bucketEnd(lane.d, S.lanes.step) - DAY), 1);
   if (lane && !lane.hour) { const a = Date.parse(lane.d + 'T00:00:00Z'); return setView(a + 6 * 36e5, a + 24 * 36e5); }  // güne in: 06–24
   const tc = tOf(e.offsetX), span = (S.t1 - S.t0) / 3;
@@ -997,7 +1110,7 @@ qi.addEventListener('input', debounce(async () => {
   }
   if (q.length >= 2 && !m) {
     for (const r of await api(`/api/search?q=${encodeURIComponent(q)}`)) {
-      srItems.push({ label: r.name, sub: `${fmtN(r.total)} kayıt`, go: () => { setTab('tl'); openPerson(r.id); } });
+      srItems.push({ label: r.name, sub: `çizgide izle · ${fmtN(r.total)} kayıt`, go: () => { setTab('tl'); togglePin({ tur: 'kisi', id: r.id, ad: r.name }); } });
     }
   }
   sr.innerHTML = srItems.map((it, i) => `<button data-i="${i}" class="${i ? '' : 'on'}"><span>${esc(it.label)}</span><small>${esc(it.sub || '')}</small></button>`).join('');
@@ -1039,6 +1152,11 @@ async function refreshMeta() {
   if (!S.meta.first) { $('#yuk').textContent = 'Henüz veri yok.'; return; }
   resize();
   window.addEventListener('resize', resize);
+  for (const x of (new URLSearchParams(location.search).get('iz') || '').split(',').slice(0, 3)) {   // ?iz=kisi:12,grup:ab12…
+    const m = x.match(/^(kisi|grup):([0-9a-f]{1,20})$/);
+    if (m) S.pins.push({ tur: m[1], id: m[2], ad: '…' });
+  }
+  izGuncel();
   const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\.\.(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)$/);
   const hT = x => x.includes('T') ? parseL(x) : toT(x);
   if (h) setView(hT(h[1]), hT(h[2]), false);
