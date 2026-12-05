@@ -95,12 +95,12 @@ function uygula(d) {
   const durum = $("durum");
   durum.querySelector(".nokta").className = `nokta n-${v.durum}`;
   $("durum-ad").textContent = v.durum_ad;
-  cip(v.simdi_kat, v.suren);
+  simdiYaz(v.simdi_metin);
   sayiGuncelle(v.odak);
   if (v.mod !== "sabah") $("kiyas").textContent = v.kiyas;
-  if (!secili) $("bilgi").textContent = v.bilgi;
   for (const [ad, html] of Object.entries(d.parca)) {
     if (onceki[ad] === html) continue;
+    if (ad === "sonra" && secili) continue;            // seçili bloğun bilgisi okunurken üstüne yazma
     if (ad === "bullet") bulletGuncelle(html);
     else if (ad === "oneri") oneriKoy(html, onceki.oneri !== undefined);
     else if (ad === "serit") { $("p-serit").innerHTML = html; seritBagla(); }
@@ -123,21 +123,18 @@ async function yokla(zorla = false) {
     uygula(await r.json());
   } catch { tazelik(null, false, true); }
 }
-function cip(kat, suren) {
-  const c = $("simdi-cip"), s = $("suren");
-  const metin = kat ? `şu an: ${kat.ad}` : "";
-  if (c && c.textContent !== metin) {
-    const koy = () => { c.textContent = metin; c.hidden = !kat; };
-    if (!az.matches && c.animate && !c.hidden) {
-      c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90 }).finished.then(() => {
-        koy(); c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
-      });
-    } else koy();
-  }
-  if (s) {
-    s.hidden = !suren;
-    if (suren) s.innerHTML = `<i></i>+${suren} dk sürüyor`;
-  }
+function simdiYaz(metin) {
+  // durum satırının devamı: "· şu an Terminal, 15:07'den beri" (çip ve "sürüyor" kopyası yok)
+  const el = $("simdi");
+  if (!el) return;
+  const yeni = metin || "";
+  if (el.textContent === yeni) return;
+  const koy = () => { el.textContent = yeni; el.hidden = !metin; };
+  if (!az.matches && el.animate && !el.hidden) {
+    el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90 }).finished.then(() => {
+      koy(); el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
+    });
+  } else koy();
 }
 async function simdiYokla() {
   if (document.hidden || !BUGUN) return;
@@ -145,7 +142,7 @@ async function simdiYokla() {
     const r = await fetch("/api/simdi", { cache: "no-store" });
     if (!r.ok) return;
     const d = await r.json();
-    cip(d.simdi_kat, d.suren);
+    simdiYaz(d.metin);
   } catch { /* kokpit yoklaması bağlantıyı zaten gösterir */ }
 }
 
@@ -236,12 +233,14 @@ function seritBagla() {
     if (secili === b) { $("sayfa-dakika")?.showModal(); return; }
     secili?.classList.remove("secili");
     secili = b; b.classList.add("secili");
-    $("bilgi").textContent = b.dataset.bilgi;
+    $("p-sonra").textContent = b.dataset.bilgi;
   }));
 }
 
 // ------------------------------------------------------------------ alttan sayfalar, klavye
 document.addEventListener("click", e => {
+  const m = document.querySelector(".tarih-menu[open]");   // tarih menüsü: dışarı ya da bir öğeye dokununca kapanır
+  if (m && (!m.contains(e.target) || e.target.closest(".menu-oge"))) m.open = false;
   const a = e.target.closest("[data-ac]");
   if (a) { $(a.dataset.ac)?.showModal(); return; }
   if (e.target.tagName === "DIALOG") e.target.close();     // arka plana dokununca kapanır

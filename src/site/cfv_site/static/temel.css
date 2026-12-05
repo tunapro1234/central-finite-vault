@@ -30,6 +30,17 @@ svg{display:block}
 .ust-sag{margin-left:auto;display:flex;align-items:center;gap:var(--s5);font-size:var(--t-label)}
 .tarih-nav{display:flex;align-items:center;gap:var(--s2)}
 .tarih{font-weight:600;min-width:84px;text-align:center;font-size:15px;color:var(--text)}
+.tarih-menu{position:relative}
+.tarih-menu summary{list-style:none;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;min-height:36px;
+  padding:0 var(--s2);border-radius:10px}
+.tarih-menu summary::-webkit-details-marker{display:none}
+.tarih-menu summary:hover{background:var(--bg-2)}
+.tarih-menu summary svg{width:12px;height:12px;fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tarih-menu .menu{position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);z-index:40;min-width:210px;
+  display:grid;padding:6px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px}
+.menu-oge{display:block;width:100%;min-height:44px;padding:0 var(--s3);border:0;border-radius:8px;background:none;text-align:left;
+  font-size:15px;color:var(--text);cursor:pointer;white-space:nowrap}
+.menu-oge:hover{background:var(--bg-2)}
 .ok-dugme{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;color:var(--text-2)}
 .ok-dugme:hover{background:var(--bg-2);text-decoration:none}
 .ok-dugme svg,.ust-cubuk .bag svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}

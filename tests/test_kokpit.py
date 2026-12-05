@@ -129,7 +129,7 @@ def test_baslik_ve_grafik_ayni_sayi():
     html = kokpit.sayfa(K, "n")
     s = float(re.search(r'bullet-dolgu" style="--s:([\d.]+)"', html).group(1))
     assert abs(s * K["olcek"] - K["odak"]) < 0.5
-    hero = re.search(r'id="sayi-ic">(.*?)</span><span class="suren', html).group(1)
+    hero = re.search(r'id="sayi-ic">(.*?)</span></button>', html).group(1)
     rakam = [int(x) for x in re.findall(r'data-v="(\d+)"', hero)]
     assert (rakam[0] * 60 + rakam[1] if len(rakam) == 2 else rakam[0]) == K["odak"]
     b = K["bant"]
@@ -185,7 +185,7 @@ def test_api_kokpit_etag(sunucu):
     assert r.status == 200
     et = r.getheader("ETag")
     d = json.loads(b)
-    assert d["v"]["odak"] is not None and set(d["parca"]) == {"bullet", "oneri", "serit", "siradaki", "model", "dun"}
+    assert d["v"]["odak"] is not None and set(d["parca"]) == {"bullet", "oneri", "serit", "sonra", "tablo"}
     r2, b2 = al(sunucu, "/api/kokpit", {"If-None-Match": et})
     assert r2.status == 304 and b2 == b""
     r, b = al(sunucu, "/", )
@@ -196,7 +196,7 @@ def test_api_kokpit_etag(sunucu):
     r, b = al(sunucu, "/gun/2026-12-04")
     assert r.status == 200 and b"mod-kapandi" in b
     r, b = al(sunucu, "/api/simdi")
-    assert r.status == 200 and set(json.loads(b)) == {"simdi_kat", "suren"}
+    assert r.status == 200 and set(json.loads(b)) == {"simdi_kat", "suren", "metin"}
 
 
 @pytest.mark.parametrize("yol", ["/", "/gun/2026-12-04", "/hafta", "/kesif", "/api/kokpit", "/api/simdi", "/zaman"])

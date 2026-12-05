@@ -46,7 +46,7 @@ def head(baslik: str, css: tuple = (), nonce: str | None = None) -> str:
             f'<link rel="stylesheet" href="/static/tokens.css"><link rel="stylesheet" href="/static/temel.css">{ek}')
 
 
-def _tarih_nav(gun: str | None, bugun_mu: bool) -> str:
+def _tarih_nav(gun: str | None, bugun_mu: bool, menu: str = "") -> str:
     if not gun:
         return ""
     g = dt.date.fromisoformat(gun)
@@ -56,11 +56,20 @@ def _tarih_nav(gun: str | None, bugun_mu: bool) -> str:
     sag = (f'<a class="ok-dugme" href="{"/" if sonra >= bugun else "/gun/" + sonra.isoformat()}" aria-label="Sonraki gün" '
            f'data-kisayol="sonraki">{SAG}</a>' if not bugun_mu else f'<span class="ok-dugme pasif" aria-hidden="true">{SAG}</span>')
     return (f'<nav class="tarih-nav" aria-label="Gün"><a class="ok-dugme" href="/gun/{once}" aria-label="Önceki gün" '
-            f'data-kisayol="onceki">{SOL}</a><span class="tarih">{_e(bicim.tarih(g))}</span>{sag}</nav>')
+            f'data-kisayol="onceki">{SOL}</a>{_tarih(g, menu)}{sag}</nav>')
+
+
+def _tarih(g: dt.date, menu: str) -> str:
+    """Tarih; menü varsa dokununca açılır (1 sa sessiz · günü askıya al · nasıl okunur)."""
+    if not menu:
+        return f'<span class="tarih">{_e(bicim.tarih(g))}</span>'
+    return (f'<details class="tarih-menu"><summary class="tarih" aria-label="{_e(bicim.tarih(g))} · gün menüsü">'
+            f'{_e(bicim.tarih(g))}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></summary>'
+            f'<div class="menu" role="menu">{menu}</div></details>')
 
 
 def ust_cubuk(sekme: str, gun: str | None = None, bugun_mu: bool = True, tazelik: str | None = None,
-              taze: bool = False, sentetik: bool = False) -> str:
+              taze: bool = False, sentetik: bool = False, menu: str = "") -> str:
     sek = "".join(f'<a href="{h}" class="sekme{" etkin" if k == sekme else ""}"'
                   f'{" aria-current=page" if k == sekme else ""} data-kisayol="{i + 1}">{_e(ad)}</a>'
                   for i, (k, ad, h) in enumerate(SEKMELER))
@@ -72,17 +81,17 @@ def ust_cubuk(sekme: str, gun: str | None = None, bugun_mu: bool = True, tazelik
     orn = '<span class="cip orn">Örnek veri</span>' if sentetik else ""
     return (f'<header class="ust-cubuk"><div class="ust-ic"><a class="marka" href="/" aria-label="CFV, Bugün">{LOGO}'
             f'<span>CFV</span></a><nav class="sekmeler" aria-label="Bölümler">{sek}</nav><div class="ust-sag">{orn}'
-            f'{_tarih_nav(gun, bugun_mu)}{taz}</div></div></header>'
+            f'{_tarih_nav(gun, bugun_mu, menu)}{taz}</div></div></header>'
             f'<nav class="alt-cubuk" aria-label="Bölümler">{alt}</nav>')
 
 
 def sayfa(baslik: str, govde: str, sekme: str, gun: str | None = None, bugun_mu: bool = True,
           tazelik: str | None = None, taze: bool = False, css: tuple = (), js: tuple = (),
-          nonce: str | None = None, sentetik: bool = False, sinif: str = "") -> str:
+          nonce: str | None = None, sentetik: bool = False, sinif: str = "", menu: str = "") -> str:
     scr = "".join(f'<script type="module" src="/static/{_e(j)}"></script>' for j in js)
     nn = f' data-nonce="{_e(nonce)}"' if nonce else ""
     return (f'<!doctype html><html lang="tr"><head>{head(baslik, css, nonce)}{scr}</head>'
-            f'<body class="{_e(sinif)}"{nn}>{ust_cubuk(sekme, gun, bugun_mu, tazelik, taze, sentetik)}{govde}</body></html>')
+            f'<body class="{_e(sinif)}"{nn}>{ust_cubuk(sekme, gun, bugun_mu, tazelik, taze, sentetik, menu)}{govde}</body></html>')
 
 
 def enjekte(metin: str, sekme: str = "kesif", css_ekle: bool = True) -> str:

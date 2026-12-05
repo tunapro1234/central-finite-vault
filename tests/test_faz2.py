@@ -19,7 +19,7 @@ import pytest
 
 from cfv.timeutil import DEFAULT_TZ
 from cfv_site import auth as authmod
-from cfv_site import gunritmi, kayit, kokpit, oneri, pencere, server, synth
+from cfv_site import bicim, gunritmi, kayit, kokpit, oneri, pencere, server, synth
 from cfv_site.data import Store
 from cfv_site.decisions import Decisions
 
@@ -295,7 +295,7 @@ def test_aksam_kapanis_skor_sorular(kdir):
 def test_kapanmis_gun_benzer(kdir):
     K = kokpit.topla(an(14), True, gun=dt.date(2026, 12, 3))
     h = kokpit.sayfa(K, "n")
-    assert len(K["benzer"]) == 3 and "Bu güne benzeyen 3 gün" in h and "Üç soru" not in h and "Yarını kur" not in h
+    assert len(K["benzer"]) == 3 and h.count("benzer gün") == 3 and "Üç soru" not in h and "Yarını kur" not in h
 
 
 def test_askida_gun(kdir):
@@ -448,7 +448,7 @@ def test_gun_sonu_gercegin_altina_dusmez_ve_etiketler(kdir):
     K = kokpit.topla(an(21, 10, dt.date(2026, 12, 7)), True)
     h = N(kokpit.sayfa(K, "n"))
     assert "Model gün sonu" not in h and "Şimdiki gidişle gün sonu" in h and "sabah tahmini" in h
-    assert "gidişle ≈" in h and "şimdiki gidiş ≈" in h and "model ≈" not in h
+    assert "gün sonu ≈" in h and "şimdiki gidiş ≈" in h and "model ≈" not in h
     assert 'class="m-model m-gidis"' in h
 
 
@@ -493,3 +493,53 @@ def test_takvim_tum_gun_baskasinin_musait_sayilmaz(tmp_path, monkeypatch):
     assert "X" not in repr(neden)                                    # tanı çıktısında başlık yok
     w = pencere.oner(6.0, E)
     assert w and w[0]["a"] < 10
+
+
+# ------------------------------------------------------------------------------------------- Faz 2.5: sadelik
+def _ilk_katman(h: str) -> str:
+    """Alttan sayfalar (dialog) ikinci katman: ilk ekranda görünen = <main> eksi dialoglar."""
+    m = re.search(r"<main.*?</main>", h, re.S).group(0)
+    return re.sub(r"<dialog.*?</dialog>", "", m, flags=re.S)
+
+
+@pytest.mark.parametrize("saat,bolge", [((15, 10), 3), ((9, 40), 3), ((21, 10), 4)])
+def test_bugun_bolge_sayisi(kdir, saat, bolge):
+    K = kokpit.topla(an(*saat, dt.date(2026, 12, 10)), True)
+    ilk = _ilk_katman(kokpit.sayfa(K, "n"))
+    assert ilk.count("<section") == bolge, K["mod"]
+    for kalkan in ("Sıradaki</p>", "Model vs Ben", "bloğa dokun", "sürüyor</span>", 'id="simdi-cip"', 'class="kart'):
+        assert kalkan not in ilk, kalkan
+
+
+def test_gun_sonu_ilk_ekranda_tek_yerde(kdir):
+    for g in range(7, 12):
+        for h in (11, 15, 21):
+            K = kokpit.topla(an(h, 10, dt.date(2026, 12, g)), True)
+            if not (K["gun_sonu"] and not K["gun_sonu"].get("emin_degil")):
+                continue
+            ilk = N(re.sub(r"<[^>]+>", " ", _ilk_katman(kokpit.sayfa(K, "n"))))
+            assert ilk.count("gün sonu") == 1 and "gidişle" not in ilk, (g, h)
+            assert 'class="bullet-centik"' in kokpit.bullet(K)
+
+
+def test_ornek_veri_tek_cip_ve_tarih_menusu(kdir):
+    h = kokpit.sayfa(kokpit.topla(an(15, 10, dt.date(2026, 12, 10)), True), "n")
+    assert h.count("Örnek veri") == 1
+    menu = re.search(r'<div class="menu" role="menu">(.*?)</div>', h, re.S).group(1)
+    assert "1 sa sessiz" in menu and "Günü askıya al" in menu and "Nasıl okunur" in menu
+    assert "1 sa sessiz" not in _ilk_katman(h)
+
+
+def test_kivilcim_tablosu_dort_satir_ve_sonra(kdir):
+    K = kokpit.topla(an(15, 10, dt.date(2026, 12, 10)), True)
+    t = kokpit.tablo_html(K)
+    ad = re.findall(r'<span class="t-ad">([^<]+)', t)
+    assert ad == ["Dün", "Bu hafta", "Model", "Ders"]
+    assert 'data-ac="sayfa-model"' in t and 'href="/hafta"' in t
+    HC = K["hafta_cubuk"]                                        # değer = çizilen çubukların ortalaması
+    tam = [x["odak"] for x in HC["gunler"] if x["tur"] == "gecti" and x["odak"] is not None]
+    assert HC["ort"] == round(sum(tam) / len(tam)) and N(f"ort {bicim.sure(HC['ort'])}") in N(t)
+    s = N(kokpit.sonra_html(K))
+    assert s.startswith("<b>Sonra</b>") and s.count("·") <= 2
+    Kp = kokpit.topla(an(15, 10, dt.date(2026, 12, 7)), True)    # Pazartesi: geçen hafta
+    assert Kp["hafta_cubuk"]["ad"] == "Geçen hafta" and Kp["hafta_cubuk"]["n"] > 0
