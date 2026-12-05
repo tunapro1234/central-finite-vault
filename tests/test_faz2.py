@@ -454,3 +454,42 @@ def test_gun_sonu_gercegin_altina_dusmez_ve_etiketler(kdir):
 
 def test_son_blok_net_odak():
     assert N(kokpit._bilgi([{"a": 9.0, "b": 9 + 40 / 60, "dk": 30}], None, None, 12.0, False)).endswith("· 30 dk odak")
+
+
+def test_takvim_tum_gun_baskasinin_musait_sayilmaz(tmp_path, monkeypatch):
+    """Yarın 06–24 dolu görünmesin: tüm gün, başkasının (yalnız okunur) takvimi ve 'müsait' etkinlik meşgul saymaz."""
+    import json as _j
+    import sqlite3 as _sq
+    from contextlib import contextmanager
+    raw = tmp_path / "raw" / "google-calendar"
+    raw.mkdir(parents=True)
+    raw.joinpath("events.json").write_text(_j.dumps({
+        "calendars": [{"id": "ben@ornek", "accessRole": "owner"}, {"id": "arkadas@ornek", "accessRole": "reader"}],
+        "events": [{"CalendarID": "ben@ornek", "id": "musait1", "transparency": "transparent"},
+                   {"CalendarID": "ben@ornek", "id": "tekrar", "transparency": "transparent"}]}), encoding="utf-8")
+    monkeypatch.setenv("CFV_DATA", str(tmp_path))
+    db = _sq.connect(":memory:")
+    db.execute("CREATE TABLE event (kind, local_date, title, start_utc, end_utc, external_id, payload)")
+    g = "2026-12-06"
+    def ekle(a, b, cal, eid, **p):
+        db.execute("INSERT INTO event VALUES ('calendar', ?, 'X', ?, ?, ?, ?)",
+                   (g, a, b, f"{cal}/{eid}", _j.dumps({"calendar": cal, "all_day": False, **p})))
+    ekle("2026-12-06T03:00:00Z", "2026-12-06T03:30:00Z", "ben@ornek", "sayilir")          # 06:00–06:30 yerel
+    ekle("2026-12-05T21:00:00Z", "2026-12-06T21:00:00Z", "ben@ornek", "tumgun", all_day=True)
+    ekle("2026-12-06T05:30:00Z", "2026-12-06T15:00:00Z", "arkadas@ornek", "uzun")         # başkasının takvimi
+    ekle("2026-12-06T16:00:00Z", "2026-12-06T17:00:00Z", "ben@ornek", "musait1")
+    ekle("2026-12-06T17:00:00Z", "2026-12-06T18:00:00Z", "ben@ornek", "tekrar_20261206T170000Z")  # tekrarlayanın örneği
+    ekle("2026-12-06T18:00:00Z", "2026-12-06T19:00:00Z", "ben@ornek", "ht", event_type="workingLocation")
+
+    class S:
+        @contextmanager
+        def conn(self):
+            yield db
+    kokpit._TAKVIM_META["anahtar"] = None
+    neden = []
+    E = kokpit.takvim_bugun(S(), dt.date(2026, 12, 6), neden)
+    assert [(e["a"], e["b"]) for e in E] == [(6.0, 6.5)]
+    assert sorted(n for *_, n in neden) == ["baskasinin", "hatirlatici", "musait", "musait", "tum_gun"]
+    assert "X" not in repr(neden)                                    # tanı çıktısında başlık yok
+    w = pencere.oner(6.0, E)
+    assert w and w[0]["a"] < 10

@@ -523,25 +523,84 @@ def _bugun_yer(gun: dt.date) -> tuple[str | None, tuple[float, float] | None]:
         return None, None
 
 
-def takvim_bugun(store, gun: dt.date) -> list[dict]:
-    """cfv.sqlite (salt okunur) bugünün saatli takvim etkinlikleri → {a, b, ad=SINIF}. Başlık çıktıya girmez."""
+_TAKVIM_META: dict = {"anahtar": None, "veri": (frozenset(), frozenset())}
+_ORNEK_SON = re.compile(r"_\d{8}(T\d{6}Z)?$")
+
+
+def takvim_meta(yol: Path | None = None) -> tuple[frozenset, frozenset]:
+    """Ham takvim (salt okunur): (yalnız-okunur takvim kimlikleri, 'müsait' işaretli etkinlik kimlikleri).
+
+    Başkasının takvimi (accessRole=reader) ve transparency=transparent etkinlikler Tuna'yı meşgul etmez. Başlık okunmaz;
+    yalnız kimlik/rol/işaret. Dosya mtime'ı değişmedikçe önbellekten döner."""
+    if yol is None:
+        yol = Path(os.environ.get("CFV_DATA", "data")) / "raw" / "google-calendar" / "events.json"
+    try:
+        m = yol.stat().st_mtime_ns
+    except OSError:
+        return frozenset(), frozenset()
+    if _TAKVIM_META["anahtar"] == (str(yol), m):
+        return _TAKVIM_META["veri"]
+    try:
+        d = json.loads(yol.read_text(encoding="utf-8"))
+        okur = frozenset(c.get("id") for c in d.get("calendars") or [] if c.get("accessRole") in ("reader", "freeBusyReader"))
+        acik = frozenset((e.get("CalendarID"), e.get("id")) for e in d.get("events") or []
+                         if e.get("transparency") == "transparent")
+    except (OSError, ValueError, AttributeError):
+        return frozenset(), frozenset()
+    _TAKVIM_META.update(anahtar=(str(yol), m), veri=(okur, acik))
+    return okur, acik
+
+
+def takvim_sayilmaz(ext: str | None, payload: dict, meta: tuple[frozenset, frozenset], sure_sa: float) -> str | None:
+    """Etkinlik meşgul saymazsa nedeni (tum_gun / baskasinin / musait / hatirlatici), sayarsa None."""
+    okur, acik = meta
+    cal, _, eid = (ext or "").partition("/")
+    cal = payload.get("calendar") or cal
+    if payload.get("all_day") or sure_sa >= 20:
+        return "tum_gun"
+    if cal in okur:
+        return "baskasinin"
+    if (cal, eid) in acik or (cal, _ORNEK_SON.sub("", eid)) in acik:
+        return "musait"
+    if payload.get("event_type") in ("workingLocation", "birthday", "task"):
+        return "hatirlatici"
+    return None
+
+
+def takvim_bugun(store, gun: dt.date, neden: list | None = None) -> list[dict]:
+    """cfv.sqlite (salt okunur) günün Tuna'yı meşgul eden saatli etkinlikleri → {a, b, ad=SINIF}. Başlık çıktıya girmez.
+
+    Sayılmayanlar: tüm gün, başkasının (yalnız okunur) takvimi, 'müsait' işaretli, hatırlatıcı tipi (bkz. takvim_sayilmaz).
+    neden verilirse atlananlar oraya (a, b, neden) olarak eklenir (tanı için; başlık yok)."""
     if store is None:
         return []
     out = []
     try:
         with store.conn() as c:
-            rows = c.execute("SELECT title, start_utc, end_utc FROM event WHERE kind='calendar' AND local_date=? "
-                             "AND end_utc IS NOT NULL", (gun.isoformat(),)).fetchall()
+            rows = c.execute("SELECT title, start_utc, end_utc, external_id, payload FROM event WHERE kind='calendar' "
+                             "AND local_date=? AND end_utc IS NOT NULL", (gun.isoformat(),)).fetchall()
     except Exception:  # noqa: BLE001  takvim yoksa sayfa yine açılır
         return []
+    meta = takvim_meta() if rows else (frozenset(), frozenset())
     d0 = dt.datetime.combine(gun, dt.time(), DEFAULT_TZ)
-    for title, s, e in rows:
+    for title, s, e, ext, pl in rows:
         try:
             a = (dt.datetime.fromisoformat(s.replace("Z", "+00:00")) - d0).total_seconds() / 3600
             b = (dt.datetime.fromisoformat(e.replace("Z", "+00:00")) - d0).total_seconds() / 3600
         except (ValueError, AttributeError):
             continue
-        if b - a >= 20 or b <= a:       # tüm gün / bozuk
+        if b <= a:                       # bozuk
+            continue
+        try:
+            P = json.loads(pl) if pl else {}
+        except ValueError:
+            P = {}
+        if not isinstance(P, dict):
+            P = {}
+        n = takvim_sayilmaz(ext, P, meta, b - a)
+        if n:
+            if neden is not None:
+                neden.append((round(a, 2), round(b, 2), n))
             continue
         ad = "Toplantı" if INSAN_RE.search(title or "") else "Mola" if MOLA_RE.search(title or "") else "Etkinlik"
         out.append({"a": round(max(a, 0), 3), "b": round(min(b, 24), 3), "ad": ad})
