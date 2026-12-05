@@ -221,13 +221,18 @@ function paint() {
   ctx.strokeStyle = C.line2; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(0, ay); ctx.lineTo(W, ay); ctx.stroke();
   ctx.font = `12px ${C.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (const tk of ticks()) {
-    const x = xOf(tk.t);
-    if (x < -40 || x > W + 40) continue;
+  // etiketler çakışmasın (dar ekranda ay adları): önce büyük işaretler yer ayırır, küçükler yer varsa yazılır
+  const tks = ticks().map(tk => ({ ...tk, x: xOf(tk.t) })).filter(tk => tk.x >= -40 && tk.x <= W + 40), yer = [];
+  for (const tk of tks) {
     ctx.strokeStyle = tk.major ? C.line2 : C.line; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x + .5, ay - (tk.major ? 7 : 4)); ctx.lineTo(x + .5, ay + (tk.major ? 7 : 4)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tk.x + .5, ay - (tk.major ? 7 : 4)); ctx.lineTo(tk.x + .5, ay + (tk.major ? 7 : 4)); ctx.stroke();
+  }
+  for (const tk of [...tks.filter(t => t.major), ...tks.filter(t => !t.major)]) {
+    const w = ctx.measureText(tk.label).width, a = tk.x - w / 2 - 6, b = tk.x + w / 2 + 6;
+    if (yer.some(([p, q]) => a < q && b > p)) continue;
+    yer.push([a, b]);
     ctx.fillStyle = tk.major ? C.text : C.muted;
-    ctx.fillText(tk.label, x, ay + 40);
+    ctx.fillText(tk.label, tk.x, ay + 40);
   }
 
   // şimdi: ince vurgu çizgisi

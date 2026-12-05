@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -46,11 +47,47 @@ def saglik_basligi(baslik: str | None) -> bool:
     return bool(SAGLIK_BASLIK.search(tr) or SAGLIK_BASLIK.search(baslik.lower().replace("i̇", "i")))
 
 
+# /zaman temizliği (RAPOR §0): "[wt]" önekli takvim olayları PC izinden türetilmiş kopyalardır, gerçek takvim değil.
+KOPYA_BASLIK = re.compile(r"^\s*\[wt\]", re.I)
+# Çözülmemiş WhatsApp kimliği: adı olmayan takma ad ("+EAA=", "+90…", "…@lid", yalnız rakam). Kişi düğümü olmaz.
+_COZULMEMIS = re.compile(r"^\+|=$|@lid$|@s\.whatsapp\.net$|^[\d\s()+-]{7,}$")
+
+
+def kopya_basligi(baslik: str | None) -> bool:
+    return bool(baslik and KOPYA_BASLIK.match(baslik))
+
+
+def cozulmemis_ad(ad: str | None) -> bool:
+    ad = (ad or "").strip()
+    return not ad or bool(_COZULMEMIS.search(ad))
+
+
+def kendi_adlari() -> frozenset[str]:
+    """Tuna'nın kendi adları (norm), kişi düğümü olmaz. Repo herkese açık olduğundan ad koda yazılmaz:
+    CFV_SITE_KENDI (varsayılan /var/lib/cfv-site/kendi.json, {"adlar": [...]}). Dosya yoksa yalnız "ben"."""
+    p = Path(os.environ.get("CFV_SITE_KENDI", "/var/lib/cfv-site/kendi.json"))
+    adlar = {"ben"}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        adlar |= {match.norm_name(x) for x in d.get("adlar", []) if isinstance(x, str)}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return frozenset(a for a in adlar if a)
+
+
+def _dosya_imza(p: Path) -> tuple:
+    try:
+        st = p.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ()
+
+
 def gizli_idler(conn: sqlite3.Connection) -> frozenset[int]:
-    """Gizlenecek olay kimlikleri: sağlık başlıklı takvim/not + adı sağlık sözcüğü taşıyan WA grubunun mesajları.
-    DB sürümü başına bir kez hesaplanır (Store.gizli); sorgular düz SQL `e.id NOT IN (...)` ile süzer."""
-    ids = {i for i, t in conn.execute("SELECT id, title FROM event WHERE kind IN ('calendar','note')")
-           if saglik_basligi(t)}
+    """Gizlenecek olay kimlikleri: sağlık başlıklı takvim/not, "[wt]" takvim kopyaları ve adı sağlık sözcüğü taşıyan
+    WA grubunun mesajları. DB sürümü başına bir kez hesaplanır; sorgular düz SQL `e.id NOT IN (...)` ile süzer."""
+    ids = {i for i, k, t in conn.execute("SELECT id, kind, title FROM event WHERE kind IN ('calendar','note')")
+           if saglik_basligi(t) or (k == "calendar" and kopya_basligi(t))}
     jids = {j for j, t in conn.execute(
         "SELECT json_extract(payload, '$.chat_jid'), title FROM event WHERE kind = 'whatsapp' "
         "AND json_extract(payload, '$.chat_type') = 'group' GROUP BY 1, 2") if saglik_basligi(t)}
@@ -111,7 +148,8 @@ def step_for(span_days: int) -> str:
 class Model:
     """Bir DB anlık görüntüsü + karar sürümü için hesaplanmış her şey."""
 
-    def __init__(self, conn: sqlite3.Connection, decisions: Decisions, gizli: str = "1"):
+    def __init__(self, conn: sqlite3.Connection, decisions: Decisions, gizli: str = "1",
+                 kendi: frozenset[str] = frozenset()):
         GIZLI = gizli
         self.gizli = gizli
         self.aliases = match.load_aliases(conn)
@@ -132,6 +170,9 @@ class Model:
             for k in keys:
                 self.canon_of_person[self.aliases[k].person_id] = cid
         self.canon_of_key = {k: root_canon[root] for k, root in self.group_of.items()}
+        # zaman çizgisinde kişi düğümü olmayanlar: Tuna'nın kendisi + adı çözülmemiş takma ad (sayımlarda kalırlar)
+        self.kendi = {c for c, keys in self.members.items() if any(self.aliases[k].norm in kendi for k in keys)}
+        self.dugumsuz = self.kendi | {c for c in self.members if cozulmemis_ad(self.name[c])}
         self.root_of_canon = {c: root for root, c in root_canon.items()}
 
         # kişi × gün × tür sayımı (tek tarama)
@@ -214,7 +255,8 @@ class Store:
         if not self.require_synthetic and self.kapi is not None and not self.kapi():
             self._model = None
             raise NotSynthetic("gerçek veri: şifre ayarlanmamış")
-        key = (_db_sig(self.db_path), self.decisions.version)
+        kp = Path(os.environ.get("CFV_SITE_KENDI", "/var/lib/cfv-site/kendi.json"))
+        key = (_db_sig(self.db_path), self.decisions.version, _dosya_imza(kp))
         with self._lock:
             if self._model is None or key != self._key:
                 with self.conn() as c:
@@ -222,7 +264,7 @@ class Store:
                             "SELECT 1 FROM meta WHERE key = 'synthetic' AND value = '1'").fetchone():
                         self._model = None
                         raise NotSynthetic(str(self.db_path))
-                    self._model = Model(c, self.decisions, gizli_kosul(gizli_idler(c)))
+                    self._model = Model(c, self.decisions, gizli_kosul(gizli_idler(c)), kendi_adlari())
                 self._key = key
             return self._model
 
@@ -254,6 +296,8 @@ class Store:
         # -- kişiler
         scored = []
         for cid in m.pday:
+            if cid in m.dugumsuz:
+                continue
             rows = m.person_rows(cid, d0, d1)
             if not rows:
                 continue
