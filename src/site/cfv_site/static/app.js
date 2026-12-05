@@ -493,7 +493,7 @@ function olayAd(e) {  // ipucu satırı: yalnız sayı, sohbet/etkinlik adı (su
   if (e.s === 'mesaj') return `${e.kim ? esc(e.kim) : 'bir sohbet'} · ${e.n} mesaj`;
   if (e.s === 'foto') return `${e.n} foto`;
   if (e.s === 'takvim') return esc(e.ad);
-  if (e.s === 'odak') return `odak ${fmtDk(dk(e))}${e.k === 'workmode' ? ' (workmode)' : ''}`;
+  if (e.s === 'odak') return `${e.k === 'workmode' ? 'planlı odak' : 'odak'} ${fmtDk(dk(e))}`;   // workmode = kendi başlattığı odak
   if (e.s === 'video') return `video ${fmtDk(dk(e))}`;
   return YER_AD[e.k] || '?';
 }
