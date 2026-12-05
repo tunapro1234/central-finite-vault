@@ -272,9 +272,43 @@ def gecmis_gunler(gun: dt.date) -> list[dict]:
     past = gl.gecmis(satirlar, ob, gun, BAND_HAFTA * 7)
     v = [{"gun": p["gun"], "tip": tip.get(p["gun"], "ev hafta içi"), "egri": p["egri"], "odak": p["odak"]}
          for p in past if p["egri"][-1] > 0 or p["odak"] > 0]
+    v += _gecmis_tamamla(v, gun)
     with _gecmis_kilit:
         _gecmis_onbellek.update(imza=imza, v=v)
     return v
+
+
+def egri_bloklardan(bloklar: list[dict]) -> list[float]:
+    """25 nokta (00..24) birikimli odak dk: her blok süresi boyunca düz dağıtılır."""
+    e = [0.0] * 25
+    for h in range(25):
+        top = 0.0
+        for b in bloklar:
+            if b["b"] <= b["a"]:
+                continue
+            pay = max(0.0, min(h, b["b"]) - b["a"]) / (b["b"] - b["a"])
+            top += b["dk"] * pay
+        e[h] = round(top, 1)
+    return e
+
+
+def _gecmis_tamamla(v: list[dict], gun: dt.date) -> list[dict]:
+    """ozellikler.tsv günlük üretilir ve birkaç gün geride kalabilir; aradaki günler odak_bloklari.tsv'den
+    (aynı kaynak) tamamlanır. Gün tipi yer bilgisi olmadan (okul günü bilinmez → ev/hafta sonu)."""
+    from cfv_site import ozet_veri
+    son = dt.date.fromisoformat(v[-1]["gun"]) if v else gun - dt.timedelta(days=8)
+    out = []
+    d = max(son + dt.timedelta(days=1), gun - dt.timedelta(days=7))
+    while d < gun:
+        try:
+            bl = ozet_veri.gun_detay(d, False).get("bloklar", [])
+        except Exception:
+            bl = []
+        if bl:
+            e = egri_bloklardan(bl)
+            out.append({"gun": d.isoformat(), "tip": gun_tipi(d, None), "egri": e, "odak": e[-1]})
+        d += dt.timedelta(days=1)
+    return out
 
 
 def _bugun_yer(gun: dt.date) -> tuple[str | None, tuple[float, float] | None]:
@@ -459,9 +493,10 @@ def _dun(gun: dt.date, gecmis: list[dict], sentetik: bool) -> dict | None:
 def _gecmis_gun_ham(gun: dt.date, gecmis: list[dict], simdi: dt.datetime, store) -> dict:
     from cfv_site import ozet_veri
     p = next((x for x in gecmis if x["gun"] == gun.isoformat()), None)
-    det = ozet_veri.gun_detay(gun, False, simdi=simdi) if p else {"bloklar": []}
+    det = ozet_veri.gun_detay(gun, False, simdi=simdi)     # ozellikler.tsv geride kalsa da bloklar vardır
+    od = p["odak"] if p else (det.get("odak") if det.get("bloklar") else None)
     return {"gecmis": gecmis, "tip": p["tip"] if p else gun_tipi(gun, None),
-            "odak": p["odak"] if p else None, "bloklar": _bloklar(det.get("bloklar", [])), "ilk": None,
+            "odak": od, "bloklar": _bloklar(det.get("bloklar", [])), "ilk": None,
             "son_veri": None, "etkinlikler": [], "yer": [], "gun_sonu": None, "model": None,
             "dun": _dun(gun, gecmis, False)}
 

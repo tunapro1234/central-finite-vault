@@ -261,3 +261,10 @@ def test_kabuk_dort_sekme_ve_alt_cubuk():
                                                                         ("", "Keşif"), ("", "Sağlık")]
     assert h.count('class="alt-sekme') == 4 and "Cmt 5 Ara" in h and "14:38" in h
     assert "http-equiv" not in kabuk.enjekte('<html><head><meta http-equiv="refresh" content="60"></head><body>x</body>')
+
+
+def test_egri_bloklardan():
+    from cfv_site import kokpit
+    e = kokpit.egri_bloklardan([{"a": 9.0, "b": 10.0, "dk": 60}, {"a": 14.5, "b": 15.5, "dk": 30}])
+    assert len(e) == 25 and e[9] == 0 and e[10] == 60 and e[15] == 75 and e[24] == 90
+    assert all(e[i] <= e[i + 1] for i in range(24))
