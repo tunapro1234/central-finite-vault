@@ -10,6 +10,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtD = d => { const x = new Date(toT(d)); return `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
 const GUNLER = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 const fmtDk = m => m >= 60 ? `${Math.floor(m / 60)} sa${m % 60 ? ' ' + (m % 60) + ' dk' : ''}` : `${m} dk`;
+const fmtT = t => { const x = new Date(t); return `${String(x.getUTCHours()).padStart(2, '0')}:${String(x.getUTCMinutes()).padStart(2, '0')}`; };
+const parseL = s => Date.parse(s + ':00Z');   // sunucunun yerel saati "YYYY-MM-DDTHH:MM" → çizgi zamanı (yerel = UTC gibi)
+const SAAT_GUN = 3.2;                          // aralık bundan kısaysa saat düzeyi: şeritler dakika blokları
 const fmtN = n => n >= 1000 ? (n / 1000).toFixed(n >= 1e4 ? 0 : 1) + 'b' : String(n);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -50,6 +53,7 @@ const S = {
   meta: null, t0: 0, t1: 1, W: 0, H: 0, dpr: 1,
   nodes: new Map(), links: [], lanes: { step: 'day', kaynak: {}, buckets: [] },
   hidden: new Set(), hover: null, selected: null, seq: 0, colors: {}, thumbs: new Map(),
+  saat: null, saatKey: '', zincir: null, zincirSabit: null,   // saat düzeyi olayları; üzerindeki / sabitlenen zincir
 };
 const cv = $('#cv'), ctx = cv.getContext('2d');
 const axisY = () => Math.round(S.H * 0.5);
@@ -57,12 +61,14 @@ const xOf = t => (t - S.t0) / (S.t1 - S.t0) * S.W;
 const tOf = x => S.t0 + x / S.W * (S.t1 - S.t0);
 const bandGap = () => Math.max(46, S.H * 0.13);
 // şerit geometrisi (tek yerde): eksen · 6 şerit · tarih etiketleri
+const saatModu = () => (S.t1 - S.t0) / DAY <= SAAT_GUN;
 function laneGeo() {
-  const m = S.W < 600, h = m ? 7 : 8, gap = 2, top = axisY() + 6;
+  const m = S.W < 600, hr = saatModu(), h = hr ? (m ? 12 : 14) : (m ? 7 : 8), gap = hr ? 3 : 2, top = axisY() + 6;
   const bottom = top + LANES.length * (h + gap) - gap;
   return { h, gap, top, bottom, tickY: bottom + 8 };
 }
-function bucketStep() {  // kova genişliği ≥ 2,5 px olacak en ince adım
+function bucketStep() {  // kova genişliği ≥ 2,5 px olacak en ince adım (saat düzeyinde gün: "kayıt yok" ve kart için)
+  if (saatModu()) return 'day';
   const pxd = S.W / ((S.t1 - S.t0) / DAY);
   return pxd >= 2.5 ? 'day' : pxd * 7 >= 2.5 ? 'week' : 'month';
 }
@@ -101,7 +107,8 @@ const sim = d3.forceSimulation([])
 // ------------------------------------------------------------------ görünüm
 function setView(t0, t1, keepNodes = true) {
   const first = toT(S.meta.first) - 60 * DAY, last = Math.max(toT(S.meta.last), Date.now()) + 60 * DAY;
-  let span = Math.min(Math.max(t1 - t0, 4 * DAY), (last - first) * 1.15);
+  let span = Math.min(Math.max(t1 - t0, DAY / 4), (last - first) * 1.15);
+  const eskiSaat = S.meta && S.t1 > S.t0 + 1 ? saatModu() : null;
   let c = (t0 + t1) / 2;
   c = Math.min(Math.max(c, first + span * 0.2), last - span * 0.2);
   const n0 = c - span / 2, n1 = c + span / 2;
@@ -112,8 +119,12 @@ function setView(t0, t1, keepNodes = true) {
     }
   }
   S.t0 = n0; S.t1 = n1;
-  try { history.replaceState(null, '', '#' + `${toD(n0)}..${toD(n1)}`); } catch (e) { /* yok say */ }
-  $('#span').textContent = `${fmtD(toD(n0))} – ${fmtD(toD(n1))}`;
+  const hr = saatModu();
+  if (eskiSaat !== null && eskiSaat !== hr) { S.zincir = S.zincirSabit = null; }
+  const iso = t => new Date(t).toISOString().slice(0, 16);
+  try { history.replaceState(null, '', '#' + (hr ? `${iso(n0)}..${iso(n1)}` : `${toD(n0)}..${toD(n1)}`)); } catch (e) { /* yok say */ }
+  $('#span').textContent = hr ? `${fmtD(toD(n0))} ${fmtT(n0)} – ${toD(n0) === toD(n1) ? '' : fmtD(toD(n1)) + ' '}${fmtT(n1)}`
+    : `${fmtD(toD(n0))} – ${fmtD(toD(n1))}`;
   scheduleFetch();
   draw();
 }
@@ -124,12 +135,16 @@ function scheduleFetch() { clearTimeout(fetchTimer); fetchTimer = setTimeout(fet
 async function fetchWindow() {
   const span = S.t1 - S.t0, seq = ++S.seq;
   const d0 = toD(S.t0 - span * 0.12), d1 = toD(S.t1 + span * 0.12);
-  const [w, lanes] = await Promise.all([
+  const hr = saatModu(), s0 = toD(S.t0 - DAY * 0.3), s1 = toD(S.t1 + DAY * 0.3), sk = `${s0}..${s1}`;
+  const [w, lanes, saat] = await Promise.all([
     api(`/api/window?from=${d0}&to=${d1}`),
     api(`/api/lanes?from=${toD(S.t0 - span)}&to=${toD(S.t1 + span)}&step=${bucketStep()}`),
+    hr && sk !== S.saatKey ? api(`/api/saat?from=${s0}&to=${s1}`) : null,
   ]);
   if (seq !== S.seq) return;  // daha yeni istek var
   S.lanes = lanes;
+  if (saat) { S.saat = saat.olaylar.map(e => ({ ...e, a: parseL(e.a), b: parseL(e.b) })); S.saatKey = sk; }
+  if (!hr) { S.saat = null; S.saatKey = ''; }
   mergeData(w);
   $('#yuk').hidden = true;
   $('#bos').hidden = S.nodes.size > 0 || lanes.buckets.some(b => b.mesaj || b.foto);
@@ -146,6 +161,17 @@ function radius(d, maxW) {
   return a + (b - a) * Math.sqrt(Math.min(1, d.w / (maxW || 1)));
 }
 
+function saatT(n) {  // saat düzeyinde düğümü günün öğlesine değil olayının saatine koy (yoksa null)
+  if (!S.saat || !saatModu()) return null;
+  const gun = n.type === 'photos' ? n.tmid : n.t;
+  const enBuyuk = l => l.reduce((m, e) => (!m || e.n > m.n ? e : m), null);
+  let e = null;
+  if (n.type === 'calendar') e = S.saat.find(x => x.s === 'takvim' && x.ad === n.label && toD(x.a) === gun);
+  else if (n.type === 'person' || n.type === 'chat') e = enBuyuk(S.saat.filter(x => x.s === 'mesaj' && x.kim === n.label && x.b >= S.t0 && x.a <= S.t1));
+  else if (n.type === 'photos') e = enBuyuk(S.saat.filter(x => x.s === 'foto' && toD(x.a) === gun));
+  return e ? (e.a + e.b) / 2 : null;
+}
+
 function mergeData(w) {
   const ay = axisY(), g = bandGap();
   const maxW = {};
@@ -154,7 +180,7 @@ function mergeData(w) {
   for (const n of w.nodes) {
     if (S.hidden.has(n.type)) continue;
     let d = S.nodes.get(n.id);
-    const tt = toT(n.type === 'photos' ? n.tmid : n.t);
+    const tt = saatT(n) ?? toT(n.type === 'photos' ? n.tmid : n.t);
     if (!d) {
       d = { x: xOf(tt) + (Math.random() - .5) * 20, y: ay + TYPES[n.type].band * g + (Math.random() - .5) * g * 0.8, vx: 0, vy: 0 };
     }
@@ -187,7 +213,15 @@ function draw() {
 function ticks() {
   const span = (S.t1 - S.t0) / DAY, out = [];
   const d0 = new Date(S.t0), d1 = new Date(S.t1);
-  if (span > 1500) {
+  if (span <= SAAT_GUN) {  // saat düzeyi: gece yarısı gün adı (büyük), arada saatler
+    const pxh = S.W / (span * 24), adim = [1, 2, 3, 6, 12].find(k => pxh * k >= 46) || 24;
+    for (let t = Math.floor(S.t0 / 36e5) * 36e5; t <= S.t1; t += 36e5) {
+      const x = new Date(t), h = x.getUTCHours();
+      if (h % adim) continue;
+      out.push(h === 0 ? { t, label: `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${GUNLER[(x.getUTCDay() + 6) % 7]}`, major: true }
+        : { t, label: `${String(h).padStart(2, '0')}:00` });
+    }
+  } else if (span > 1500) {
     for (let y = d0.getUTCFullYear(); y <= d1.getUTCFullYear() + 1; y++) out.push({ t: Date.UTC(y, 0, 1), label: String(y), major: true });
   } else if (span > 200) {
     for (let y = d0.getUTCFullYear(), m = d0.getUTCMonth(); Date.UTC(y, m, 1) <= S.t1 + 31 * DAY; m++) {
@@ -235,6 +269,7 @@ function hatchPattern() {  // "kayıt yok": kaynak başlamadan önceki alan
 }
 
 function paintLanes() {
+  if (saatModu() && S.saat) return paintHourLanes();
   const C = S.colors, G = laneGeo(), { step, kaynak, buckets } = S.lanes, mx = {};
   for (const b of buckets) for (const L of LANES) if (L.k !== 'yer') mx[L.k] = Math.max(mx[L.k] || 1, b[L.k] || 0);
   LANES.forEach((L, i) => {
@@ -267,7 +302,98 @@ function paintLanes() {
   }
 }
 
+// ------------------------------------------------------------------ saat düzeyi + olay zinciri
+const laneIdx = k => LANES.findIndex(L => L.k === k);
+const dk = e => Math.max(1, Math.round((e.b - e.a) / 6e4));
+function paintHourLanes() {  // her şerit dakika blokları; zincir açıksa zincir dışı bloklar soluk
+  const C = S.colors, G = laneGeo(), kaynak = S.lanes.kaynak || {};
+  const zin = S.zincir || S.zincirSabit, inZ = zin ? new Set([zin.kok, ...zin.list]) : null;
+  LANES.forEach((L, i) => {
+    const y = G.top + i * (G.h + G.gap);
+    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, S.W, G.h);
+    const ilk = kaynak[L.k], xs = ilk ? Math.min(S.W, xOf(Date.parse(ilk + 'T00:00:00Z'))) : S.W;
+    if (xs > 0) { ctx.fillStyle = hatchPattern(); ctx.fillRect(0, y, xs, G.h); }
+  });
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = `500 ${S.W < 600 ? 9 : 10}px ${C.font}`;
+  for (const e of S.saat) {
+    const i = laneIdx(e.s); if (i < 0) continue;
+    const x0 = xOf(e.a), x1 = xOf(e.b);
+    if (x1 < 0 || x0 > S.W) continue;
+    const y = G.top + i * (G.h + G.gap), w = Math.max(2, x1 - x0), ince = e.s === 'mesaj' || e.s === 'foto';
+    let a = ince ? 0.35 + 0.65 * Math.min(1, (e.n || 1) / 12) : 1;
+    if (inZ && !inZ.has(e) && e.s !== 'yer') a *= 0.25;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = e.s === 'yer' ? C['yer_' + e.k] : C['lane_' + e.s];
+    roundRect(x0, y + (ince ? 2 : 0), w, G.h - (ince ? 4 : 0), 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    const lab = e.s === 'takvim' ? e.ad : e.s === 'yer' ? YER_AD[e.k] : e.s === 'odak' || e.s === 'video' ? fmtDk(dk(e)) : '';
+    if (lab && w > ctx.measureText(lab).width + 8) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y, w, G.h); ctx.clip();
+      ctx.fillStyle = e.s === 'yer' && e.k === 'ev' ? C.text2 : C.bg;
+      ctx.fillText(lab, Math.max(x0 + 4, Math.min(64, x0 + w - ctx.measureText(lab).width - 4)), y + G.h / 2 + 0.5);
+      ctx.restore();
+    }
+  }
+  if (zin) paintZincir(zin, G);
+}
+function paintZincir(z, G) {  // kök bloktan sonraki 90 dk'daki olaylara yay
+  const C = S.colors, ly = e => G.top + laneIdx(e.s) * (G.h + G.gap);
+  const k = z.kok, kx = xOf(k.b), ky = ly(k) - 1;
+  ctx.strokeStyle = C.text; ctx.lineWidth = 1.5;
+  roundRect(xOf(k.a) - 1.5, ly(k) - 1.5, Math.max(3, xOf(k.b) - xOf(k.a)) + 3, G.h + 3, 3); ctx.stroke();
+  for (const e of z.list) {
+    const ex = xOf(e.a), ey = ly(e) - 1, top = Math.min(ky, ey) - 12 - Math.min(36, Math.abs(ex - kx) * 0.15);
+    ctx.strokeStyle = C.accent; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(kx, ky); ctx.bezierCurveTo(kx, top, ex, top, ex, ey); ctx.stroke();
+    ctx.fillStyle = C.accent; ctx.beginPath(); ctx.arc(ex, ey, 2.6, 0, 7); ctx.fill();
+    ctx.lineWidth = 1.2; roundRect(ex - 1, ly(e) - 1, Math.max(2, xOf(e.b) - ex) + 2, G.h + 2, 2); ctx.stroke();
+  }
+}
+function hitHour(x, y) {  // saat düzeyi: imlecin altındaki blok (en kısası; yoksa e: null)
+  const G = laneGeo();
+  if (y < G.top - 3 || y > G.bottom + 3) return null;
+  const i = Math.min(LANES.length - 1, Math.max(0, Math.floor((y - G.top) / (G.h + G.gap))));
+  const t = tOf(x), tol = 4 / S.W * (S.t1 - S.t0), k = LANES[i].k;
+  const evs = (S.saat || []).filter(e => e.s === k && t >= e.a - tol && t <= e.b + tol).sort((p, q) => (p.b - p.a) - (q.b - q.a));
+  return { hour: true, k, e: evs[0] || null };
+}
+function zincirOf(e) {  // sonraki 90 dk: her sohbet/şerit bir kez (odak hepsi), en çok 5
+  const evs = S.saat.filter(x => x !== e && x.s !== 'yer' && x.a >= e.b - 6e4 && x.a <= e.b + 90 * 6e4).sort((p, q) => p.a - q.a);
+  const list = [], gor = new Set();
+  for (const x of evs) {
+    const key = x.s + (x.kim || x.ad || '');
+    if (gor.has(key) && x.s !== 'odak') continue;
+    gor.add(key); list.push(x);
+    if (list.length >= 5) break;
+  }
+  return { kok: e, list };
+}
+function olayAd(e) {  // ipucu satırı: yalnız sayı, sohbet/etkinlik adı (sunucuda süzülmüş), sabit sözcük
+  if (e.s === 'mesaj') return `${e.kim ? esc(e.kim) : 'bir sohbet'} · ${e.n} mesaj`;
+  if (e.s === 'foto') return `${e.n} foto`;
+  if (e.s === 'takvim') return esc(e.ad);
+  if (e.s === 'odak') return `odak ${fmtDk(dk(e))}${e.k === 'workmode' ? ' (workmode)' : ''}`;
+  if (e.s === 'video') return `video ${fmtDk(dk(e))}`;
+  return YER_AD[e.k] || '?';
+}
+function zincirTip(z) {
+  const bas = `<b>${fmtT(z.kok.a)}–${fmtT(z.kok.b)} · ${olayAd(z.kok)}</b>`;
+  if (z.kok.s === 'yer') return bas;
+  const sat = z.list.map(e => `<span class="muted">+${Math.max(0, Math.round((e.a - z.kok.b) / 6e4))} dk</span> ${olayAd(e)}`);
+  return bas + (sat.length ? `<small>sonraki 90 dk</small><br>${sat.join('<br>')}` : '<small>sonraki 90 dk boş</small>') +
+    `<br><small>${S.zincirSabit && S.zincirSabit.kok === z.kok ? 'Esc: bırak' : 'tıkla: sabitle'}</small>`;
+}
+function tipZincir(z) {  // ipucu zinciri örtmesin: eksenin üstüne, zincirin soluna (yer yoksa sağına)
+  tip.innerHTML = zincirTip(z); tip.hidden = false;
+  const r = tip.getBoundingClientRect(), x0 = xOf(z.kok.a), x1 = Math.max(xOf(z.kok.b), ...z.list.map(e => xOf(e.b)));
+  let left = x0 - r.width - 16;
+  if (left < 8) left = Math.min(S.W - r.width - 8, x1 + 16);
+  tip.style.left = Math.max(8, left) + 'px';
+  tip.style.top = Math.max(8, axisY() - r.height - 30) + 'px';
+}
+
 function hitLane(x, y) {  // şerit alanında imlecin altındaki kova (yoksa boş kova)
+  if (saatModu() && S.saat) return hitHour(x, y);
   const G = laneGeo();
   if (y < G.top - 3 || y > G.bottom + 3) return null;
   const t = tOf(x), { step, buckets } = S.lanes;
@@ -291,7 +417,7 @@ function laneTip(b) {  // yerinde gün/hafta/ay kartı: yalnız sayı
   if (!sat.length) sat.push('<span class="muted">kayıt yok</span>');
   // satırlarda yalnız sayı ve sabit sözcük var (sunucudan metin gelmez); yer adı YER_AD'dan
   return `<b>${esc(bas)}</b>${sat.join('<br>')}` +
-    `<br><small>çift tık: ${tek ? 'yakınlaş' : 'bu ' + (step === 'week' ? 'haftaya' : 'aya') + ' in'}</small>`;
+    `<br><small>çift tık: ${tek ? 'güne in (saat saat)' : 'bu ' + (step === 'week' ? 'haftaya' : 'aya') + ' in'}</small>`;
 }
 
 function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizilir
@@ -342,7 +468,9 @@ function paint() {
 
   const focus = S.hover || S.selected;
   const near = focus ? (S.adj?.get(focus.id) || new Set()) : null;
-  const lit = d => !focus || d === focus || near.has(d.id);
+  const zin = saatModu() && (S.zincir || S.zincirSabit);
+  const zinAd = zin ? new Set(zin.list.concat(zin.kok).map(e => e.kim || e.ad).filter(Boolean)) : null;
+  const lit = d => zinAd ? zinAd.has(d.label) : !focus || d === focus || near.has(d.id);
 
   // seçili/üzerindeki düğümün zamanı: çizgiye ince sap
   if (focus) {
@@ -368,7 +496,7 @@ function paint() {
 
   // düğümler
   for (const d of S.nodes.values()) {
-    ctx.globalAlpha = lit(d) ? 1 : 0.28;
+    ctx.globalAlpha = lit(d) ? 1 : zinAd ? 0.12 : 0.28;
     const col = C[d.type];
     if (d.type === 'calendar') {
       const s = d.r * 1.6;
@@ -498,8 +626,17 @@ cv.addEventListener('pointermove', e => {
     return;
   }
   const n = hit(e.offsetX, e.offsetY), lane = n ? null : hitLane(e.offsetX, e.offsetY);
+  if (lane?.hour) {   // saat düzeyi: bloğun zinciri
+    const z = lane.e ? (S.zincirSabit && S.zincirSabit.kok === lane.e ? S.zincirSabit : zincirOf(lane.e)) : null;
+    if (z?.kok !== S.zincir?.kok || S.hover) { S.zincir = z; S.hover = null; S.hoverLane = null; cv.classList.remove('hover'); draw(); }
+    if (z) tipZincir(z); else if (S.zincirSabit) tipZincir(S.zincirSabit); else showTip(null);
+    return;
+  }
+  if (S.zincir) { S.zincir = null; draw(); }
   if (n !== S.hover || lane?.d !== S.hoverLane?.d) { S.hover = n; S.hoverLane = lane; cv.classList.toggle('hover', !!n); draw(); }
-  if (lane) tipHtml(laneTip(lane), e.offsetX, e.offsetY); else showTip(n, e.offsetX, e.offsetY);
+  if (lane) tipHtml(laneTip(lane), e.offsetX, e.offsetY);
+  else if (!n && S.zincirSabit && saatModu()) tipZincir(S.zincirSabit);
+  else showTip(n, e.offsetX, e.offsetY);
 });
 const endPtr = e => {
   ptrs.delete(e.pointerId);
@@ -511,14 +648,17 @@ const endPtr = e => {
   if (!d.moved && e.type === 'pointerup') {
     const lane = d.node ? null : hitLane(e.offsetX, e.offsetY);   // dokunmatikte hover yok: dokununca gün kartı
     if (d.node) select(d.node);
-    else if (lane) { S.hoverLane = lane; tipHtml(laneTip(lane), e.offsetX, e.offsetY); draw(); }
-    else { S.selected = null; S.hoverLane = null; showTip(null); closePanel(); draw(); }
+    else if (lane?.hour && lane.e) {   // blok: zinciri sabitle (aynı bloğa yine dokununca bırak)
+      S.zincirSabit = S.zincirSabit && S.zincirSabit.kok === lane.e ? null : zincirOf(lane.e);
+      S.zincir = S.zincirSabit; if (S.zincirSabit) tipZincir(S.zincirSabit); else showTip(null); draw();
+    } else if (lane && !lane.hour) { S.hoverLane = lane; tipHtml(laneTip(lane), e.offsetX, e.offsetY); draw(); }
+    else { S.selected = null; S.hoverLane = null; S.zincir = S.zincirSabit = null; showTip(null); closePanel(); draw(); }
   }
 };
 cv.addEventListener('pointerup', endPtr);
 cv.addEventListener('pointercancel', endPtr);
 cv.addEventListener('pointerleave', e => { if (!drag && e.pointerType !== 'touch') {   // dokunuş bitince de leave gelir: kart kalsın
-  S.hover = null; S.hoverLane = null; showTip(null); draw(); } });
+  S.hover = null; S.hoverLane = null; S.zincir = null; showTip(null); draw(); } });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {  // yatay kaydırma
@@ -534,7 +674,8 @@ cv.addEventListener('dblclick', e => {
   if (n && n.type === 'photos') return zoomTo(n.from, n.to, 2);
   if (n && n.t0) return zoomTo(n.t0, n.t1, 10);
   const lane = n ? null : hitLane(e.offsetX, e.offsetY);
-  if (lane && S.lanes.step !== 'day') return zoomTo(lane.d, toD(bucketEnd(lane.d, S.lanes.step) - DAY), 1);
+  if (lane && !lane.hour && S.lanes.step !== 'day') return zoomTo(lane.d, toD(bucketEnd(lane.d, S.lanes.step) - DAY), 1);
+  if (lane && !lane.hour) { const a = Date.parse(lane.d + 'T00:00:00Z'); return setView(a + 6 * 36e5, a + 24 * 36e5); }  // güne in: 06–24
   const tc = tOf(e.offsetX), span = (S.t1 - S.t0) / 3;
   setView(tc - span / 2, tc + span / 2);
 });
@@ -545,7 +686,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') setView(S.t0 + span * 0.15, S.t1 + span * 0.15);
   else if (e.key === '+' || e.key === '=') setView(S.t0 + span * 0.2, S.t1 - span * 0.2);
   else if (e.key === '-') setView(S.t0 - span * 0.25, S.t1 + span * 0.25);
-  else if (e.key === 'Escape') { closePanel(); $('#lightbox').hidden = true; }
+  else if (e.key === 'Escape') { closePanel(); $('#lightbox').hidden = true; if (S.zincirSabit) { S.zincirSabit = S.zincir = null; showTip(null); draw(); } }
 });
 
 function zoomTo(d0, d1, padDays = 0) {
@@ -898,7 +1039,8 @@ async function refreshMeta() {
   if (!S.meta.first) { $('#yuk').textContent = 'Henüz veri yok.'; return; }
   resize();
   window.addEventListener('resize', resize);
-  const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
-  if (h) setView(toT(h[1]), toT(h[2]), false);
+  const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\.\.(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)$/);
+  const hT = x => x.includes('T') ? parseL(x) : toT(x);
+  if (h) setView(hT(h[1]), hT(h[2]), false);
   else { const now = Date.now(); setView(now - 7 * DAY, now + DAY, false); }  // şimdi−7g … şimdi+1g (meta.last kullanılmaz)
 })();
