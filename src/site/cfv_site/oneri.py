@@ -34,11 +34,17 @@ def bos_pencereler(t: float, etkinlikler: list[dict], son: float = GUN_SONU, en_
     return out[:en_cok]
 
 
-def kural4(dagitici: dict | None) -> dict | None:
-    """Odak uyarısının dağılma/zapping ölçüsü açık: son 20 dk'nın kaçı dağınık."""
-    if not dagitici or not dagitici.get("acik"):
+KURAL4_EN_AZ = 8          # son 20 dk'nın en az bu kadarı dağınık değilse "dağınık" denmez
+
+
+def kural4(dagitici: dict | None, suren: int | None = None) -> dict | None:
+    """Odak uyarısının dağılma/zapping ölçüsü açık: son 20 dk'nın kaçı dağınık. Şu an süren bir iş serisi
+    varsa (aynı sınıflandırma: kareler ile süren blok tek kaynaktan) dağınık önerisi çıkmaz."""
+    if not dagitici or not dagitici.get("acik") or suren:
         return None
     n = int(dagitici.get("daginik", 0))
+    if n < KURAL4_EN_AZ:
+        return None
     return {"kural": 4, "cumle": f"Son 20 dk'nın {n}'{_iyelik(n)} dağınık",
             "dakikalar": dagitici.get("dakikalar"),
             "butonlar": [{"ad": "25 dk blok başlat", "eylem": "blok", "dk": 25, "birincil": True},
@@ -80,6 +86,6 @@ def kural8(t: float, etkinlikler: list[dict], kapali: list[tuple[float, float]] 
 
 
 def sec(t: float, etkinlikler: list[dict], dagitici: dict | None = None,
-        kapali: list[tuple[float, float]] | None = None) -> dict:
+        kapali: list[tuple[float, float]] | None = None, suren: int | None = None) -> dict:
     """İlk uyan kural: 4 → 5 → 8."""
-    return kural4(dagitici) or kural5(t, etkinlikler) or kural8(t, etkinlikler, kapali)
+    return kural4(dagitici, suren) or kural5(t, etkinlikler) or kural8(t, etkinlikler, kapali)

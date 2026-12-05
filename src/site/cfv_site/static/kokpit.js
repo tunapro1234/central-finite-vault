@@ -175,7 +175,7 @@ document.addEventListener("click", e => {
   else if (ey === "pencere") { d.hidden = false; d.textContent = "Pencere başlayınca sekme başlığı haber verir."; }
 });
 
-// ------------------------------------------------------------------ şerit: ilk açılışta dolma, dokunuş
+// ------------------------------------------------------------------ şerit: dokunuş
 let secili = null;
 function seritBagla() {
   document.querySelectorAll(".s-blok").forEach(b => b.addEventListener("click", () => {
@@ -184,14 +184,6 @@ function seritBagla() {
     secili = b; b.classList.add("secili");
     $("bilgi").textContent = b.dataset.bilgi;
   }));
-}
-function seritDol() {
-  const s = document.querySelector(".serit-gecmis");
-  if (!s || !BUGUN || az.matches) return;
-  const k = "cfv-serit-dolu";
-  if (localStorage.getItem(k) === G) return;
-  localStorage.setItem(k, G);
-  s.classList.add("dolma");      // clip-path: soldan şu ana kadar; ara kare o saatin gerçek hâli
 }
 
 // ------------------------------------------------------------------ alttan sayfalar, klavye
@@ -219,7 +211,6 @@ document.addEventListener("keydown", e => {
 if (kok) {
   nfKur(kok);
   seritBagla();
-  seritDol();
   const h = kok.dataset.halka;
   halka(h === "" ? null : +h);
   blokGoster();

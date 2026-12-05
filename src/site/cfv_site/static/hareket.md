@@ -8,7 +8,6 @@ Süreler tokens.css'te (`--d-*`), renk yok.
 |---|---|---|---|
 | Büyük sayı rakam kayması (NumberFlow) | Bugün hero | /api/kokpit yeni odak değeri | `--d-sayi` 300 ms |
 | Bullet dolgusu `scaleX` | Bugün hero | yeni odak değeri | `--d-veri` 400 ms |
-| Şerit soldan dolma (`clip-path`, şu ana kadar) | Bugün şerit | günün ilk açılışı (localStorage `cfv-serit-dolu`) | `--d-dolma` 600 ms |
 | Öneri kartı yumuşak giriş | Bugün öneri | öneri metni değişti | `--d-kart` 220 ms |
 | "şu an" çipi çapraz geçiş | Bugün hero | /api/simdi kategori değişti | 2 × 90 ms |
 | Tazelik noktası tek atım | üst çubuk | yeni son-veri saati (döngü yok) | tek |
@@ -16,4 +15,4 @@ Süreler tokens.css'te (`--d-*`), renk yok.
 | Sayfa geçişi (View Transitions) | tüm kabuk | gezinme; ust-cubuk / hero-sayi / simdi-cip adlı | 250 ms |
 | Özet/gelecek gerçek çizgisi uzaması | eski Özet | /api/ozet/bugun yeni veri | 400 ms |
 
-Yok: açılışta sayma, kaydırınca beliren öğe, sonsuz nabız, iskelet parıltısı.
+Yok: şeridin açılışta dolması (5 Ara'da kaldırıldı: yarım kare gerçek veri gibi okunuyordu), açılışta sayma, kaydırınca beliren öğe, sonsuz nabız, iskelet parıltısı.

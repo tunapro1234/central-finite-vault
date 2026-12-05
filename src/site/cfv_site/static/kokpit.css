@@ -37,6 +37,7 @@ number-flow{font-variant-numeric:tabular-nums;--number-flow-char-height:1em}
 .bullet-et span:first-child{left:0}
 .et-normal,.et-gunsonu{left:var(--x);transform:translateX(-50%)}
 .et-gunsonu{color:var(--accent-ink);font-weight:500}
+.et-normal.kenar-sol{left:0;transform:none}.et-normal.kenar-sag{left:auto;right:0;transform:none}
 .et-son{right:0}
 .hero-sag{min-height:224px}
 .oneri-cumle{font-size:var(--t-h2);font-weight:500;line-height:1.3;margin-top:var(--s3)}
@@ -60,11 +61,10 @@ number-flow{font-variant-numeric:tabular-nums;--number-flow-char-height:1em}
 .serit-sen{position:absolute;left:0;right:0;top:20px;height:28px}
 .serit-gecmis{position:absolute;inset:0;background:var(--bg-2);border-radius:4px;overflow:hidden;
   clip-path:inset(0 calc(100% - var(--dolu)) 0 0)}
-.serit-gecmis.dolma{animation:serit-dol var(--d-dolma) var(--e-out) both}
-@keyframes serit-dol{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 calc(100% - var(--dolu)) 0 0)}}
 .serit-sen span,.serit-yer span{position:absolute;top:0;bottom:0}
 .s-aktif{background:var(--daginik);opacity:.55}
 .s-blok{background:var(--accent);border-left:2px solid var(--bg);border-right:2px solid var(--bg);cursor:pointer}
+.s-suren{background:repeating-linear-gradient(135deg,var(--accent) 0 3px,var(--accent-soft) 3px 6px);border-left:2px solid var(--bg)}
 .s-blok.secili{outline:2px solid var(--text);outline-offset:1px}
 .s-ders{background:var(--kat-ders)}
 .s-eski{background:repeating-linear-gradient(135deg,var(--line-2) 0 2px,transparent 2px 6px)}
@@ -97,10 +97,10 @@ number-flow{font-variant-numeric:tabular-nums;--number-flow-char-height:1em}
 .k-pencere{border:1.5px solid var(--accent)}
 .model-cizim{position:relative;margin-top:var(--s4);height:110px}
 .model-cizim.buyuk{height:260px}
-.model-svg{width:100%;height:100%;overflow:visible}
+.model-svg{width:100%;height:100%;overflow:hidden;display:block}
 .model-svg path{fill:none;vector-effect:non-scaling-stroke}
 .m-aralik{fill:var(--accent-band)!important}
-.m-normal{stroke:var(--line-2);stroke-width:6;stroke-linecap:round;opacity:.7}
+.m-normal{stroke:var(--line-2);stroke-width:6;stroke-linecap:butt;opacity:.7}
 .m-model{stroke:var(--accent-ink);stroke-width:1.5;stroke-dasharray:4 4}
 .m-gercek{stroke:var(--accent);stroke-width:2}
 .m-son{fill:var(--accent);stroke:var(--bg);stroke-width:2}

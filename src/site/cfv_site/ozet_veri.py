@@ -215,13 +215,7 @@ def _canli_sentetik(simdi: dt.datetime) -> dict:
     F = _profil_sentetik()
     nokta, normal_son = 210.0, 190.0
     hiz = rng.uniform(0.75, 1.25)
-    gercek, bloklar, top = [], [], 0.0
-    for k in range(N):
-        sa = k / 4
-        if 0 < k:
-            artis = (F[k] - F[k - 1]) * nokta * hiz * (1.6 if rng.random() < 0.5 else 0.4)
-            top += artis if sa <= t else 0.0
-        gercek.append(top)
+    bloklar = []
     h = 9.0
     while h < min(t, 23.5):
         uz = rng.uniform(0.5, 1.6)
@@ -231,6 +225,11 @@ def _canli_sentetik(simdi: dt.datetime) -> dict:
                 bloklar.append({"a": round(h, 3), "b": round(b, 3), "dk": round((b - h) * 60 * rng.uniform(.7, 1), 1),
                                 "tur": "odak"})
         h += uz + rng.uniform(0.2, 1.0)
+    # gerçekleşen eğri bloklardan (gerçek veride de ikisi aynı focus_blocks'tan): büyük sayı = blokların toplamı
+    gercek = []
+    for k in range(N):
+        sa = k / 4
+        gercek.append(sum(b["dk"] * max(0.0, min(1.0, (sa - b["a"]) / (b["b"] - b["a"]))) for b in bloklar))
     return {"t": round(t, 3), "son": round(t, 3) if t > 8 else None, "gercek": gercek,
             "normal": [normal_son * f for f in F], "bloklar": bloklar,
             "tahmin": {"ad": "son 7 gün", "nokta": nokta, "egri": [nokta * f for f in F],

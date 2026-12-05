@@ -74,7 +74,8 @@ def test_oneri_sirasi():
     o = oneri.sec(10.0, etk, None)
     assert o["kural"] == 8 and o["cumle"].startswith("Şimdi")    # 10:00–13:00 boş
     assert oneri.kural4(d)["cumle"] == "Son 20 dk'nın 14'ü dağınık"
-    assert oneri.kural4({"acik": True, "daginik": 6})["cumle"].endswith("6'sı dağınık")
+    assert oneri.kural4({"acik": True, "daginik": 9})["cumle"].endswith("9'u dağınık")
+    assert oneri._iyelik(6) == "sı"
     assert oneri.kural4({"acik": False, "daginik": 20}) is None
 
 
@@ -268,3 +269,58 @@ def test_egri_bloklardan():
     e = kokpit.egri_bloklardan([{"a": 9.0, "b": 10.0, "dk": 60}, {"a": 14.5, "b": 15.5, "dk": 30}])
     assert len(e) == 25 and e[9] == 0 and e[10] == 60 and e[15] == 75 and e[24] == 90
     assert all(e[i] <= e[i + 1] for i in range(24))
+
+
+def _K(saat):
+    import datetime as dt
+    from cfv.timeutil import DEFAULT_TZ
+    from cfv_site import kokpit
+    h, m = saat
+    simdi = dt.datetime.combine(dt.date.today(), dt.time(h, m), DEFAULT_TZ)
+    return kokpit.topla(simdi, True, store=None, canli_d=None, gun=simdi.date())
+
+
+def test_buyuk_sayi_serit_bloklari_toplami():
+    """Başlık ile şerit aynı veriden: büyük sayı = şeritteki odak bloklarının toplamı (her saatte)."""
+    for saat in ((10, 5), (11, 40), (14, 38), (17, 20), (21, 10)):
+        K = _K(saat)
+        if K["odak"] is None:
+            continue
+        assert K["odak"] == sum(b["dk"] for b in K["serit"]["bloklar"]), saat
+
+
+def test_suren_seri_seritte_ve_dagnik_oneri_yok():
+    """Süren iş serisi şimdi çizgisine kadar çizilir; süren seri varken 'dağınık' önerisi çıkmaz;
+    son 20 dk kareleri süren seriyle aynı sınıflandırmadan (sondaki süren dakikalar odak)."""
+    from cfv_site import kokpit
+    gordu_suren = gordu_k4 = False
+    for h in range(9, 23):
+        for m in (5, 38):
+            K = _K((h, m))
+            dg = (K["oneri"] or {}).get("dakikalar") or ""
+            if K["suren"]:
+                gordu_suren = True
+                assert (K["oneri"] or {}).get("kural") != 4, (h, m)
+                assert 's-suren' in kokpit.serit(K)
+                html = kokpit.serit(K)
+                assert f'left:{100 * (K["t"] - 6) / 18:.2f}%' in html or 's-simdi' in html
+            if (K["oneri"] or {}).get("kural") == 4:
+                gordu_k4 = True
+                assert not K["suren"] and dg.count("d") >= 8 and dg[-1] == "d"
+    assert gordu_suren and gordu_k4
+
+
+def test_kural4_suren_varken_yok():
+    from cfv_site import oneri
+    dg = {"acik": True, "daginik": 17, "odak": 0, "dakikalar": "d" * 17 + "nnn"}
+    assert oneri.kural4(dg)["kural"] == 4
+    assert oneri.kural4(dg, suren=14) is None
+    assert oneri.kural4({**dg, "daginik": 3}) is None
+
+
+def test_serit_animasyonsuz_model_kirpili():
+    from pathlib import Path
+    st = Path(__file__).resolve().parents[1] / "src/site/cfv_site/static"
+    css = (st / "kokpit.css").read_text()
+    assert "serit-dol" not in css and "seritDol" not in (st / "kokpit.js").read_text()
+    assert ".model-svg{width:100%;height:100%;overflow:hidden" in css

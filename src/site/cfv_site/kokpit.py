@@ -165,7 +165,7 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
     etk = H.get("etkinlikler", [])
     oner = None
     if not gecmis_gun:
-        oner = oneri.sec(t, etk, H.get("dagitici"))
+        oner = oneri.sec(t, etk, H.get("dagitici"), suren=H.get("suren"))
         if veri_eski:
             oner = {"kural": 0, "cumle": f"Son veri {bicim.saat(son_dk)} · laptop kapalı olabilir",
                     "butonlar": [{"ad": "Elle blok başlat", "eylem": "blok", "dk": 25, "birincil": True}]}
@@ -410,7 +410,7 @@ def _ham_gercek(simdi: dt.datetime, gun: dt.date, t: float, store, canli_d: dict
     yer, misafir = _bugun_yer(gun)
     H = {"gecmis": gecmis, "tip": gun_tipi(gun, yer), "bloklar": _bloklar(cn.get("bloklar", []))}
     son = cn.get("son")
-    H["odak"] = cn.get("odak") if son is not None else None
+    H["odak"] = sum(x["dk"] for x in H["bloklar"]) if son is not None else None   # büyük sayı = şeritteki bloklar
     H["ilk"] = min((b["a"] for b in H["bloklar"]), default=None)
     if H["ilk"] is None and son is not None:
         H["ilk"] = _ilk_aktif(cn)
@@ -494,9 +494,10 @@ def _gecmis_gun_ham(gun: dt.date, gecmis: list[dict], simdi: dt.datetime, store)
     from cfv_site import ozet_veri
     p = next((x for x in gecmis if x["gun"] == gun.isoformat()), None)
     det = ozet_veri.gun_detay(gun, False, simdi=simdi)     # ozellikler.tsv geride kalsa da bloklar vardır
-    od = p["odak"] if p else (det.get("odak") if det.get("bloklar") else None)
+    bl = _bloklar(det.get("bloklar", []))
+    od = sum(x["dk"] for x in bl) if bl else (p["odak"] if p else None)     # büyük sayı = şeritteki bloklar
     return {"gecmis": gecmis, "tip": p["tip"] if p else gun_tipi(gun, None),
-            "odak": od, "bloklar": _bloklar(det.get("bloklar", [])), "ilk": None,
+            "odak": od, "bloklar": bl, "ilk": None,
             "son_veri": None, "etkinlikler": [], "yer": [], "gun_sonu": None, "model": None,
             "dun": _dun(gun, gecmis, False)}
 
@@ -522,22 +523,35 @@ def _ham_sentetik(simdi: dt.datetime, gun: dt.date, t: float) -> dict:
     tip = "hafta sonu" if gun.weekday() >= 5 else ("okul günü" if gun.weekday() in (1, 3) else "ev hafta içi")
     if gun < simdi.date():
         det = ozet_veri._gun_sentetik(gun)
-        return {"gecmis": gecmis, "tip": tip, "odak": det["odak"], "bloklar": _bloklar(det["bloklar"]),
+        bl = _bloklar(det["bloklar"])
+        return {"gecmis": gecmis, "tip": tip, "odak": sum(x["dk"] for x in bl), "bloklar": bl,
                 "ilk": None, "son_veri": None, "etkinlikler": [], "yer": [], "gun_sonu": None, "model": None,
                 "dun": _dun(gun, gecmis, True)}
     cn = ozet_veri.canli(simdi, True)
     rng = random.Random(gun.toordinal() * 31 + simdi.hour)
     son = cn.get("son")
     bl = _bloklar(cn.get("bloklar", []))
-    H = {"gecmis": gecmis, "tip": tip, "bloklar": bl, "odak": cn["odak"] if son is not None else None,
+    H = {"gecmis": gecmis, "tip": tip, "bloklar": bl, "odak": sum(x["dk"] for x in bl) if son is not None else None,
          "ilk": 8.6 if son is not None else None, "son_veri": round(t - 2 / 60, 3) if son is not None else None}
     if son is not None and 8 <= t < 23.5:
-        k = rng.choice(["gelistirme", "agent", "agent", "terminal", "belge", "video"])
+        # tek sınıflandırma: dakika kareleri → çip (son dakika) ve süren seri (sondaki iş dakikaları)
+        daginik = simdi.hour % 3 == 2
+        k = "video" if daginik else rng.choice(["gelistirme", "agent", "agent", "terminal", "belge"])
         H["simdi_kat"] = {"kod": k, "ad": KAT_AD[k]}
-        H["suren"] = rng.randint(3, 22) if k in IS else None
-        dk = "".join(rng.choice("dddddn" if simdi.hour % 3 == 2 else "oooobn") for _ in range(20))
-        H["dagitici"] = {"acik": simdi.hour % 3 == 2, "daginik": dk.count("d"), "odak": dk.count("o"),
-                         "dakikalar": dk}
+        son_blok = max((b["b"] for b in bl), default=None)
+        if daginik:
+            dk = "".join(rng.choice("dddddn") for _ in range(19)) + "d"
+            H["suren"] = None
+        elif son_blok is not None and t - son_blok < 2 / 60:
+            dk = "o" * 20                         # süren blok zaten 25 dk'yı geçmiş: şeritte blok olarak çizili
+            H["suren"] = None
+        else:
+            s = rng.randint(3, 22)
+            if son_blok is not None:
+                s = max(1, min(s, int((t - son_blok) * 60) - 2))
+            dk = "o" * 20 if s >= 20 else "".join(rng.choice("oobn") for _ in range(20 - s - 1)) + "b" + "o" * s
+            H["suren"] = s
+        H["dagitici"] = {"acik": daginik, "daginik": dk.count("d"), "odak": dk.count("o"), "dakikalar": dk}
     H["etkinlikler"] = [{"a": 15.75, "b": 16.75, "ad": "Toplantı"}, {"a": 19.0, "b": 19.75, "ad": "Mola"}]
     H["yer"] = _yer_serit("okul" if tip == "okul günü" else "ev", (12.0, 13.0) if tip == "hafta sonu" else None)
     H["gun_sonu"] = _gun_sonu(cn)
@@ -580,7 +594,7 @@ def bullet(K: dict) -> str:
     et = ['<div class="bullet-et">' + ('<span>0</span>' if orta >= 8 else '')]
     if b_et:
         b = b_et
-        et.append(f'<span class="et-normal" style="--x:{_yuzde((b["lo"] + b["hi"]) / 2, o)}">normal</span>')
+        et.append(f'<span class="et-normal{" kenar-sol" if orta < 8 else " kenar-sag" if orta > 92 else ""}" style="--x:{_yuzde((b["lo"] + b["hi"]) / 2, o)}">normal</span>')
     if gs and not gs.get("emin_degil") and K["bugun"]:
         et.append(f'<span class="et-gunsonu" style="--x:{_yuzde((gs["lo"] + gs["hi"]) / 2, o)}">gün sonu '
                   f'{_e(bicim.tahmin(gs["nokta"]))}</span>')
@@ -624,6 +638,11 @@ def serit(K: dict) -> str:
     for b in S["bloklar"]:
         sen.append(f'<span class="s-blok s-{_e(b.get("tur", "odak"))}" style="left:{x(b["a"])};width:{gen(b["a"], b["b"])}"'
                    f' data-bilgi="{_e(bicim.saat(b["a"]) + "–" + bicim.saat(b["b"]) + " · odak · " + bicim.sure(b["dk"]))}"></span>')
+    if K["bugun"] and K.get("suren"):
+        a = max(a0, t - K["suren"] / 60)
+        ad = (K.get("simdi_kat") or {}).get("ad", "iş")
+        sen.append(f'<span class="s-suren" style="left:{x(a)};width:{gen(a, t)}" title="sürüyor, henüz sayılmadı"'
+                   f' data-bilgi="{_e(bicim.saat(a) + "’ten beri · " + ad + " · " + str(K["suren"]) + " dk sürüyor (25 dk’da sayılır)")}"></span>')
     if S.get("veri_eski") and S.get("son") is not None:
         sen.append(f'<span class="s-eski" style="left:{x(S["son"])};width:{gen(S["son"], t)}"></span>')
     gelecek = []
