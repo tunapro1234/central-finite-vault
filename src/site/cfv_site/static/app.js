@@ -27,6 +27,16 @@ const TYPES = {
   photos:   { label: 'Foto',   color: '--muted',         band: 1.9,  r: [5, 17] },
   note:     { label: 'Not',    color: '--muted',         band: 2.7,  r: [3, 7] },
 };
+// nabız şeritleri (eksenin altında, her ölçekte aynı yerde): tek renk ısı; odak = vurgu. Öncesi "kayıt yok" taralı.
+const LANES = [
+  { k: 'mesaj',  ad: 'Mesaj',  color: '--text-2' },
+  { k: 'foto',   ad: 'Foto',   color: '--muted' },
+  { k: 'takvim', ad: 'Takvim', color: '--kat-operasyon' },
+  { k: 'odak',   ad: 'Odak',   color: '--accent' },
+  { k: 'video',  ad: 'Video',  color: '--kat-uretim' },
+  { k: 'yer',    ad: 'Yer',    color: '--kat-ders' },
+];
+const YER = { okul: '--kat-ders', ev: '--line-2', disari: '--kat-ogrenme' };
 const SRC = { contacts: 'Rehber', whatsapp: 'WhatsApp', 'iphone-photos': 'Fotoğraflar', email: 'E-posta' };
 const KIND_TOT = { whatsapp: 'mesaj', photo: 'foto', video: 'video', calendar: 'etkinlik', note: 'not', email: 'e-posta' };
 const totalsText = t => Object.entries(t || {}).filter(([, n]) => n).sort((a, b) => b[1] - a[1])
@@ -35,7 +45,7 @@ const totalsText = t => Object.entries(t || {}).filter(([, n]) => n).sort((a, b)
 // ------------------------------------------------------------------ durum
 const S = {
   meta: null, t0: 0, t1: 1, W: 0, H: 0, dpr: 1,
-  nodes: new Map(), links: [], density: { step: 'day', buckets: [] },
+  nodes: new Map(), links: [], lanes: { step: 'day', kaynak: {}, buckets: [] },
   hidden: new Set(), hover: null, selected: null, seq: 0, colors: {}, thumbs: new Map(),
 };
 const cv = $('#cv'), ctx = cv.getContext('2d');
@@ -43,6 +53,22 @@ const axisY = () => Math.round(S.H * 0.5);
 const xOf = t => (t - S.t0) / (S.t1 - S.t0) * S.W;
 const tOf = x => S.t0 + x / S.W * (S.t1 - S.t0);
 const bandGap = () => Math.max(46, S.H * 0.13);
+// şerit geometrisi (tek yerde): eksen · 6 şerit · tarih etiketleri
+function laneGeo() {
+  const m = S.W < 600, h = m ? 7 : 8, gap = 2, top = axisY() + 6;
+  const bottom = top + LANES.length * (h + gap) - gap;
+  return { h, gap, top, bottom, tickY: bottom + 8 };
+}
+function bucketStep() {  // kova genişliği ≥ 2,5 px olacak en ince adım
+  const pxd = S.W / ((S.t1 - S.t0) / DAY);
+  return pxd >= 2.5 ? 'day' : pxd * 7 >= 2.5 ? 'week' : 'month';
+}
+function bucketEnd(d, step) {  // kova başlangıcı (YYYY-MM-DD) → bitiş zamanı (ms, hariç)
+  const a = Date.parse(d + 'T00:00:00Z');
+  if (step === 'day') return a + DAY;
+  if (step === 'week') return a + 7 * DAY;
+  const x = new Date(a); return Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 1);
+}
 
 // ------------------------------------------------------------------ kuvvetler
 const sim = d3.forceSimulation([])
@@ -62,9 +88,9 @@ const sim = d3.forceSimulation([])
       if (d.y < d.r + 6) d.vy += (d.r + 6 - d.y) * 0.5;
       if (d.y > S.H - d.r - 24) d.vy -= (d.y - (S.H - d.r - 24)) * 0.5;
       // çizginin kendi tarafında kal
-      const gap = 44 + d.r;  // eksen + yoğunluk şeridi + tarih etiketleri boş kalsın
+      const gap = 44 + d.r, alt = laneGeo().tickY + 24 + d.r;  // eksen, şeritler ve tarih etiketleri boş kalsın
       if (d.band < 0 && d.y > ay - gap) d.vy -= (d.y - (ay - gap)) * 0.5;
-      if (d.band > 0 && d.y < ay + gap + 14) d.vy += ((ay + gap + 14) - d.y) * 0.5;
+      if (d.band > 0 && d.y < alt) d.vy += (alt - d.y) * 0.5;
     }
   })
   .on('tick', draw);
@@ -95,15 +121,15 @@ function scheduleFetch() { clearTimeout(fetchTimer); fetchTimer = setTimeout(fet
 async function fetchWindow() {
   const span = S.t1 - S.t0, seq = ++S.seq;
   const d0 = toD(S.t0 - span * 0.12), d1 = toD(S.t1 + span * 0.12);
-  const [w, dens] = await Promise.all([
+  const [w, lanes] = await Promise.all([
     api(`/api/window?from=${d0}&to=${d1}`),
-    api(`/api/density?from=${toD(S.t0 - span)}&to=${toD(S.t1 + span)}`),
+    api(`/api/lanes?from=${toD(S.t0 - span)}&to=${toD(S.t1 + span)}&step=${bucketStep()}`),
   ]);
   if (seq !== S.seq) return;  // daha yeni istek var
-  S.density = dens;
+  S.lanes = lanes;
   mergeData(w);
   $('#yuk').hidden = true;
-  $('#bos').hidden = S.nodes.size > 0 || dens.buckets.some(b => b.whatsapp || b.photo);
+  $('#bos').hidden = S.nodes.size > 0 || lanes.buckets.some(b => b.mesaj || b.foto);
 }
 
 function jitter(id) {  // kimlikten kararlı 0..1: aynı düğüm her yüklemede aynı yükseklikte
@@ -196,26 +222,61 @@ function thumb(mid) {
   return img.complete && img.naturalWidth ? img : null;
 }
 
+let hatch = null;
+function hatchPattern() {  // "kayıt yok": kaynak başlamadan önceki alan
+  if (hatch) return hatch;
+  const p = document.createElement('canvas'); p.width = p.height = 6;
+  const g = p.getContext('2d'); g.strokeStyle = S.colors.line2; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0, 6); g.lineTo(6, 0); g.stroke();
+  return (hatch = ctx.createPattern(p, 'repeat'));
+}
+
+function paintLanes() {
+  const C = S.colors, G = laneGeo(), { step, kaynak, buckets } = S.lanes, mx = {};
+  for (const b of buckets) for (const L of LANES) if (L.k !== 'yer') mx[L.k] = Math.max(mx[L.k] || 1, b[L.k] || 0);
+  LANES.forEach((L, i) => {
+    const y = G.top + i * (G.h + G.gap), h = G.h;
+    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, S.W, h);
+    const ilk = kaynak && kaynak[L.k];
+    const xs = ilk ? Math.min(S.W, xOf(Date.parse(ilk + 'T00:00:00Z'))) : S.W;
+    if (xs > 0) { ctx.fillStyle = hatchPattern(); ctx.fillRect(0, y, xs, h); }
+    for (const b of buckets) {
+      const v = b[L.k];
+      if (!v) continue;
+      const x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = xOf(bucketEnd(b.d, step));
+      if (x1 < 0 || x0 > S.W) continue;
+      const w = Math.max(1, x1 - x0 - (x1 - x0 > 4 ? 1 : 0));
+      if (L.k === 'yer') {  // kovadaki günlerin yer payı: okul · ev · dışarı üst üste
+        const n = Object.values(v).reduce((a, c) => a + c, 0);
+        let yy = y;
+        for (const k of ['okul', 'disari', 'ev']) if (v[k]) { const hh = h * v[k] / n; ctx.fillStyle = C['yer_' + k]; ctx.fillRect(x0, yy, w, hh); yy += hh; }
+        continue;
+      }
+      ctx.fillStyle = C['lane_' + L.k]; ctx.globalAlpha = 0.12 + 0.88 * Math.sqrt(v / mx[L.k]);
+      ctx.fillRect(x0, y, w, h);
+      ctx.globalAlpha = 1;
+    }
+  });
+}
+
+function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizilir
+  const C = S.colors, G = laneGeo(), m = S.W < 600;
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  ctx.font = `500 ${m ? 9 : 10}px ${C.font}`;
+  LANES.forEach((L, i) => {
+    const y = G.top + i * (G.h + G.gap) + G.h / 2, w = ctx.measureText(L.ad).width;
+    ctx.fillStyle = C.bg; ctx.globalAlpha = 0.85; ctx.fillRect(4, y - G.h / 2, w + 8, G.h); ctx.globalAlpha = 1;
+    ctx.fillStyle = C.muted; ctx.fillText(L.ad, 8, y + 0.5);
+  });
+}
+
 function paint() {
   const { W, H } = S, ay = axisY(), C = S.colors;
   if (!S.meta || !W || !H) return;  // ölçü/veri yokken çizme (soğuk açılışta dev bulanık etiket olmasın)
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
 
-  // yoğunluk şeridi: üstte mesaj, altta foto
-  const bs = S.density.buckets;
-  if (bs.length) {
-    const stepMs = (S.density.step === 'week' ? 7 : 1) * DAY;
-    const bw = Math.max(1, xOf(S.t0 + stepMs) - xOf(S.t0) - (stepMs / (S.t1 - S.t0) * W > 4 ? 1 : 0));
-    let mw = 1, mp = 1;
-    for (const b of bs) { mw = Math.max(mw, b.whatsapp || 0); mp = Math.max(mp, b.photo || 0); }
-    for (const b of bs) {
-      const x = xOf(Date.parse(b.d + 'T00:00:00Z'));
-      if (x + bw < 0 || x > W) continue;
-      if (b.whatsapp) { ctx.fillStyle = C.msgA; const h = Math.sqrt(b.whatsapp / mw) * 34; ctx.fillRect(x, ay - 2 - h, bw, h); }
-      if (b.photo) { ctx.fillStyle = C.photoA; const h = Math.sqrt(b.photo / mp) * 34; ctx.fillRect(x, ay + 2, bw, h); }
-    }
-  }
+  paintLanes();
 
   // eksen + işaretler
   ctx.strokeStyle = C.line2; ctx.lineWidth = 2;
@@ -232,7 +293,7 @@ function paint() {
     if (yer.some(([p, q]) => a < q && b > p)) continue;
     yer.push([a, b]);
     ctx.fillStyle = tk.major ? C.text : C.muted;
-    ctx.fillText(tk.label, tk.x, ay + 40);
+    ctx.fillText(tk.label, tk.x, laneGeo().tickY);
   }
 
   // şimdi: ince vurgu çizgisi
@@ -241,7 +302,7 @@ function paint() {
     ctx.strokeStyle = C.accentA; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(Math.round(xn) + .5, 0); ctx.lineTo(Math.round(xn) + .5, H); ctx.stroke();
     ctx.fillStyle = C.accent; ctx.textAlign = 'left'; ctx.font = `500 12px ${C.font}`;
-    ctx.fillText('şimdi', xn + 5, ay + 12);
+    ctx.fillText('şimdi', xn + 5, ay - 18);   // eksenin üstü: altta şeritler var
   }
 
   const focus = S.hover || S.selected;
@@ -258,10 +319,12 @@ function paint() {
   }
 
   // bağlar
+  const uzun = (S.t1 - S.t0) / DAY > 120;   // uzun aralıkta bağ yumağı okunmuyor: yalnız odaktaki düğümün bağları
   for (const l of S.links) {
     const a = l.source, b = l.target;
     if (typeof a !== 'object') continue;
     const on = focus && (a === focus || b === focus);
+    if (uzun && !on) continue;
     ctx.strokeStyle = on ? C.linkOn : C.link; ctx.lineWidth = on ? 1.4 : 1;
     ctx.globalAlpha = focus && !on ? 0.35 : 1;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -315,6 +378,7 @@ function paint() {
     ctx.strokeStyle = C.bg; ctx.lineWidth = 4; ctx.strokeText(label, d.x, y);
     ctx.fillStyle = lit(d) ? C.text : C.muted; ctx.fillText(label, d.x, y);
   }
+  paintLaneLabels();
 }
 
 function roundRect(x, y, w, h, r) {
@@ -336,12 +400,13 @@ function resize() {
 
 function loadColors() {  // canvas renkleri tokens.css değişkenlerinden okunur
   const C = S.colors;
+  C.bg2 = css('--bg-2'); C.text2 = css('--text-2'); hatch = null;
+  for (const L of LANES) C['lane_' + L.k] = css(L.color);
+  for (const [k, v] of Object.entries(YER)) C['yer_' + k] = css(v);
   for (const k of ['bg', 'line', 'text', 'muted']) C[k] = css('--' + k);
   C.line2 = css('--line-2'); C.accent = css('--accent'); C.accentA = alpha(C.accent, 0.45);
   C.font = css('--font') || 'system-ui, sans-serif';
   for (const [k, t] of Object.entries(TYPES)) { C[k] = css(t.color); C[k + 'A'] = alpha(C[k], 0.5); }
-  C.msgA = alpha(C.accent, 0.28);    // mesaj yoğunluğu (çizginin üstü)
-  C.photoA = alpha(C.muted, 0.28);   // foto yoğunluğu (çizginin altı)
   C.link = alpha(C.muted, 0.2); C.linkOn = alpha(C.text, 0.6);
 }
 const probe = document.createElement('canvas').getContext('2d');

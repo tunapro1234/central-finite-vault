@@ -1,0 +1,146 @@
+"""/zaman nabız şeritleri (RAPOR /srv/cfv/arayuz/zaman §0 madde 2, yol haritası adım 1): eksenin altında 6 ince ısı
+şeridi — mesaj · foto · takvim · odak · video · yer. /api/lanes?from&to&step → kova × sinyal.
+
+Kaynaklar (salt okunur, yalnız sayı):
+    mesaj, foto, takvim   Store.density (sağlık süzgeçli ve [wt]'siz; kişi/başlık yok)
+    odak                  hakem.odak_oku (verim gunluk-verim.tsv + worktrack gunluk.tsv): gün → odak dk
+    video                 worktrack kategori_gunluk.tsv, YALNIZ kategori = video satırları: gün → dk
+    yer                   konum/gunler.tsv, YALNIZ tarih + karar (OKUL/EV/DIŞARI; BELİRSİZ yazılmaz)
+Sağlık verisi yok (uyku/kilo/kalori şeridi açılmaz). Sentetik kipte gerçek dosya okunmaz; tohumlu örnek üretilir.
+"kaynak": her şeridin ilk kayıt günü; istemci öncesini "kayıt yok" diye tarar.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import os
+import random
+import threading
+from pathlib import Path
+
+SERITLER = ("mesaj", "foto", "takvim", "odak", "video", "yer")
+YER = {"OKUL": "okul", "EV": "ev", "DIŞARI": "disari", "DISARI": "disari"}
+_DENS = {"mesaj": "whatsapp", "foto": "photo", "takvim": "calendar"}
+
+_kilit = threading.Lock()
+_onbellek: dict = {}
+
+
+def _tsv(p: Path, sutunlar: tuple[str, ...]) -> list[dict]:
+    if not p.is_file():
+        return []
+    with p.open(encoding="utf-8", newline="") as f:
+        return [{k: r.get(k) for k in sutunlar} for r in csv.DictReader(f, delimiter="\t")]
+
+
+def _f(x) -> float | None:
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _imza(*ps: Path) -> tuple:
+    out = []
+    for p in ps:
+        try:
+            st = p.stat()
+            out.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((str(p),))
+    return tuple(out)
+
+
+def _yollar() -> tuple[Path, Path, Path, Path]:
+    from cfv import db
+    from cfv_site import gelecek as gl
+    wt = db.data_dir() / "processed" / "worktrack"
+    konum = Path(os.environ.get("CFV_KONUM", "/srv/cfv/konum"))
+    return gl.verim_dir() / "gunluk-verim.tsv", wt / "gunluk.tsv", wt / "kategori_gunluk.tsv", konum / "gunler.tsv"
+
+
+def gunluk_gercek() -> dict[str, dict[str, object]]:
+    """Gün → {"odak": dk, "video": dk, "yer": "okul"|"ev"|"disari"}. Dosya imzasıyla önbellekli."""
+    from cfv import hakem
+    verim, wt, kat, kon = _yollar()
+    imza = _imza(verim, wt, kat, kon)
+    with _kilit:
+        if _onbellek.get("imza") == imza:
+            return _onbellek["gun"]
+    gun: dict[str, dict[str, object]] = {}
+    odak, _ = hakem.odak_oku(verim, wt)
+    for g, v in odak.items():
+        gun.setdefault(g, {})["odak"] = round(v)
+    for r in _tsv(kat, ("gun", "kategori", "dk")):
+        if r["kategori"] == "video" and r["gun"] and (v := _f(r["dk"])) is not None:
+            gun.setdefault(r["gun"], {})["video"] = round(v)
+    for r in _tsv(kon, ("tarih", "karar")):
+        if r["tarih"] and (y := YER.get((r["karar"] or "").strip())):
+            gun.setdefault(r["tarih"], {})["yer"] = y
+    with _kilit:
+        _onbellek.update(imza=imza, gun=gun)
+    return gun
+
+
+def gunluk_sentetik(ilk: str, son: str) -> dict[str, dict[str, object]]:
+    """Örnek veri: PC izleri son 120 günde, yer son 300 günde (gerçek kaynakların sonradan başlaması gibi)."""
+    a, b = dt.date.fromisoformat(ilk), dt.date.fromisoformat(son)
+    gun: dict[str, dict[str, object]] = {}
+    g = max(a, b - dt.timedelta(days=300))
+    while g <= b:
+        r = random.Random(f"serit-{g.isoformat()}")
+        hs = g.weekday() >= 5
+        x: dict[str, object] = {}
+        u = r.random()
+        x["yer"] = None if u < 0.1 else ("ev" if u < 0.7 else "disari") if hs else \
+            ("okul" if u < 0.62 else "ev" if u < 0.9 else "disari")
+        if x["yer"] is None:
+            del x["yer"]
+        if g > b - dt.timedelta(days=120):
+            x["odak"] = round(max(0.0, r.gauss(150 if hs else 260, 90)))
+            x["video"] = round(max(0.0, r.gauss(70 if hs else 40, 30)))
+        gun[g.isoformat()] = x
+        g += dt.timedelta(days=1)
+    return gun
+
+
+def kova(d: str, step: str) -> str:
+    from cfv_site.data import bucket_of
+    return bucket_of(d, step)
+
+
+def lanes(store, d0: str, d1: str, step: str, sentetik: bool) -> dict:
+    """Kova × şerit. mesaj/foto/takvim/odak/video toplam; yer kovadaki gün sayıları {okul, ev, disari}."""
+    D = store.density(d0, d1, step)
+    step = D["step"]
+    out: dict[str, dict] = {}
+    for b in D["buckets"]:
+        x = out.setdefault(b["d"], {"d": b["d"]})
+        for k, kind in _DENS.items():
+            if b.get(kind):
+                x[k] = b[kind]
+    m = store.meta()
+    gun = gunluk_sentetik(m["first"] or d0, m["last"] or d1) if sentetik else gunluk_gercek()
+    for g, v in gun.items():
+        if not (d0 <= g <= d1):
+            continue
+        x = out.setdefault(kova(g, step), {"d": kova(g, step)})
+        for k in ("odak", "video"):
+            if v.get(k) is not None:
+                x[k] = x.get(k, 0) + v[k]
+        if v.get("yer"):
+            y = x.setdefault("yer", {})
+            y[v["yer"]] = y.get(v["yer"], 0) + 1
+    return {"step": step, "kaynak": kaynaklar(store, gun), "buckets": [out[k] for k in sorted(out)]}
+
+
+def kaynaklar(store, gun: dict) -> dict[str, str | None]:
+    """Şerit → ilk kayıt günü (öncesi istemcide taralı "kayıt yok")."""
+    m = store.model()
+    ilk: dict[str, str | None] = {}
+    for k, kind in _DENS.items():
+        ilk[k] = next((d for d, x in zip(m.days, m.dens) if x.get(kind)), None)
+    for k in ("odak", "video", "yer"):
+        ilk[k] = min((g for g, v in gun.items() if v.get(k) is not None), default=None)
+    return ilk

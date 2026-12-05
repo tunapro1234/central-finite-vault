@@ -1,0 +1,67 @@
+"""/zaman nabız şeritleri (/api/lanes): kova × (mesaj, foto, takvim, odak, video, yer). Yoğunlukla tutarlı, sağlık şeridi
+yok, "kayıt yok" için kaynak başlangıçları, gerçek dosya okuyucusu yalnız istenen sütunları alır. Yalnız sentetik veri."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "site"))  # cfv_site (pyproject dışı)
+
+import pytest  # noqa: E402
+
+from cfv_site import seritler, synth
+from cfv_site.data import Store
+from cfv_site.decisions import Decisions
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory):
+    t = tmp_path_factory.mktemp("serit")
+    synth.generate(t / "cfv.sqlite", scale=0.2, seed=3)
+    return Store(t / "cfv.sqlite", Decisions(t / "dec.sqlite"), require_synthetic=True)
+
+
+@pytest.mark.parametrize("step", ["day", "week", "month"])
+def test_yogunlukla_tutarli(store, step):
+    m = store.meta()
+    L = seritler.lanes(store, m["first"], m["last"], step, True)
+    D = store.density(m["first"], m["last"], step)
+    assert L["step"] == step
+    assert sum(b.get("mesaj", 0) for b in L["buckets"]) == sum(b.get("whatsapp", 0) for b in D["buckets"])
+    assert sum(b.get("foto", 0) for b in L["buckets"]) == sum(b.get("photo", 0) for b in D["buckets"])
+    izinli = {"d", *seritler.SERITLER}
+    assert all(set(b) <= izinli for b in L["buckets"])                    # uyku/kilo/kalori şeridi yok
+    assert [b["d"] for b in L["buckets"]] == sorted(b["d"] for b in L["buckets"])
+    assert all(set(b.get("yer", {})) <= {"okul", "ev", "disari"} for b in L["buckets"])
+
+
+def test_kaynak_baslangiclari(store):
+    m = store.meta()
+    L = seritler.lanes(store, m["first"], m["last"], "month", True)
+    K = L["kaynak"]
+    assert set(K) == set(seritler.SERITLER)
+    assert K["mesaj"] >= m["first"] and K["odak"] > K["mesaj"]               # PC izi sonradan başlar
+    gunluk = [b for b in seritler.lanes(store, K["odak"], m["last"], "day", True)["buckets"] if b.get("odak")]
+    assert gunluk and gunluk[0]["d"] >= K["odak"]
+
+
+def test_gercek_okuyucu_yalniz_sayi(tmp_path, monkeypatch):
+    v = tmp_path / "verim"
+    v.mkdir()
+    (v / "gunluk-verim.tsv").write_text("tarih\taktif_dk\todak_dk\tyer\tnot\n2026-11-02\t300\t180\tev\t\n"
+                                        "2026-11-03\t20\t15\tokul\t\n")       # aktif < 60: odak sayılmaz
+    wt = tmp_path / "data" / "processed" / "worktrack"
+    wt.mkdir(parents=True)
+    (wt / "kategori_gunluk.tsv").write_text("gun\tkategori\tdk\n2026-11-02\tvideo\t42.4\n2026-11-02\tsosyal\t30\n")
+    k = tmp_path / "konum"
+    k.mkdir()
+    (k / "gunler.tsv").write_text("tarih\tgün\tkarar\tgüven\tkanıtlar\n2026-11-02\tPzt\tOKUL\tyüksek\tx\n"
+                                  "2026-11-03\tSal\tBELİRSİZ\t-\t\n2026-11-04\tÇar\tDIŞARI\torta\t\n")
+    monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("CFV_VERIM", str(v))
+    monkeypatch.setenv("CFV_KONUM", str(k))
+    seritler._onbellek.clear()
+    G = seritler.gunluk_gercek()
+    assert G["2026-11-02"] == {"odak": 180, "video": 42, "yer": "okul"}
+    assert G["2026-11-04"] == {"yer": "disari"} and "2026-11-03" not in G

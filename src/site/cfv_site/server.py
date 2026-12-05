@@ -367,6 +367,10 @@ def make_handler(app: App):
                 return self.json(s.density(*self.range(q), q.get("step") if q.get("step") in ("day", "week", "month") else None))
             if path == "/api/window":
                 return self.json(s.window(*self.range(q)))
+            if path == "/api/lanes":       # nabız şeritleri: kova × (mesaj, foto, takvim, odak, video, yer)
+                from cfv_site import seritler
+                st = q.get("step") if q.get("step") in ("day", "week", "month") else "day"
+                return self.json(seritler.lanes(s, *self.range(q), st, s.require_synthetic))
             if path == "/api/photos":
                 return self.json(s.photos(*self.range(q)))
             if path == "/api/search":
