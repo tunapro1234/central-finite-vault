@@ -58,7 +58,23 @@ def albumlerden(yapi: dict) -> list[dict]:
         if (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days > EN_UZUN_GUN:
             continue
         out.append({"anahtar": k, "ad": str(v.get("baslik") or k[2:]), "a": a, "b": b})
-    return out
+    return kisa_adlar(out)
+
+
+def kisa_adlar(D: list[dict]) -> list[dict]:
+    """'15 · BÜ 1. sınıf · Boğaziçi'nde ilk yıl' → 'BÜ 1. sınıf' (sıra no'su ve açıklama bantta yer kaplar).
+    Kısa ad iki albümde aynıysa açıklamanın ilk sözü eklenir: 'Zağanos · ilk robot'."""
+    def parca(ad: str) -> list[str]:
+        P = [x.strip() for x in ad.split("·") if x.strip()]
+        return P[1:] if len(P) > 1 and P[0].isdigit() else P
+    kisa = [parca(p["ad"]) or [p["ad"]] for p in D]
+    say: dict[str, int] = {}
+    for P in kisa:
+        say[P[0]] = say.get(P[0], 0) + 1
+    for p, P in zip(D, kisa):
+        ek = re.split(r"[:,]", P[1])[0].strip() if say[P[0]] > 1 and len(P) > 1 else ""
+        p["ad"] = f"{P[0]} · {ek}" if ek else P[0]
+    return D
 
 
 def _sirala(D: list[dict]) -> list[dict]:
@@ -117,9 +133,11 @@ def donemler(store, sentetik_mi: bool) -> list[dict]:
     for p in duz.get("ekle") or []:
         if (isinstance(p, dict) and _TARIH.match(str(p.get("a", ""))) and _TARIH.match(str(p.get("b", "")))
                 and p.get("ad") and str(p["ad"]) not in gizle):
-            D.append({"ad": str(p["ad"]), "a": p["a"], "b": max(p["a"], p["b"]),
+            D.append({"ad": str(p["ad"]), "a": p["a"], "b": max(p["a"], p["b"]), "elle": True,
                       **({"sira": p["sira"]} if p.get("sira") in (0, 1) else {})})
     D = _sirala([{**p, "ad": p["ad"][:40]} for p in D if not saglik_basligi(p["ad"])])
+    D.sort(key=lambda p: (bool(p.get("elle")), p["a"]))   # çizim sırası: eklenenler (okul dönemleri) en üstte
+    D = [{k: v for k, v in p.items() if k != "elle"} for p in D]
     _onb.update(imza=imza, veri=D)
     return D
 

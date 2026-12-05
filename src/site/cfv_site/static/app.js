@@ -322,21 +322,32 @@ function paintIz(G) {  // iğnelenen kişi/grup şeritleri: gün/hafta/ay ısı 
 function paintBands() {  // dönem bantları: hap biçimi, sıra 0 koyu zemin; ad sığarsa
   const C = S.colors, G = bandGeo(), m = S.W < 600;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  for (const p of S.donemler) {
+  S.donemler.forEach((p, i) => {   // listede sonraki bant üstte çizilir (eklenen okul dönemleri en sonda); alttakinin adı açık aralığa yazılır
     const x0 = Math.max(-2, xOf(toT(p.a) - DAY / 2)), x1 = Math.min(S.W + 2, xOf(toT(p.b) + DAY / 2));
-    if (x1 < 0 || x0 > S.W) continue;
+    if (x1 < 0 || x0 > S.W) return;
     const y = G.top + p.sira * G.row, h = G.row - 3, hov = S.hoverBand === p;
     ctx.fillStyle = hov ? C.accentSoft : p.sira === 0 ? C.bg3 : C.bg2;
     roundRect(x0, y, Math.max(2, x1 - x0), h, h / 2); ctx.fill();
     if (hov) { ctx.strokeStyle = C.accent; ctx.lineWidth = 1; ctx.stroke(); }
     ctx.font = `${p.sira === 0 ? 500 : 400} ${m ? 9.5 : 10.5}px ${C.font}`;
-    const lx = Math.max(x0, 0) + 7, room = Math.min(x1, S.W) - lx - 6;
+    // etiket yeri: üstteki (sonra başlayan, aynı sıradaki) bantların örtmediği ilk geniş aralık; yoksa en genişi
+    const ort = S.donemler.slice(i + 1).filter(q => q.sira === p.sira && q.a <= p.b && q.b >= p.a)
+      .map(q => [xOf(toT(q.a) - DAY / 2) - 2, xOf(toT(q.b) + DAY / 2)]).sort((u, v) => u[0] - v[0]);
+    const bos = []; let c = Math.max(x0, 0);
+    for (const [u, v] of ort) { if (u > c) bos.push([c, u]); c = Math.max(c, v); }
+    if (c < Math.min(x1, S.W)) bos.push([c, Math.min(x1, S.W)]);
+    const gen = ([u, v]) => Math.min(v, S.W) - u - 13;
+    const yer = bos.find(g => gen(g) >= 70) || bos.sort((g, k) => gen(k) - gen(g))[0] || [0, 0];
+    const lx = yer[0] + 7, room = gen(yer);
     if (room > 18) {
       let t = p.ad;
       while (t.length > 2 && ctx.measureText(t).width > room) t = t.slice(0, -2) + '…';
       if (ctx.measureText(t).width <= room) { ctx.fillStyle = hov ? C.accentInk : C.text2; ctx.fillText(t, lx, y + h / 2 + 0.5); }
     }
-  }
+    if (S.donemler.slice(0, i).some(q => q.sira === p.sira && q.b >= p.a && q.a <= p.b) && x0 > 0) {   // üstteki bandın sol kenarı ayrı dursun
+      ctx.fillStyle = C.bg; ctx.fillRect(x0 - 1.5, y, 1.5, h);
+    }
+  });
 }
 function paintOverview() {  // kapsam: ilk kayıttan bugüne aylık yoğunluk + şimdiki pencere
   if (!S.ov) return;
@@ -370,7 +381,7 @@ function hitBand(x, y) {
   const G = bandGeo();
   if (!S.donemler.length || y < G.top - 1 || y > G.bottom) return null;
   const sira = y < G.top + G.row ? 0 : 1, t = tOf(x);
-  return S.donemler.find(p => p.sira === sira && t >= toT(p.a) - DAY / 2 && t <= toT(p.b) + DAY / 2) || null;
+  return S.donemler.findLast(p => p.sira === sira && t >= toT(p.a) - DAY / 2 && t <= toT(p.b) + DAY / 2) || null;   // en üstteki
 }
 const donemGit = p => zoomTo(p.a, p.b, Math.max(3, (toT(p.b) - toT(p.a)) / DAY * 0.04));
 
