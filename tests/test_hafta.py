@@ -119,6 +119,43 @@ def test_deney_noktalari():
     og, de, yol = D
     assert og["nokta"] == ["1", "0"] and og["tuttu"] == 1 and og["olculen"] == 2      # yalnız ev günleri
     assert de["nokta"][:2] == ["1", "0"] and de["nokta"][2:] == ["-"] * 3
-    assert yol["olcu_yok"] and yol["nokta"] == ["-"]
+    assert yol["olcu_yok"] and yol["nokta"] == ["-"]                                   # kayıt okunamadı
+    yol = hafta.deneyler(dt.date(2026, 12, 9), tip, {}, {}, {"2026-12-08": 25})[2]
+    assert not yol["olcu_yok"] and yol["nokta"] == ["1"] and yol["tuttu"] == 1
+    yol = hafta.deneyler(dt.date(2026, 12, 9), tip, {}, {}, {"2026-12-04": 40})[2]       # ev günü sayılmaz
+    assert yol["nokta"] == ["0"] and yol["olculen"] == 1
     assert og["sonuc"] == "sonuç 18 Ara" and og["suruyor"]
     assert hafta.deneyler(dt.date(2026, 12, 3), tip, {}, {})[0]["nokta"] == []
+
+
+def test_slayt_dakikalari_yalniz_gercek_ziyaretci(tmp_path):
+    """Deney 1 ölçüsü: sabah yol penceresinde slayt etkinliği olan dakika. Bot, otomasyon, yerel ağ, pencere dışı
+    ve başka sitenin /api'si sayılmaz. Uydurma kayıt."""
+    kok = tmp_path / "yayin"
+    (kok / "abcdefgh1234").mkdir(parents=True)
+    (kok / "m").mkdir()
+    ios = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+
+    def s(ip, zaman, istek, ua=ios, durum=200):
+        return f'{ip} - - [{zaman} +0300] "{istek} HTTP/2.0" {durum} 12 "-" "{ua}"'
+    satir = [
+        s("31.200.10.5", "08/Dec/2026:07:40:01", "GET /abcdefgh1234/"),
+        s("31.200.10.5", "08/Dec/2026:07:40:30", "POST /api/e"),          # aynı dakika: bir kez
+        s("31.200.10.5", "08/Dec/2026:07:41:05", "POST /api/e"),
+        s("31.200.10.5", "08/Dec/2026:07:42:05", "POST /api/olay"),       # başka uç
+        s("31.200.10.5", "08/Dec/2026:07:43:05", "GET /m/1.7/deck.js"),   # motor dosyası deste açılışı değil
+        s("31.200.10.5", "08/Dec/2026:12:00:00", "GET /abcdefgh1234/"),   # pencere dışı
+        s("127.0.0.1", "08/Dec/2026:07:44:00", "GET /abcdefgh1234/"),     # sunucunun kendisi
+        s("192.168.1.9", "08/Dec/2026:07:45:00", "GET /abcdefgh1234/"),   # yerel ağ
+        s("46.100.20.7", "08/Dec/2026:07:46:00", "GET /abcdefgh1234/", "Mozilla/5.0 (compatible; Googlebot/2.1)"),
+        s("46.100.20.7", "08/Dec/2026:07:47:00", "GET /abcdefgh1234/", "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/131"),
+        s("31.200.10.5", "08/Dec/2026:07:48:00", "GET /abcdefgh1234/", durum=404),
+        s("31.200.10.5", "09/Dec/2026:08:10:00", "GET /abcdefgh1234/index.html?x=1"),
+        s("31.200.10.5", "01/Dec/2026:08:10:00", "GET /abcdefgh1234/"),   # başlangıçtan önce
+        "bozuk satır",
+    ]
+    kayit = tmp_path / "access.log"
+    kayit.write_text("\n".join(satir) + "\n")
+    hafta._yol_onbellek.clear()
+    Y = hafta.slayt_dakikalari(dt.date(2026, 12, 4), str(kayit), str(kok))
+    assert Y == {"2026-12-08": 2, "2026-12-09": 1}

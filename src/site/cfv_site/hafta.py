@@ -8,7 +8,7 @@ Hafta, sadelik RAPOR §3.4: 3 bölge, ayrı panel yok.
 
 Ölçüm hakem ile aynı (ozet.hedef_listesi → hakem.olc; saatler haftalık eşdeğer). Sağlık verisi yok.
 Gerçek kipte okunanlar salt okunur: hakem kaynakları (ozet.gercek_V), verim/mola.tsv (YALNIZ tarih, dilim, dk),
-kokpit.gecmis_gunler (gün tipi + saatlik odak).
+kokpit.gecmis_gunler (gün tipi + saatlik odak), nginx erişim kaydı (YALNIZ sabah slayt dakikası sayısı; IP/UA saklanmaz).
 """
 
 from __future__ import annotations
@@ -39,6 +39,11 @@ DENEYLER = (
 )
 OGLE_ESIK, OGLE_DILIM, MOLA_EN_KISA = 40, "12-15", 10
 DERS_ESIK = 45
+# Deney 1 (yon/hedefler-v2-oneri.md): okul günü gidişte ≥ 20 dk slayt. Ölçü nginx erişim kaydından (salt okunur):
+# slayt destesi açılışı ya da kullanım olayı (POST /api/e) olan dakika sayısı, sabah yol penceresinde. IP/UA saklanmaz.
+YOL_ESIK, YOL_PENCERE = 20, ("06:30", "09:30")
+NGINX_KAYIT = "/var/log/nginx/access.log"
+SLAYT_KOK = "/srv/slide/yayin"
 KISA = {"ustunde": "üstünde", "normalde": "normalde", "altinda": "altında", "bilinmiyor": "normal yok"}
 
 
@@ -184,7 +189,110 @@ def ogle_molalari() -> dict[str, float]:
     return out
 
 
-def deneyler(bugun: dt.date, tip: dict[str, str], ogle: dict[str, float], ders: dict[str, float]) -> list[dict]:
+_KAYIT_RE = re.compile(r'^(\S+) \S+ \S+ \[([^\]]+)\] "(GET|POST) (\S+)[^"]*" (\d{3}) \S+ "[^"]*" "([^"]*)"')
+_BOT_RE = re.compile(r"bot|crawl|spider|slurp|curl|wget|python|httpx|go-http|headless|playwright|puppeteer|"
+                     r"preview|monitor|uptime|scan", re.I)
+_CIHAZ_RE = re.compile(r"iPhone|iPad|Android|Macintosh|Windows NT|X11; Linux")
+_DESTE_RE = re.compile(r"^[a-z0-9]{12}$")
+
+
+def _gercek_ziyaretci(ip: str, ua: str) -> bool:
+    """Bot, tarayıcı otomasyonu ve sunucunun kendi istekleri (yerel/özel ağ) sayılmaz."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return not (a.is_private or a.is_loopback) and bool(_CIHAZ_RE.search(ua)) and not _BOT_RE.search(ua)
+
+
+_dosya_onbellek: dict[tuple, dict[str, set[str]]] = {}
+_yol_onbellek: dict = {}
+YOL_TTL = 600
+
+
+def _kayit_dosyasi(p: str, on: re.Pattern, desteler: set[str]) -> dict[str, set[str]]:
+    """Tek kayıt dosyası → gün → sabah penceresinde slayt etkinliği olan dakikalar ("HH:MM")."""
+    import gzip
+    p0, p1 = YOL_PENCERE
+    out: dict[str, set[str]] = {}
+    op = gzip.open if p.endswith(".gz") else open
+    try:
+        with op(p, "rt", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if not on.search(line):
+                    continue
+                m = _KAYIT_RE.match(line)
+                if not m:
+                    continue
+                ip, ts, yontem, yol, durum, ua = m.groups()
+                parca = yol.split("?", 1)[0].strip("/").split("/", 1)[0]
+                if not ((yontem == "POST" and yol == "/api/e") or (yontem == "GET" and parca in desteler)):
+                    continue
+                if not durum.startswith(("2", "3")) or not _gercek_ziyaretci(ip, ua):
+                    continue
+                try:
+                    t = dt.datetime.strptime(ts, "%d/%b/%Y:%H:%M:%S %z").astimezone(DEFAULT_TZ)
+                except ValueError:
+                    continue
+                hm = t.strftime("%H:%M")
+                if p0 <= hm < p1:
+                    out.setdefault(t.date().isoformat(), set()).add(hm)
+    except OSError:
+        pass
+    return out
+
+
+def slayt_dakikalari(bas: dt.date, kayit: str | None = None, kok: str | None = None) -> dict[str, int]:
+    """Gün → sabah yol penceresinde slayt etkinliği olan dakika sayısı (yalnız sayı; IP, UA, yol bellekte kalır).
+    Etkinlik: slide.tunapro.xyz destesi açılışı (GET /<12 karakter deste>/) ya da izleyicinin olay gönderimi
+    (POST /api/e, sayfa görünürken ~10 sn'de bir). Yalnız bas'tan sonra değişmiş kayıt dosyaları okunur;
+    dönmüş (değişmeyen) dosyalar dosya başına, sonuç 10 dk önbellekte."""
+    import glob
+    import time
+    kayit = kayit or os.environ.get("CFV_SITE_NGINX_KAYIT", NGINX_KAYIT)
+    kok = kok or os.environ.get("CFV_SITE_SLAYT_KOK", SLAYT_KOK)
+    anahtar = (bas, kayit, kok)
+    if _yol_onbellek.get("anahtar") == anahtar and time.monotonic() - _yol_onbellek["t"] < YOL_TTL:
+        return _yol_onbellek["deger"]
+    try:
+        desteler = {d for d in os.listdir(kok) if _DESTE_RE.match(d)}
+    except OSError:
+        desteler = set()
+    on = re.compile("|".join([re.escape('"POST /api/e ')] + [re.escape(f" /{d}") for d in sorted(desteler)]))
+    esik = dt.datetime.combine(bas, dt.time(), DEFAULT_TZ).timestamp()
+    dakika: dict[str, set[str]] = {}
+    for p in sorted(glob.glob(kayit + "*")):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        if st.st_mtime < esik:
+            continue
+        k = (p, st.st_mtime_ns, st.st_size, frozenset(desteler))
+        if k not in _dosya_onbellek:
+            _dosya_onbellek[k] = _kayit_dosyasi(p, on, desteler)
+        for g, v in _dosya_onbellek[k].items():
+            if g >= bas.isoformat():
+                dakika.setdefault(g, set()).update(v)
+    canli = {(p, a, b, c) for p, a, b, c in _dosya_onbellek if os.path.exists(p)}
+    for k in [k for k in _dosya_onbellek if k not in canli or (k[0] == kayit and k[1:3] != _son_imza(kayit))]:
+        del _dosya_onbellek[k]
+    out = {g: len(v) for g, v in dakika.items()}
+    _yol_onbellek.update(anahtar=anahtar, t=time.monotonic(), deger=out)
+    return out
+
+
+def _son_imza(p: str) -> tuple:
+    try:
+        st = os.stat(p)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ()
+
+
+def deneyler(bugun: dt.date, tip: dict[str, str], ogle: dict[str, float], ders: dict[str, float],
+             yol: dict[str, int] | None = None) -> list[dict]:
     """Her deney: bugüne kadarki (bugün hariç) uygun günlerde tuttu/tutmadı/veri yok noktaları."""
     bit = min(DENEY_BIT, bugun - dt.timedelta(days=1))
     gunler = [DENEY_BAS + dt.timedelta(days=i) for i in range((bit - DENEY_BAS).days + 1)] if bit >= DENEY_BAS else []
@@ -201,32 +309,40 @@ def deneyler(bugun: dt.date, tip: dict[str, str], ogle: dict[str, float], ders: 
             for g in gunler:
                 v = ders.get(g.isoformat())
                 nokta.append("-" if v is None else "1" if v >= DERS_ESIK else "0")
-        else:
-            nokta = ["-" for g in gunler if tip.get(g.isoformat()) == "okul günü"]
+        else:                          # yol: kayıt varsa slaytsız gün de ölçülmüş sayılır (0 dk = tutmadı)
+            for g in gunler:
+                if tip.get(g.isoformat()) != "okul günü":
+                    continue
+                nokta.append("-" if yol is None else "1" if yol.get(g.isoformat(), 0) >= YOL_ESIK else "0")
         olculen = sum(1 for n in nokta if n != "-")
         out.append({**D, "aralik": aralik_metin(DENEY_BAS, DENEY_BIT), "nokta": nokta, "tuttu": nokta.count("1"),
                     "olculen": olculen, "suruyor": bugun <= DENEY_BIT,
                     "sonuc": f"sonuç {kisa_tarih(DENEY_BIT + dt.timedelta(days=1))}" if bugun <= DENEY_BIT else "bitti",
-                    "olcu_yok": D["kod"] == "yol"})
+                    "olcu_yok": D["kod"] == "yol" and yol is None})
     return out
 
 
-def _deney_kaynak(sentetik: bool, bugun: dt.date, tip: dict[str, str]) -> tuple[dict, dict]:
+def _deney_kaynak(sentetik: bool, bugun: dt.date, tip: dict[str, str]) -> tuple[dict, dict, dict | None]:
     if sentetik:
-        ogle, ders = {}, {}
+        ogle, ders, yol = {}, {}, {}
         g = DENEY_BAS
         while g < bugun:
             r = random.Random(f"deney-{g.isoformat()}")
             ogle[g.isoformat()] = round(max(12.0, r.gauss(36, 9)))
             ders[g.isoformat()] = round(max(0.0, r.gauss(52, 20)))
+            yol[g.isoformat()] = round(max(0.0, r.gauss(22, 12)))
             g += dt.timedelta(days=1)
-        return ogle, ders
+        return ogle, ders, yol
     from cfv_site import ozet
     V = ozet.gercek_V(bugun)
     Z, zs = V["zihin"], V["zihin_son"]
     ders = {g: z.get("ders", 0.0) + z.get("ogrenme", 0.0) for g, z in Z.items()
             if zs and g <= zs and g >= DENEY_BAS.isoformat()}
-    return ogle_molalari(), ders
+    try:
+        yol = slayt_dakikalari(DENEY_BAS) if os.access(os.environ.get("CFV_SITE_NGINX_KAYIT", NGINX_KAYIT), os.R_OK) else None
+    except Exception:  # noqa: BLE001 — kayıt okunamazsa deney "ölçü yok" kalır
+        yol = None
+    return ogle_molalari(), ders, yol
 
 
 # ------------------------------------------------------------------------------------------- 7 gün
