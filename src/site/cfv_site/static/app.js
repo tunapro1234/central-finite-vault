@@ -12,6 +12,7 @@ const GUNLER = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 const fmtDk = m => m >= 60 ? `${Math.floor(m / 60)} sa${m % 60 ? ' ' + (m % 60) + ' dk' : ''}` : `${m} dk`;
 const fmtT = t => { const x = new Date(t); return `${String(x.getUTCHours()).padStart(2, '0')}:${String(x.getUTCMinutes()).padStart(2, '0')}`; };
 const parseL = s => Date.parse(s + ':00Z');   // sunucunun yerel saati "YYYY-MM-DDTHH:MM" → çizgi zamanı (yerel = UTC gibi)
+const nowL = () => Date.now() + 3 * 36e5;    // şimdi, aynı kodlamada (sunucu saati Europe/Istanbul = UTC+3, yaz saati yok)
 const SAAT_GUN = 3.2;                          // aralık bundan kısaysa saat düzeyi: şeritler dakika blokları
 const fmtN = n => n >= 1000 ? (n / 1000).toFixed(n >= 1e4 ? 0 : 1) + 'b' : String(n);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -77,7 +78,7 @@ function bandGeo() {
 }
 function ovGeo() {
   const m = S.W < 600, h = m ? 18 : 20, x0 = 12, x1 = S.W - 12;
-  const a = toT(S.meta.first), b = Math.max(toT(S.meta.last), Date.now()) + 30 * DAY;
+  const a = toT(S.meta.first), b = Math.max(toT(S.meta.last), nowL()) + 30 * DAY;
   return { h, y: S.H - h - (m ? 8 : 30), x0, x1, a, b, X: t => x0 + (t - a) / (b - a) * (x1 - x0), T: x => a + (x - x0) / (x1 - x0) * (b - a) };
 }
 function bucketStep() {  // kova genişliği ≥ 2,5 px olacak en ince adım (saat düzeyinde gün: "kayıt yok" ve kart için)
@@ -120,7 +121,7 @@ const sim = d3.forceSimulation([])
 
 // ------------------------------------------------------------------ görünüm
 function setView(t0, t1, keepNodes = true) {
-  const first = toT(S.meta.first) - 60 * DAY, last = Math.max(toT(S.meta.last), Date.now()) + 60 * DAY;
+  const first = toT(S.meta.first) - 60 * DAY, last = Math.max(toT(S.meta.last), nowL()) + 60 * DAY;
   let span = Math.min(Math.max(t1 - t0, DAY / 4), (last - first) * 1.15);
   const eskiSaat = S.meta && S.t1 > S.t0 + 1 ? saatModu() : null;
   let c = (t0 + t1) / 2;
@@ -288,16 +289,18 @@ function hatchPattern() {  // "kayıt yok": kaynak başlamadan önceki alan
   return (hatch = ctx.createPattern(p, 'repeat'));
 }
 
+// gelecek tarafında yalnız takvim (plan) şeridi sürer; diğer şeritler ve izler şimdi çizgisinde biter
+const xGelecek = () => Math.max(0, Math.min(S.W, xOf(nowL())));
 function paintIz(G) {  // iğnelenen kişi/grup şeritleri: gün/hafta/ay ısı (vurgu rengi); saat düzeyinde mesaj blokları
-  const C = S.colors, hr = saatModu() && S.saat;
+  const C = S.colors, hr = saatModu() && S.saat, xF = xGelecek();
   S.pins.forEach((p, i) => {
     const y = G.izTop + i * (G.h + G.gap), h = G.h;
-    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, S.W, h);
+    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, xF, h);
     if (hr) {
       for (const e of S.saat) {
         if (e.s !== 'mesaj' || e.kim !== p.ad) continue;
-        const x0 = xOf(e.a), x1 = xOf(e.b);
-        if (x1 < 0 || x0 > S.W) continue;
+        const x0 = xOf(e.a), x1 = Math.min(xOf(e.b), xF);
+        if (x1 <= x0 || x1 < 0 || x0 > S.W) continue;
         ctx.globalAlpha = 0.55 + 0.45 * Math.min(1, (e.n || 1) / 12); ctx.fillStyle = C.accent;
         roundRect(x0, y + 1, Math.max(3, x1 - x0), h - 2, 2); ctx.fill(); ctx.globalAlpha = 1;
       }
@@ -307,8 +310,8 @@ function paintIz(G) {  // iğnelenen kişi/grup şeritleri: gün/hafta/ay ısı 
     if (!r) return;
     const mx = Math.max(1, ...r.buckets.map(b => b.n));
     for (const b of r.buckets) {
-      const x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = xOf(bucketEnd(b.d, r.step));
-      if (x1 < 0 || x0 > S.W) continue;
+      const x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = Math.min(xOf(bucketEnd(b.d, r.step)), xF);
+      if (x1 <= x0 || x1 < 0 || x0 > S.W) continue;
       ctx.fillStyle = C.accent; ctx.globalAlpha = 0.15 + 0.85 * Math.sqrt(b.n / mx);
       ctx.fillRect(x0, y, Math.max(1, x1 - x0 - (x1 - x0 > 4 ? 1 : 0)), h); ctx.globalAlpha = 1;
     }
@@ -373,19 +376,19 @@ const donemGit = p => zoomTo(p.a, p.b, Math.max(3, (toT(p.b) - toT(p.a)) / DAY *
 function paintLanes() {
   paintIz(laneGeo());
   if (saatModu() && S.saat) return paintHourLanes();
-  const C = S.colors, G = laneGeo(), { step, kaynak, buckets } = S.lanes, mx = {};
+  const C = S.colors, G = laneGeo(), { step, kaynak, buckets } = S.lanes, mx = {}, xF = xGelecek();
   for (const b of buckets) for (const L of LANES) if (L.k !== 'yer') mx[L.k] = Math.max(mx[L.k] || 1, b[L.k] || 0);
   LANES.forEach((L, i) => {
-    const y = G.top + i * (G.h + G.gap), h = G.h;
-    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, S.W, h);
+    const y = G.top + i * (G.h + G.gap), h = G.h, xe = L.k === 'takvim' ? S.W : xF;
+    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, xe, h);
     const ilk = kaynak && kaynak[L.k];
-    const xs = ilk ? Math.min(S.W, xOf(Date.parse(ilk + 'T00:00:00Z'))) : S.W;
+    const xs = ilk ? Math.min(xe, xOf(Date.parse(ilk + 'T00:00:00Z'))) : xe;
     if (xs > 0) { ctx.fillStyle = hatchPattern(); ctx.fillRect(0, y, xs, h); }
     for (const b of buckets) {
       const v = b[L.k];
       if (!v) continue;
-      const x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = xOf(bucketEnd(b.d, step));
-      if (x1 < 0 || x0 > S.W) continue;
+      const x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = Math.min(xOf(bucketEnd(b.d, step)), xe);
+      if (x1 <= x0 || x1 < 0 || x0 > S.W) continue;
       const w = Math.max(1, x1 - x0 - (x1 - x0 > 4 ? 1 : 0));
       if (L.k === 'yer') {  // kovadaki günlerin yer payı: okul · ev · dışarı üst üste
         const n = Object.values(v).reduce((a, c) => a + c, 0);
@@ -407,21 +410,31 @@ function paintLanes() {
 
 // ------------------------------------------------------------------ saat düzeyi + olay zinciri
 const laneIdx = k => LANES.findIndex(L => L.k === k);
+
 const dk = e => Math.max(1, Math.round((e.b - e.a) / 6e4));
 function paintHourLanes() {  // her şerit dakika blokları; zincir açıksa zincir dışı bloklar soluk
-  const C = S.colors, G = laneGeo(), kaynak = S.lanes.kaynak || {};
+  const C = S.colors, G = laneGeo(), kaynak = S.lanes.kaynak || {}, xF = xGelecek();
   const zin = S.zincir || S.zincirSabit, inZ = zin ? new Set([zin.kok, ...zin.list]) : null;
   LANES.forEach((L, i) => {
-    const y = G.top + i * (G.h + G.gap);
-    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, S.W, G.h);
-    const ilk = kaynak[L.k], xs = ilk ? Math.min(S.W, xOf(Date.parse(ilk + 'T00:00:00Z'))) : S.W;
+    const y = G.top + i * (G.h + G.gap), xe = L.k === 'takvim' ? S.W : xF;
+    ctx.fillStyle = C.bg2; ctx.fillRect(0, y, xe, G.h);
+    const ilk = kaynak[L.k], xs = ilk ? Math.min(xe, xOf(Date.parse(ilk + 'T00:00:00Z'))) : xe;
     if (xs > 0) { ctx.fillStyle = hatchPattern(); ctx.fillRect(0, y, xs, G.h); }
   });
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = `500 ${S.W < 600 ? 9 : 10}px ${C.font}`;
-  for (const e of S.saat) {
+  // çakışan takvim blokları: sonra başlayan üstte çizilir; öncekinin etiketi onun başladığı yerde biter
+  // (önü dar kalırsa etiket, üstteki blokların bittiği yerden sonraki kuyruğa yazılır)
+  const tak = S.saat.filter(e => e.s === 'takvim').sort((p, q) => p.a - q.a || q.b - p.b), kes = new Map(), kuyruk = new Map(), ust = new Set();
+  tak.forEach((e, i) => {
+    const ns = tak.slice(i + 1).filter(f => f.a < e.b);
+    if (!ns.length) return;
+    kes.set(e, ns[0].a); ns.forEach(f => ust.add(f));
+    const son = Math.max(...ns.map(f => f.b)); if (son < e.b) kuyruk.set(e, son);
+  });
+  for (const e of [...S.saat.filter(e => e.s !== 'takvim'), ...tak]) {
     const i = laneIdx(e.s); if (i < 0) continue;
-    const x0 = xOf(e.a), x1 = xOf(e.b);
-    if (x1 < 0 || x0 > S.W) continue;
+    const x0 = xOf(e.a), x1 = e.s === 'takvim' ? xOf(e.b) : Math.min(xOf(e.b), xF);   // gelecekte yalnız takvim
+    if (x1 < 0 || x0 > S.W || x1 <= x0 && e.s !== 'takvim') continue;
     const y = G.top + i * (G.h + G.gap), w = Math.max(2, x1 - x0), ince = e.s === 'mesaj' || e.s === 'foto';
     let a = ince ? 0.35 + 0.65 * Math.min(1, (e.n || 1) / 12) : 1;
     if (inZ && !inZ.has(e) && e.s !== 'yer') a *= 0.25;
@@ -429,11 +442,15 @@ function paintHourLanes() {  // her şerit dakika blokları; zincir açıksa zin
     ctx.fillStyle = e.s === 'yer' ? C['yer_' + e.k] : C['lane_' + e.s];
     roundRect(x0, y + (ince ? 2 : 0), w, G.h - (ince ? 4 : 0), 2); ctx.fill();
     ctx.globalAlpha = 1;
+    if (ust.has(e)) { ctx.fillStyle = C.bg; ctx.fillRect(x0 - 1, y, 1.5, G.h); ctx.fillRect(x0 + w - 0.5, y, 1.5, G.h); }   // üstteki blok ayrı dursun
     const lab = e.s === 'takvim' ? e.ad : e.s === 'yer' ? YER_AD[e.k] : e.s === 'odak' || e.s === 'video' ? fmtDk(dk(e)) : '';
-    if (lab && w > ctx.measureText(lab).width + 8) {
-      ctx.save(); ctx.beginPath(); ctx.rect(x0, y, w, G.h); ctx.clip();
+    let lx = x0, wl = kes.has(e) ? Math.min(w, xOf(kes.get(e)) - x0 - 1) : w;     // etiketin görünür aralığı
+    const tw = lab ? ctx.measureText(lab).width : 0;
+    if (lab && wl <= tw + 8 && kuyruk.has(e)) { lx = xOf(kuyruk.get(e)) + 1; wl = x1 - lx; }
+    if (lab && wl > tw + 8) {
+      ctx.save(); ctx.beginPath(); ctx.rect(lx, y, wl, G.h); ctx.clip();
       ctx.fillStyle = e.s === 'yer' && e.k === 'ev' ? C.text2 : C.bg;
-      ctx.fillText(lab, Math.max(x0 + 4, Math.min(64, x0 + w - ctx.measureText(lab).width - 4)), y + G.h / 2 + 0.5);
+      ctx.fillText(lab, Math.max(lx + 4, Math.min(64, lx + wl - tw - 4)), y + G.h / 2 + 0.5);
       ctx.restore();
     }
   }
@@ -623,7 +640,7 @@ function paint() {
   }
 
   // şimdi: ince vurgu çizgisi
-  const xn = xOf(Date.now());
+  const xn = xOf(nowL());
   if (xn >= 0 && xn <= W) {
     ctx.strokeStyle = C.accentA; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(Math.round(xn) + .5, 0); ctx.lineTo(Math.round(xn) + .5, H); ctx.stroke();
@@ -661,28 +678,29 @@ function paint() {
 
   // düğümler
   for (const d of S.nodes.values()) {
-    ctx.globalAlpha = lit(d) ? 1 : zinAd ? 0.12 : 0.28;
+    const on = lit(d), r = zinAd && !on ? Math.max(2.5, d.r * 0.4) : d.r;   // zincir açıkken soluk düğüm küçülür
+    ctx.globalAlpha = on ? 1 : zinAd ? 0.12 : 0.28;
     const col = C[d.type];
     if (d.type === 'calendar') {
-      const s = d.r * 1.6;
+      const s = r * 1.6;
       ctx.fillStyle = col; roundRect(d.x - s / 2, d.y - s / 2, s, s, 3); ctx.fill();
     } else if (d.type === 'photos') {
-      const img = d.r >= 9 ? thumb(d.media) : null;
-      ctx.save(); ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-      if (img) { ctx.clip(); const s = d.r * 2; ctx.drawImage(img, d.x - d.r, d.y - d.r, s, s); }
+      const img = r >= 9 ? thumb(d.media) : null;
+      ctx.save(); ctx.beginPath(); ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
+      if (img) { ctx.clip(); const s = r * 2; ctx.drawImage(img, d.x - r, d.y - r, s, s); }
       else { ctx.fillStyle = col; ctx.fill(); }
       ctx.restore();
-      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, r, 0, Math.PI * 2); ctx.stroke();
     } else if (d.type === 'note') {
       ctx.fillStyle = col; ctx.beginPath();
-      ctx.moveTo(d.x, d.y - d.r * 1.3); ctx.lineTo(d.x + d.r * 1.1, d.y); ctx.lineTo(d.x, d.y + d.r * 1.3); ctx.lineTo(d.x - d.r * 1.1, d.y);
+      ctx.moveTo(d.x, d.y - r * 1.3); ctx.lineTo(d.x + r * 1.1, d.y); ctx.lineTo(d.x, d.y + r * 1.3); ctx.lineTo(d.x - r * 1.1, d.y);
       ctx.closePath(); ctx.fill();
     } else {
-      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill();
-      if (d.type === 'chat') { ctx.fillStyle = C.bg; ctx.beginPath(); ctx.arc(d.x, d.y, d.r * 0.45, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(d.x, d.y, r, 0, Math.PI * 2); ctx.fill();
+      if (d.type === 'chat') { ctx.fillStyle = C.bg; ctx.beginPath(); ctx.arc(d.x, d.y, r * 0.45, 0, Math.PI * 2); ctx.fill(); }
     }
     if (d === S.selected || S.pinIds.has(d.id)) {
-      ctx.strokeStyle = C.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, d.r + 4, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = C.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, r + 4, 0, Math.PI * 2); ctx.stroke();
     }
   }
   ctx.globalAlpha = 1;
@@ -694,7 +712,7 @@ function paint() {
     focus ? -1 : d.type === 'person' ? 100 + d.r : d.type === 'chat' ? 90 + d.r :
     d.type === 'calendar' ? (spanDays < 60 || d.r >= 9 ? 50 + d.r : -1) :
     d.type === 'photos' ? (spanDays < 40 ? 20 + d.r : -1) : d.type === 'note' && spanDays < 25 ? 10 : -1;
-  const cand = [...S.nodes.values()].map(d => [prio(d), d]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]);
+  const cand = [...S.nodes.values()].filter(d => !zinAd || lit(d)).map(d => [prio(d), d]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]);
   const boxes = [];
   for (const [, d] of cand) {
     ctx.font = `${d.type === 'person' ? 600 : 400} 12px ${C.font}`;
@@ -1036,7 +1054,7 @@ function drawSpark(c, weeks) {
   const g = c.getContext('2d'); g.scale(dpr, dpr);
   if (!weeks.length) return;
   const t0 = Math.min(toT(S.meta.first), toT(weeks[0].d));
-  const t1 = Math.max(toT(weeks[weeks.length - 1].d) + 7 * DAY, Date.now());
+  const t1 = Math.max(toT(weeks[weeks.length - 1].d) + 7 * DAY, nowL());
   const X = t => (t - t0) / (t1 - t0) * r.width, mid = r.height * 0.55;
   let mw = 1, mp = 1;
   for (const w of weeks) { mw = Math.max(mw, w.whatsapp || 0); mp = Math.max(mp, w.photo || 0); }
@@ -1246,10 +1264,10 @@ async function refreshMeta() {
   }
   izGuncel();
   api('/api/donemler').then(r => { S.donemler = r.donemler || []; draw(); }).catch(() => {});
-  api(`/api/lanes?from=${S.meta.first}&to=${toD(Date.now())}&step=month`)
+  api(`/api/lanes?from=${S.meta.first}&to=${toD(nowL())}&step=month`)
     .then(r => { S.ov = r.buckets.map(b => ({ d: b.d, v: (b.mesaj || 0) + (b.foto || 0) + (b.takvim || 0) })); draw(); }).catch(() => {});
   const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\.\.(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)$/);
   const hT = x => x.includes('T') ? parseL(x) : toT(x);
   if (h) setView(hT(h[1]), hT(h[2]), false);
-  else { const now = Date.now(); setView(now - 7 * DAY, now + DAY, false); }  // şimdi−7g … şimdi+1g (meta.last kullanılmaz)
+  else { const now = nowL(); setView(now - 7 * DAY, now + DAY, false); }  // şimdi−7g … şimdi+1g (meta.last kullanılmaz)
 })();
