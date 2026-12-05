@@ -71,10 +71,14 @@ def test_kaynaklar_sayim_ve_durmus(tmp_path, monkeypatch):
     Q = kesif.kaynaklar(BUGUN)
     assert Q["sayi"] == 3 and Q["canli"] == 2 and Q["durmus"] is None                 # durum dosyası yok: tahmin yok
     assert Q["noktalar"] == ["canli", "canli", "eski"]
-    (tmp_path / "durum.json").write_text(json.dumps({"kaynaklar": {"c": "durdu", "a": "canli"}}))
+    (tmp_path / "durum.json").write_text(json.dumps({"kaynaklar": {"c": "durdu", "a": "canli", "b": "tek", "x": "canli"},
+                                                    "uretildi": "5 Ara 2026"}))
     monkeypatch.setenv("CFV_SITE_KAYNAK_DURUM", str(tmp_path / "durum.json"))
     Q = kesif.kaynaklar(BUGUN)
-    assert Q["durmus"] == 1 and Q["noktalar"][-1] == "durdu"
+    assert Q["durmus"] == 1 and Q["noktalar"] == ["canli", "eski", "durdu"]        # tek = gri; x aylik'te yok: sayılmaz
+    (tmp_path / "durum.json").write_text(json.dumps({"kaynaklar": {"c": "durdu", "a": "canli"}}))
+    Q = kesif.kaynaklar(BUGUN)
+    assert Q["sayi"] == 2 and Q["canli"] == 1                                     # b durum'da yok (veri bekliyor): nokta yok
     monkeypatch.setenv("CFV_SITE_AYLIK", str(tmp_path / "olmayan.json"))
     assert kesif.kaynaklar(BUGUN) is None
 

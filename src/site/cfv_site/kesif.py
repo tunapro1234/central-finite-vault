@@ -6,7 +6,8 @@
 
 Gidiş (→ Hafta kıvılcımları) ve Eski Özet (?eski=1 adresi açık kalır) kalktı. /zaman motoruna dokunulmaz.
 Kaynak sayıları cfv-main'in veri haritası dosyasından (aylik.json: kaynak → ay → adet) okunur, yalnız sayı;
-"durmuş" yalnız cfv-main'in durum dosyası varsa yazılır (tahmin edilmez). Sentetik kipte gerçek dosya okunmaz.
+"durmuş" yalnız cfv-main'in durum dosyası (durum.json: canli/durdu/tek) varsa yazılır, tahmin edilmez; dosya varken
+noktayı o belirler, aylik'te olup durum'da olmayan kaynak (henüz veri gelmemiş) nokta olmaz. Sentetik kipte gerçek dosya okunmaz.
 """
 
 from __future__ import annotations
@@ -70,8 +71,10 @@ def kaynaklar(bugun: dt.date) -> dict | None:
     for k, aylar in A.items():
         if not isinstance(aylar, dict) or not any(aylar.values()):
             continue
-        if durum and durum.get(k) == "durdu":
-            noktalar.append("durdu")
+        if durum:   # durum dosyası karar verir: canli · durdu · tek (tek seferlik aktarım = gri); dosyada yoksa nokta yok
+            if k not in durum:
+                continue                                  # ör. hiç veri gelmemiş köprü: "bekliyor", gösterilmez
+            noktalar.append({"canli": "canli", "durdu": "durdu"}.get(durum[k], "eski"))
         else:
             noktalar.append("canli" if (aylar.get(bu) or aylar.get(gecen)) else "eski")
     noktalar.sort(key=("canli", "eski", "durdu").index)
