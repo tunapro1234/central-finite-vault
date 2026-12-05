@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+import re
 import sqlite3
 import threading
 from bisect import bisect_left, bisect_right
@@ -26,6 +27,43 @@ DENSITY_KINDS = {"photo": "photo", "video": "photo", "whatsapp": "whatsapp", "ca
 # kişinin o dönemdeki ağırlığı: bir ortak etkinlik ≈ 15 mesaj
 WEIGHT = {"whatsapp": 1, "email": 2, "photo": 4, "video": 4, "note": 3, "calendar": 15}
 MAX = {"person": 45, "calendar": 45, "photos": 45, "note": 20, "chat": 12}
+
+
+# Sağlık verisi yalnız /saglik'te (PLAN kuralı). Takvim/not başlığı ya da WhatsApp grup adı bu sözcükleri taşıyan
+# olay zaman çizgisinin HİÇBİR ucunda görünmez ve hiçbir sayıma girmez (yoğunluk, kişi ağırlığı, grup, arşiv toplamı).
+# Başlıklar yalnız bellekte sınanır; hiçbir yere yazılmaz.
+SAGLIK_BASLIK = re.compile(
+    r"\b(uyku|uyu(?:dum|du|ma|yor)|uyan(?:dı|ış|ma)|yatış|kilo(?!metre)|tartı|kalori|kcal|diyet|diet|öğün|ogun|"
+    r"sinir|öfke|ofke|ilaç|ilac|doktor|hastane|terapi|psikolog|nabız|nabiz|zepp|sleep|weight|calorie|meal)")
+# re.I kullanılmaz: Python'da i/ı/İ büyük-küçük eşdeğer sayılır ("Sınır" → "sinir" yanlış eşleşir). Küçük harfe iki
+# yoldan çevrilir: Türkçe (I→ı, İ→i) ve düz (DIET → diet). Büyük harf belirsizse ("SINIR") gizleme yönünde yanılır.
+
+
+def saglik_basligi(baslik: str | None) -> bool:
+    if not baslik:
+        return False
+    tr = baslik.replace("İ", "i").replace("I", "ı").lower()
+    return bool(SAGLIK_BASLIK.search(tr) or SAGLIK_BASLIK.search(baslik.lower().replace("i̇", "i")))
+
+
+def gizli_idler(conn: sqlite3.Connection) -> frozenset[int]:
+    """Gizlenecek olay kimlikleri: sağlık başlıklı takvim/not + adı sağlık sözcüğü taşıyan WA grubunun mesajları.
+    DB sürümü başına bir kez hesaplanır (Store.gizli); sorgular düz SQL `e.id NOT IN (...)` ile süzer."""
+    ids = {i for i, t in conn.execute("SELECT id, title FROM event WHERE kind IN ('calendar','note')")
+           if saglik_basligi(t)}
+    jids = {j for j, t in conn.execute(
+        "SELECT json_extract(payload, '$.chat_jid'), title FROM event WHERE kind = 'whatsapp' "
+        "AND json_extract(payload, '$.chat_type') = 'group' GROUP BY 1, 2") if saglik_basligi(t)}
+    if jids:
+        q = ",".join("?" * len(jids))
+        ids |= {i for i, in conn.execute(
+            f"SELECT id FROM event WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_jid') IN ({q})", list(jids))}
+    return frozenset(ids)
+
+
+def gizli_kosul(ids: frozenset[int]) -> str:
+    """SQL koşulu (yalnız tamsayı kimlik; dışarıdan metin girmez)."""
+    return f"e.id NOT IN ({','.join(str(int(i)) for i in sorted(ids))})" if ids else "1"
 
 
 def open_ro(path: Path) -> sqlite3.Connection:
@@ -73,7 +111,9 @@ def step_for(span_days: int) -> str:
 class Model:
     """Bir DB anlık görüntüsü + karar sürümü için hesaplanmış her şey."""
 
-    def __init__(self, conn: sqlite3.Connection, decisions: Decisions):
+    def __init__(self, conn: sqlite3.Connection, decisions: Decisions, gizli: str = "1"):
+        GIZLI = gizli
+        self.gizli = gizli
         self.aliases = match.load_aliases(conn)
         self.candidates = match.read_candidates(conn, self.aliases)
         self.effective = decisions.effective()
@@ -98,7 +138,7 @@ class Model:
         self.pday: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
         for pid, day, kind, n in conn.execute(
                 "SELECT ep.person_id, e.local_date, e.kind, count(DISTINCT e.id) FROM event_person ep "
-                "JOIN event e ON e.id = ep.event_id WHERE e.kind != 'dream' GROUP BY 1, 2, 3 ORDER BY 2"):
+                f"JOIN event e ON e.id = ep.event_id WHERE e.kind != 'dream' AND {GIZLI} GROUP BY 1, 2, 3 ORDER BY 2"):
             cid = self.canon_of_person.get(pid)
             if cid is not None:
                 self.pday[cid].append((day, kind, n))
@@ -109,7 +149,7 @@ class Model:
         self.dens: list[dict[str, int]] = []
         cur = None
         for day, kind, n in conn.execute(
-                "SELECT local_date, kind, count(*) FROM event GROUP BY 1, 2 ORDER BY 1"):
+                f"SELECT local_date, kind, count(*) FROM event e WHERE {GIZLI} GROUP BY 1, 2 ORDER BY 1"):
             k = DENSITY_KINDS.get(kind)
             if not k:
                 continue
@@ -122,18 +162,18 @@ class Model:
         # grup sohbetleri: sohbet × gün mesaj sayısı + üyeler
         self.chat_day: dict[str, list[tuple[str, int]]] = defaultdict(list)
         for chat, day, n in conn.execute(
-                "SELECT json_extract(payload, '$.chat_jid'), local_date, count(*) FROM event "
-                "WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_type') = 'group' "
+                "SELECT json_extract(payload, '$.chat_jid'), local_date, count(*) FROM event e "
+                f"WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_type') = 'group' AND {GIZLI} "
                 "GROUP BY 1, 2 ORDER BY 2"):
             self.chat_day[chat].append((day, n))
         self.chat_name = {jid: name for jid, name in conn.execute(
-            "SELECT json_extract(payload, '$.chat_jid'), max(title) FROM event "
-            "WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_type') = 'group' GROUP BY 1")}
+            "SELECT json_extract(payload, '$.chat_jid'), max(title) FROM event e "
+            f"WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_type') = 'group' AND {GIZLI} GROUP BY 1")}
         self.chat_members: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
         for chat, pid, n in conn.execute(
                 "SELECT json_extract(e.payload, '$.chat_jid'), ep.person_id, count(*) FROM event e "
                 "JOIN event_person ep ON ep.event_id = e.id WHERE e.kind = 'whatsapp' "
-                "AND ep.role = 'sender' GROUP BY 1, 2"):
+                f"AND ep.role = 'sender' AND {GIZLI} GROUP BY 1, 2"):
             cid = self.canon_of_person.get(pid)
             if cid is not None:
                 self.chat_members[chat][cid] += n
@@ -182,7 +222,7 @@ class Store:
                             "SELECT 1 FROM meta WHERE key = 'synthetic' AND value = '1'").fetchone():
                         self._model = None
                         raise NotSynthetic(str(self.db_path))
-                    self._model = Model(c, self.decisions)
+                    self._model = Model(c, self.decisions, gizli_kosul(gizli_idler(c)))
                 self._key = key
             return self._model
 
@@ -239,7 +279,8 @@ class Store:
                 SELECT e.id, e.title, e.start_utc, e.end_utc, e.local_date, e.time_quality,
                        (SELECT count(*) FROM event_link l WHERE l.b = e.id AND l.kind = 'photo_at') photos,
                        (SELECT group_concat(person_id) FROM event_person WHERE event_id = e.id) people
-                FROM event e WHERE e.kind = 'calendar' AND e.local_date BETWEEN ? AND ?""", (d0, d1)).fetchall()
+                FROM event e WHERE e.kind = 'calendar' AND e.local_date BETWEEN ? AND ? AND """ + m.gizli,
+                (d0, d1)).fetchall()
             def cal_score(r):
                 days = 0
                 if r["end_utc"]:
@@ -296,7 +337,7 @@ class Store:
             for r in c.execute(
                     "SELECT e.id, e.title, e.local_date, length(e.body) L, "
                     "(SELECT group_concat(person_id) FROM event_person WHERE event_id = e.id) people "
-                    "FROM event e WHERE e.kind = 'note' AND e.local_date BETWEEN ? AND ? "
+                    f"FROM event e WHERE e.kind = 'note' AND e.local_date BETWEEN ? AND ? AND {m.gizli} "
                     "ORDER BY L DESC LIMIT ?", (d0, d1, MAX["note"])):
                 nodes.append({"id": f"n:{r['id']}", "type": "note", "label": r["title"] or "(not)",
                               "t": r["local_date"], "w": r["L"] or 1})
@@ -353,7 +394,7 @@ class Store:
             events = [dict(r) for r in c.execute(
                 f"SELECT DISTINCT e.id, e.title, e.local_date d, e.kind, ep.role FROM event_person ep "
                 f"JOIN event e ON e.id = ep.event_id WHERE ep.person_id IN ({q}) "
-                f"AND e.kind IN ('calendar','note') ORDER BY e.start_utc DESC LIMIT 200", pids)]
+                f"AND e.kind IN ('calendar','note') AND {m.gizli} ORDER BY e.start_utc DESC LIMIT 200", pids)]
         root = m.root_of_canon[cid]
         edges = [{"a": self.alias_view(m, e.a), "b": self.alias_view(m, e.b), "via": e.via,
                   "method": e.method, "method_label": match.METHOD_LABEL.get(e.method, "elle"),
@@ -393,8 +434,8 @@ class Store:
     def calendar_event(self, eid: int) -> dict | None:
         m = self.model()
         with self.conn() as c:
-            r = c.execute("SELECT id, title, body, start_utc, end_utc, local_date, time_quality FROM event "
-                          "WHERE id = ? AND kind IN ('calendar','note')", (eid,)).fetchone()
+            r = c.execute("SELECT id, title, body, start_utc, end_utc, local_date, time_quality FROM event e "
+                          f"WHERE id = ? AND kind IN ('calendar','note') AND {m.gizli}", (eid,)).fetchone()
             if not r:
                 return None
             ppl = {m.canon_of_person.get(p) for p, in c.execute(
