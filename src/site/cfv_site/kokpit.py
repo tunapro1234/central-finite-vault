@@ -1233,7 +1233,9 @@ def _t_satir(ad: str, alt: str, cizim: str, deger: str, aciklama: str, href: str
           f'<span class="t-ac">{_e(aciklama)}</span>{_OK}')
     if ac:
         return f'<button type="button" class="t-satir{sinif}" data-ac="{_e(ac)}">{ic}</button>'
-    return f'<a class="t-satir{sinif}" href="{_e(href or "#")}">{ic}</a>'
+    if href is None:                      # bağlantısız satır (Hafta hedefleri, gelecek gün): ok yok
+        return f'<div class="t-satir t-durgun{sinif}">{ic.replace(_OK, "<span></span>")}</div>'
+    return f'<a class="t-satir{sinif}" href="{_e(href)}">{ic}</a>'
 
 
 def _mini_gun(saatlik: list[float]) -> str:
@@ -1465,7 +1467,7 @@ def sayfa(K: dict, nonce: str, etag: str = "") -> str:
            + f'{_dakika_sayfa(K)}{_model_sayfa(K)}{_nasil_sayfa(K)}{anlat_html(K)}</main>')
     return kabuk.sayfa(
         baslik=K["sekme"], govde=gov, sekme="bugun", gun=K["g"], bugun_mu=K["bugun"],
-        tazelik=K["son_veri"], taze=K["taze"], css=("kokpit.css",), js=("kokpit.js",), nonce=nonce,
+        tazelik=K["son_veri"], taze=K["taze"], css=("tablo.css", "kokpit.css"), js=("kokpit.js",), nonce=nonce,
         sentetik=K["sentetik"], menu=tarih_menu(K))
 
 

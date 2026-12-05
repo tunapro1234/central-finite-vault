@@ -81,18 +81,58 @@ def hafta_gunleri(g: dt.date) -> list[dt.date]:
 
 
 # ------------------------------------------------------------------------------------------- veri (gerçek)
+def gercek_V(bugun: dt.date) -> dict:
+    """hakem.olc girdisi (salt okunur): odak/yer, zihin kovaları, etiket, hizalı, okul penceresi, öğrenme.
+    Sağlık kaynakları boş bırakılır (sağlık ölçüleri hiç hesaplanmaz)."""
+    from cfv import db
+    from cfv import hakem
+    from cfv_site import gelecek as gl
+    wt_dir = db.data_dir() / "processed" / "worktrack"
+    odak, yer = hakem.odak_oku(gl.verim_dir() / "gunluk-verim.tsv", wt_dir / "gunluk.tsv")
+    zdir = Path(os.environ.get("CFV_ZIHIN", "/srv/cfv/zihin"))
+    etiket = Path(os.environ.get("CFV_ZIHIN_ETIKET", str(zdir / ".ara" / "etiketli.jsonl")))
+    Z = hakem.zihin_oku(zdir / "gunluk.tsv")
+    return {"zihin": Z, "zihin_son": max(Z) if Z else None, "etiket": hakem.etiket_oku(etiket),
+            "odak": odak, "odak_son": max(odak) if odak else None, "yer": yer,
+            "hizali": hakem.hizali_oku(zdir / "gunluk.tsv", etiket, wt_dir / "odak_bloklari.tsv"),
+            "okul": hakem.okul_penceresi(wt_dir / "odak_bloklari.tsv"),
+            "uyku": {}, "uyku_son": None, "commit": None, "tik": {}, "tik_snap": None, **ogrenme_V()}
+
+
+def hedef_tanimlari() -> list[dict]:
+    """data/config/hedefler.json, sağlık hedefleri HARİÇ."""
+    from cfv import db
+    from cfv import hakem
+    p = db.data_dir() / "config" / "hedefler.json"
+    if not p.is_file():
+        return []
+    return [h for h in hakem.hedefleri_oku(p) if not h.get("saglik") and h["olcu"] not in hakem.SAGLIK_OLCU]
+
+
+def hedef_listesi(V: dict, tanim: list[dict], gunler: list[dt.date], bugun: dt.date) -> tuple[list[dict], dict]:
+    """Gün listesi için hedef durumları (hakem ile aynı ölçüm). Dönüş: (hedefler, ham ölçüler)."""
+    from cfv import hakem
+    b = hakem.olc(V, gunler, bugun)
+    out = []
+    for h in tanim:
+        x = hakem.hedef_durumu(h, b.get(h["olcu"]))
+        x["metin"] = bicim(h["olcu"], x["deger"])
+        x["hedef_metin"] = bicim(h["olcu"], h["hedef"])
+        out.append(x)
+    return out, b
+
+
 def gercek_topla(simdi: dt.datetime) -> dict:
     """Gerçek kaynaklar → ctx. Yalnız giriş + şifre varken ve sentetik şartı kapalıyken çağrılır (server.py)."""
     from cfv import db
-    from cfv import hakem
     from cfv import worktrack_analiz as wa
     from cfv_site import gelecek as gl
 
     bugun = simdi.date()
     t = simdi.hour + simdi.minute / 60
     wt_dir = db.data_dir() / "processed" / "worktrack"
-    verim = gl.verim_dir() / "gunluk-verim.tsv"
-    odak, yer = hakem.odak_oku(verim, wt_dir / "gunluk.tsv")
+    V = gercek_V(bugun)
+    odak, Z = V["odak"], V["zihin"]
     gunler = {g: {"odak": v} for g, v in odak.items() if g < bugun.isoformat()}
     # bugün: activity.jsonl'den canlı (blok 25 dk'yı doldurunca sayılır; gelecek paneliyle aynı tanım)
     bugun_odak, son = 0.0, None
@@ -107,30 +147,13 @@ def gercek_topla(simdi: dt.datetime) -> dict:
     son28 = sorted(gunler)[-NORMAL_GUN:]
     egri = gl.gecmis([[g, gunler[g]["odak"]] for g in son28], wt_dir / "odak_bloklari.tsv", bugun, NORMAL_GUN)
     simdi_n = [gl.at(p["egri"], t) for p in egri if p["egri"][-1] > 0]
-    # zihin kovaları + hedefler (hakem ile aynı ölçüm; sağlık ölçüleri hiç hesaplanmaz)
-    zdir = Path(os.environ.get("CFV_ZIHIN", "/srv/cfv/zihin"))
-    etiket = Path(os.environ.get("CFV_ZIHIN_ETIKET", str(zdir / ".ara" / "etiketli.jsonl")))
-    Z = hakem.zihin_oku(zdir / "gunluk.tsv")
-    V = {"zihin": Z, "zihin_son": max(Z) if Z else None, "etiket": hakem.etiket_oku(etiket),
-         "odak": odak, "odak_son": max(odak) if odak else None, "yer": yer,
-         "hizali": hakem.hizali_oku(zdir / "gunluk.tsv", etiket, wt_dir / "odak_bloklari.tsv"),
-         "okul": hakem.okul_penceresi(wt_dir / "odak_bloklari.tsv"),
-         "uyku": {}, "uyku_son": None, "commit": None, "tik": {}, "tik_snap": None, **ogrenme_V()}
+    # hedefler (hakem ile aynı ölçüm; sağlık ölçüleri hiç hesaplanmaz)
     hg = hafta_gunleri(bugun)
     onceki = [hg[0] - dt.timedelta(days=k) for k in range(28, 0, -1)]
-    b, o = hakem.olc(V, hg, bugun), hakem.olc(V, onceki, bugun)
-    hed_p = db.data_dir() / "config" / "hedefler.json"
-    hedefler = []
-    if hed_p.is_file():
-        for h in hakem.hedefleri_oku(hed_p):
-            if h.get("saglik") or h["olcu"] in hakem.SAGLIK_OLCU:
-                continue
-            x = hakem.hedef_durumu(h, b.get(h["olcu"]))
-            x["metin"] = bicim(h["olcu"], x["deger"])
-            x["hedef_metin"] = bicim(h["olcu"], h["hedef"])
-            if h["olcu"] == "ogrenme_sa" and b.get("_ogrenme_olcu") == "tarz":
-                x["aralik"] = ogrenme_aralik(bugun)
-            hedefler.append(x)
+    hedefler, b = hedef_listesi(V, hedef_tanimlari(), hg, bugun)
+    for x in hedefler:
+        if x["olcu"] == "ogrenme_sa" and b.get("_ogrenme_olcu") == "tarz":
+            x["aralik"] = ogrenme_aralik(bugun)
 
     def kova(gs):
         zs = V["zihin_son"]

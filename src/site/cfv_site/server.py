@@ -12,7 +12,7 @@ Gerçek veri (CFV_SITE_REQUIRE_SYNTHETIC kapalı, Tuna kararı 2026-12-04) YALNI
 Oturumsuz ayrıca: /static/{tokens.css,temel.css,favicon.svg,font/*} (giriş sayfası stili; veri yok).
 
 Sayfalar (Faz 1 kabuğu: 4 sekme): /  Bugün (kokpit) · /gun/<tarih>  geçmiş gün · /?eski=1  eski Özet (3 hafta) ·
-/hafta  Hedefler + Günler · /kesif  giriş karoları · /saglik  sağlık · /zaman  zaman çizgisi + eşleşmeler ·
+/hafta[/<yıl>-W<n>]  başlık + hedef tablosu + 7 gün · /kesif  giriş karoları · /saglik  sağlık · /zaman  zaman çizgisi + eşleşmeler ·
 /ayrinti/bugun-model-vs-ben.html, /ayrinti/boyle-devam-edersen.html  gelecek paneli (gerçek veri modunda) ·
 /veri  veri haritası (cfv-main üretir: CFV_SITE_VERI tek dosya; sağlık sayıları içerir → yalnız gerçek modda, girişle).
 """
@@ -43,7 +43,7 @@ from cfv_site.data import NotSynthetic, Store
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css", "ozet.css": "text/css",
                 "ozet.js": "text/javascript", "d3-force.bundle.min.js": "text/javascript",
-                "tokens.css": "text/css", "temel.css": "text/css", "kokpit.css": "text/css", "hafta.css": "text/css",
+                "tokens.css": "text/css", "temel.css": "text/css", "kokpit.css": "text/css", "hafta.css": "text/css", "tablo.css": "text/css",
                 "kokpit.js": "text/javascript", "bicim.js": "text/javascript", "favicon.svg": "image/svg+xml",
                 "plan.css": "text/css", "plan.js": "text/javascript",
                 "vendor/number-flow-0.6.2.min.js": "text/javascript",
@@ -53,6 +53,7 @@ STATIC_ACIK = {"tokens.css", "temel.css", "favicon.svg", "font/hanken-grotesk-la
                "font/hanken-grotesk-latin-ext.woff2"}
 GUN_YOL = re.compile(r"^/gun/(\d{4}-\d{2}-\d{2})$")
 PLAN_YOL = re.compile(r"^/plan/(\d{4}-\d{2}-\d{2})$")
+HAFTA_YOL = re.compile(r"^/hafta/(\d{4}-W\d{2})$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
 _thumb_sem = threading.Semaphore(2)  # /mnt/depo1 SMR: aynı anda en çok 2 dönüştürme
@@ -308,7 +309,7 @@ def make_handler(app: App):
             gm = GUN_YOL.match(path)
             if (path == "/" and q.get("eski") != "1") or gm or path in ("/api/kokpit", "/api/simdi"):
                 return self.kokpit(path, q, gm)
-            if path in ("/hafta", "/kesif"):
+            if path in ("/hafta", "/kesif") or HAFTA_YOL.match(path):
                 return self.kabuk_sayfa(path)
             if path == "/" or path.startswith("/api/ozet"):
                 sent = s.require_synthetic
@@ -462,8 +463,15 @@ def make_handler(app: App):
                                  cache="private, no-store", csp=CSP_KABUK)
             if not sent and not app.gercek_acik():
                 raise NotSynthetic("şifre yok")
-            ctx = onbellek(("ctx", sent), 60, lambda: ozet.topla(sentetik=sent))
-            return self.send(200, hafta.sayfa(ctx).encode(), "text/html; charset=utf-8", cache="private, no-store",
+            hm = HAFTA_YOL.match(path)
+            et = hm.group(1) if hm else None
+            simdi = simdi_al()
+            try:
+                W = onbellek(("hafta", sent, et, simdi.strftime("%Y%m%d%H%M")[:-1]), 120,
+                             lambda: hafta.topla(simdi, sent, store=s, hafta=et))
+            except ValueError:
+                return self.redirect("/hafta")
+            return self.send(200, hafta.sayfa(W).encode(), "text/html; charset=utf-8", cache="private, no-store",
                              csp=CSP_KABUK)
 
         def authed_post(self, path: str, d: dict):
@@ -494,7 +502,7 @@ def make_handler(app: App):
                     if path == "/api/sessiz":
                         d = {"tur": "sessiz", "dk": d.get("dk", 60)}
                     r = kokpit.eylem(d, simdi, sent, store=s)
-                onbellek_sil(("kokpit", "canli", "simdi"))
+                onbellek_sil(("kokpit", "canli", "simdi", "hafta"))
                 return self.json(r)
             return self.json({"error": "yok"}, 404)
 
