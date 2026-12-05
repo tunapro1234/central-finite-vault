@@ -360,3 +360,31 @@ def test_gcal_ingest_latest_removal_wins(tmp_path, monkeypatch):
         + json.dumps({"at": "2025-03-20T00:00:00Z", "removed": [e]}) + "\n")  # geri gelip geçmişte silindi
     assert calendar_gcal.ingest(conn, root / "events.json")["deleted_kept"] == 1
     assert json.loads(conn.execute("SELECT payload FROM event").fetchone()[0])["silinme_at"] == "2025-03-20T00:00:00Z"
+
+
+def test_gcal_ingest_access_role_transparency_event_type(tmp_path, monkeypatch):
+    """payload: takvim erişim rolü, transparency (yoksa opaque), eventType (yoksa default); tekrar örnekleri dahil."""
+    from cfv import db
+    from cfv.sources import calendar_gcal
+    monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
+    conn = db.connect(db.init_db(tmp_path / "t.sqlite"))
+    A, B = "me@example.com", "other@example.com"
+
+    def ev(c, i, **kw):
+        return {"CalendarID": c, "id": i, "summary": i, "start": {"dateTime": "2025-03-01T10:00:00+03:00"}, **kw}
+    events = [ev(A, "plain"),
+              ev(A, "r_1", recurringEventId="r", transparency="transparent"),
+              ev(A, "r_2", recurringEventId="r", transparency="transparent"),
+              ev(A, "wl", eventType="workingLocation"),
+              ev(B, "theirs", transparency="opaque", eventType="focusTime")]
+    p = tmp_path / "events.json"
+    p.write_text(json.dumps({"fetched_at": "2025-03-20T00:00:00Z", "events": events,
+                             "calendars": [{"id": A, "accessRole": "owner"}, {"id": B, "accessRole": "reader"}]}))
+    calendar_gcal.ingest(conn, p)
+    pl = {r[0].split("/")[1]: json.loads(r[1]) for r in conn.execute("SELECT external_id, payload FROM event")}
+    got = {k: (v["access_role"], v["transparency"], v["event_type"]) for k, v in pl.items()}
+    assert got == {"plain": ("owner", "opaque", "default"),
+                   "r_1": ("owner", "transparent", "default"),
+                   "r_2": ("owner", "transparent", "default"),
+                   "wl": ("owner", "opaque", "workingLocation"),
+                   "theirs": ("reader", "opaque", "focusTime")}

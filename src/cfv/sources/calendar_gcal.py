@@ -4,6 +4,11 @@ Ham veri: data/raw/google-calendar/events.json (bkz. cfv.gcal_sync). Tekrarlayan
 API tarafından açılmış gelir (her tekrar ayrı olay, `recurringEventId` ortak).
 Resmî tatil takvimi atlanır.
 
+payload: access_role = takvimin erişim rolü (owner/writer/reader/freeBusyReader; takvim listesinden),
+transparency = opaque/transparent (API alanı yoksa varsayılanı opaque), event_type = default/
+workingLocation/birthday/task/focusTime/outOfOffice/fromGmail (yoksa default). Tekrarlayan örnekler
+API'den açılmış geldiği için alanlar örnek başına doğrudan okunur.
+
 Silinen olaylar: gcal_sync her turda kaybolan olayların tam içeriğini `changes.jsonl`'a (`removed`)
 yazar. Başlangıcı silinmenin fark edildiği andan (`at`) ÖNCE olanlar CFV'de kalır (geçmiş kaydı):
 tag "silindi" + payload.silinme_at. Sonra başlayanlar (gerçekleşmemiş, iptal edilmiş planlar) alınmaz;
@@ -20,7 +25,7 @@ from cfv import db
 from cfv.ingest import Batch
 from cfv.timeutil import DEFAULT_TZ
 
-IMPORTER = "cfv.sources.calendar_gcal@2"
+IMPORTER = "cfv.sources.calendar_gcal@3"
 SKIP_CALENDAR_SUFFIX = ("#holiday@group.v.calendar.google.com",)
 
 
@@ -65,6 +70,7 @@ def ingest(conn, path: Path | None = None) -> dict:
         raise FileNotFoundError(path)
     snap = json.loads(path.read_text())
     names = {c["id"]: c.get("summary") or c["id"] for c in snap.get("calendars", [])}
+    roles = {c["id"]: c.get("accessRole") for c in snap.get("calendars", [])}
     batch = Batch(conn, "calendar-google", path, IMPORTER, snapshot=snap.get("fetched_at"))
     stats = {"events": 0, "skipped": 0, "deleted_kept": 0}
     present = {_key(e) for e in snap["events"]}
@@ -82,7 +88,10 @@ def ingest(conn, path: Path | None = None) -> dict:
         attendees = [a["email"] for a in e.get("attendees") or [] if not a.get("self") and a.get("email")]
         payload = {"calendar": names.get(cid, cid), "account": "google", "all_day": all_day,
                    "location": loc, "attendees": attendees or None,
-                   "event_type": e.get("eventType"), "recurring": e.get("recurringEventId"),
+                   "event_type": e.get("eventType") or "default",
+                   "access_role": roles.get(cid),
+                   "transparency": e.get("transparency") or "opaque",
+                   "recurring": e.get("recurringEventId"),
                    "url": e.get("htmlLink"), "created": e.get("created"),
                    "updated": e.get("updated")}
         if deleted_at:
