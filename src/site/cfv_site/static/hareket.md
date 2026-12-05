@@ -29,11 +29,3 @@ Yok: şeridin açılışta dolması (5 Ara'da kaldırıldı: yarım kare gerçek
 | Plan bloğu ekleme (/gun/yarin) | `+ blok` | 8 px yukarıdan gelir | 220 ms | Yok |
 
 Bilerek yapılmayan: Günü anlat kartlarında "çizginin çizilmesi" veri hareketi (Faz 3'e bırakıldı).
-
-## Faz 3 eklemeleri (Hafta)
-
-| Öğe | Hareket | Süre / eğri | Azaltılmış hareket |
-|---|---|---|---|
-| Bütçe bullet dolgusu | geçen haftanın değerinden (`--s0`) bu haftaya (`--s`) kayar; ara kare "geçen hafta → bu hafta" | `--d-gecis` 550 ms, `--e-inout` | yok, son hâl |
-| 7 mini şerit | gün gün solarak gelir | `--d-ui`, 30 ms arayla | yok |
-| `?hareket=0` | bütün hareketleri kapatır (inceleme ekran görüntüleri için) | — | — |
