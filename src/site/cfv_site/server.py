@@ -10,7 +10,8 @@ Gerçek veri (CFV_SITE_REQUIRE_SYNTHETIC kapalı, Tuna kararı 2026-12-04) YALNI
 şifre yoksa giriş 503, oturum geçersiz, Store.model() NotSynthetic (503) — hiçbir uç gerçek veri dönmez.
 
 Sayfalar: /  Özet (4 görsel) · /saglik  sağlık · /zaman  zaman çizgisi + eşleşmeler (eski ana sayfa) ·
-/ayrinti/bugun-model-vs-ben.html, /ayrinti/boyle-devam-edersen.html  gelecek paneli (gerçek veri modunda).
+/ayrinti/bugun-model-vs-ben.html, /ayrinti/boyle-devam-edersen.html  gelecek paneli (gerçek veri modunda) ·
+/veri  veri haritası (cfv-main üretir: CFV_SITE_VERI tek dosya; sağlık sayıları içerir → yalnız gerçek modda, girişle).
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ CSP_APP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-s
 # gelecek paneli sayfaları tek dosya (gömülü stil + font); script yok
 CSP_PANEL = ("default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; "
              "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+VERI_VARSAYILAN = "/srv/cfv/veri-haritasi/tam/index.tek.html"   # cfv-main: topla.py + uret.py + site-paketle
 PANEL_SAYFA = {"bugun-model-vs-ben.html": "gelecek", "boyle-devam-edersen.html": "gidis"}
 KAPALI_HTML = ("<!doctype html><meta charset=utf-8><title>CFV</title><p>Bu sayfa örnek veri modunda kapalı "
                "(gerçek veri gerektirir). <a href=\"/\">Özet</a></p>")
@@ -301,6 +303,14 @@ def make_handler(app: App):
                 gun = int(q.get("gun", 90)) if q.get("gun", "90").isdigit() else 90
                 return self.send(200, saglik.sayfa(saglik.topla(gun=gun, sentetik_sart=s.require_synthetic)).encode(),
                                  "text/html; charset=utf-8", cache="private, no-store")
+            if path == "/veri":     # veri haritası: sayı/tarih/kaynak adı + sağlık sayıları → yalnız gerçek modda
+                if not app.gercek_acik():
+                    return self.send(200, KAPALI_HTML.encode(), "text/html; charset=utf-8", cache="private, no-store")
+                vp = Path(os.environ.get("CFV_SITE_VERI", VERI_VARSAYILAN))
+                if not vp.is_file():
+                    return self.send(404, "veri haritası henüz üretilmedi".encode())
+                return self.send(200, vp.read_bytes(), "text/html; charset=utf-8", cache="private, no-store",
+                                 csp=CSP_PANEL)    # her istekte diskten: yenileme anında görünür
             if path == "/api/meta":
                 return self.json(s.meta())
             if path == "/api/density":

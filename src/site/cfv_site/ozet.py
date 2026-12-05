@@ -548,6 +548,7 @@ düşük &lt; %{DUSUK * 100:.0f}, iyi ≥ %{IYI * 100:.0f}.</p>
 <section id="ayrinti">
 <h2>Ayrıntı</h2>
 <ul class="liste">
+<li><a href="/veri">Veri haritası</a> <span>hangi kaynakta ne kadar veri var, dönem dönem</span></li>
 <li><a href="/zaman">Zaman çizgisi ve kişi ağı</a> <span>fotoğraf, takvim, kişiler; eşleşmeler</span></li>
 <li><a href="/ayrinti/bugun-model-vs-ben.html">Bugün: model vs ben</a> <span>gün içi odak eğrisi, tahminler</span></li>
 <li><a href="/ayrinti/boyle-devam-edersen.html">Böyle devam edersen</a> <span>30 günlük gidiş, hedefe hizalı odak</span></li>

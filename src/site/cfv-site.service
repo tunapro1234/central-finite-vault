@@ -19,6 +19,8 @@ Environment=CFV_SITE_DECISIONS=/var/lib/cfv-site/decisions.sqlite CFV_SITE_THUMB
 # /saglik kaynakları (yalnız /saglik'te, giriş arkasında; zihin'den yalnız ag_sinir/in_sinir sayıları)
 Environment=CFV_SITE_UYKU=/srv/cfv/uyku/uyku.tsv CFV_SITE_ZIHIN=/srv/cfv/zihin/gunluk.tsv
 Environment=CFV_SITE_DIET=/mnt/depo1/cfv/diet/diet.jsonl
+# /veri: cfv-main'in veri haritası (tek dosya, her istekte okunur; sağlık sayıları var → yalnız girişle)
+Environment=CFV_SITE_VERI=/srv/cfv/veri-haritasi/tam/index.tek.html
 ExecStart=/srv/cfv/prod/src/site/cfv-site serve
 Restart=on-failure
 RestartSec=3

@@ -207,7 +207,7 @@ PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
              "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
              "/zaman", "/static/ozet.css", "/static/ozet.js", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",
-             "/olmayan"]
+             "/veri", "/olmayan"]
 
 
 def test_nothing_without_session(server):
@@ -457,6 +457,9 @@ def test_ozet_http(server):
         r, body = req(server, "GET", p, headers={"Cookie": cookie})
         assert r.status == 200 and "örnek veri modunda kapalı".encode() in body, p
     assert req(server, "GET", "/ayrinti/baska.html", headers={"Cookie": cookie})[0].status == 404
+    # veri haritası (sağlık sayıları içerir) sentetik modda kapalı: gerçek dosya okunmaz
+    r, body = req(server, "GET", "/veri", headers={"Cookie": cookie})
+    assert r.status == 200 and "örnek veri modunda kapalı".encode() in body
 
 
 
@@ -485,5 +488,36 @@ def test_ozet_gercek_mod_sifresiz_503(dbfile, tmp_path, monkeypatch):
         for p in ("/", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02"):
             r, body = req(port, "GET", p)
             assert r.status == 503 and len(body) < 40, p
+    finally:
+        httpd.shutdown()
+
+
+def test_veri_haritasi_gercek_mod(dbfile, tmp_path, monkeypatch):
+    """/veri: şifre varken ve oturumla CFV_SITE_VERI dosyası olduğu gibi, sıkı CSP ile; dosya yoksa 404; şifre yoksa kapalı."""
+    sayfa = tmp_path / "veri.html"
+    sayfa.write_text("<!doctype html><title>Veri haritası</title><p>sentetik 12 kayıt</p>", encoding="utf-8")
+    monkeypatch.setenv("CFV_SITE_VERI", str(sayfa))
+    a = authmod.Auth(tmp_path / "st")
+    a.set_password(PW)
+    app = App(Store(dbfile, Decisions(tmp_path / "d.sqlite"), require_synthetic=False), a)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        r, body = req(port, "GET", "/veri")
+        assert r.status in (303, 401) and b"sentetik" not in body              # oturumsuz: veri yok
+        app.auth.valid = lambda tok: True
+        r, body = req(port, "GET", "/veri")
+        assert r.status == 200 and body == sayfa.read_bytes()
+        csp = r.getheader("Content-Security-Policy")
+        assert "default-src 'none'" in csp and "script-src" not in csp and "no-store" in r.getheader("Cache-Control")
+        sayfa.write_text("<!doctype html><p>yenilendi</p>", encoding="utf-8")
+        assert req(port, "GET", "/veri")[1] == b"<!doctype html><p>yenilendi</p>"   # önbellek yok
+        sayfa.unlink()
+        assert req(port, "GET", "/veri")[0].status == 404
+        app.auth.configured = lambda: False                                        # şifre dosyası yok → kapalı
+        sayfa.write_text("<p>sentetik</p>", encoding="utf-8")
+        r, body = req(port, "GET", "/veri")
+        assert b"sentetik" not in body
     finally:
         httpd.shutdown()
