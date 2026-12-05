@@ -84,7 +84,7 @@ def _kutu(k: str, v, tur: str | None = None, alt=None, ust=None, adim=None, meti
     if not hedef:
         tur_, (alt, ust, adim), _ = ayarlar.SEMA[k]
         tur = tur or tur_
-        metin = saat_metin(v) if tur == "saat" else f"{v} dk"
+        metin = saat_metin(v) if tur == "saat" else f"{v}" if tur == "adet" else f"{v} dk"
     veri = (f'data-hedef="{_e(k)}"' if hedef else f'data-ayar="{k}"')
     return (f'<span class="kutu" {veri} data-tur="{tur}" data-alt="{alt}" data-ust="{ust}" data-adim="{adim}" data-v="{v}">'
             f'<button type="button" class="adim" data-yon="-1" aria-label="{_e(ad)} azalt">−</button>'
@@ -129,6 +129,10 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
                _cipler("bugun_satir", A["bugun_satir"], [(x, ETIKET[x]) for x in ayarlar.SEMA["bugun_satir"][1]]),
                A, ("bugun_satir",), "Büyük sayı, öneri ve gün şeridi hep açık", " cok"),
         _satir("tahmin_oyunu", "Sabah tahmin oyunu", _secim("tahmin_oyunu", A["tahmin_oyunu"]), A, ("tahmin_oyunu",)),
+        _satir("aksam_soru", "Akşam soruları", _anahtar("aksam_soru", A["aksam_soru"], "Akşam soruları"), A,
+               ("aksam_soru",), "Gün kapanışındaki kısa evet/hayır soruları"),
+        _satir("gunu_anlat", "Günü anlat", _anahtar("gunu_anlat", A["gunu_anlat"], "Günü anlat"), A,
+               ("gunu_anlat",), "Akşamki düğme ve beş adımlık gün özeti"),
     ]
     if tanim:
         gorunum.append(_satir("hafta_hedef", "Hafta'da görünen hedefler",
@@ -142,10 +146,14 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
                + _kutu("ogle_bit", A["ogle_bit"], ad="Öğle sonu"), A, ("ogle_bas", "ogle_bit"),
                "Mola önerisi ve gün sonu tahmini bu aralığa bakar", " cift"),
         _satir("mola_hedef", "Mola hedefi", _kutu("mola_hedef", A["mola_hedef"], ad="Mola hedefi"), A, ("mola_hedef",)),
+        _satir("plan_gecikme", "Plan hatırlatması", _kutu("plan_gecikme", A["plan_gecikme"], ad="Plan gecikmesi"), A,
+               ("plan_gecikme",), "Plan bloğu başlayalı bu kadar geçti ve o iş hiç yapılmadıysa öneri çıkar"),
     ]
     odak = [_satir("odak_isler", "Odak sayılan işler",
                    _cipler("odak_isler", A["odak_isler"], [(x, ETIKET[x]) for x in ayarlar.SEMA["odak_isler"][1]]),
-                   A, ("odak_isler",), "Bugünden sonrasına uygulanır; normal bandı 8 haftada yeni tanıma oturur", " cok")]
+                   A, ("odak_isler",), "Bugünden sonrasına uygulanır; normal bandı 8 haftada yeni tanıma oturur", " cok"),
+            _satir("daginik_esik", "Dağınıklık eşiği", _kutu("daginik_esik", A["daginik_esik"], ad="Dağınıklık eşiği"),
+                   A, ("daginik_esik",), "Son 20 dakikanın bu kadarı dağınıksa öneri çıkar")]
     bild = [
         _satir("mola_bildirim", "Mola bildirimi", _anahtar("mola_bildirim", A["mola_bildirim"], "Mola bildirimi"), A,
                ("mola_bildirim",), "Laptopa sessiz bildirim"),
@@ -156,6 +164,8 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
                _kutu("sessiz_bas", A["sessiz_bas"], ad="Sessiz başı") + '<span class="ara">–</span>'
                + _kutu("sessiz_bit", A["sessiz_bit"], ad="Sessiz sonu"), A, ("sessiz_bas", "sessiz_bit"),
                "Bu aralıkta bildirim gitmez", " cift"),
+        _satir("bildirim_gunluk", "Günde en çok", _kutu("bildirim_gunluk", A["bildirim_gunluk"], ad="Günlük bildirim"),
+               A, ("bildirim_gunluk",), "Bir günde gidebilecek bildirim sayısı", "" if A["mola_bildirim"] else " kapali"),
     ]
     hed = []
     for h in tanim:

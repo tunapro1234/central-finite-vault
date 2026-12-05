@@ -41,6 +41,8 @@ def test_varsayilan_bugunku_kod_sabitleri():
     assert set(V["odak_isler"]) == set(kokpit.IS) and V["gun_kapanis"] == 4.0
     assert V["mola_bildirim_dk"] == 45 and (V["sessiz_bas"], V["sessiz_bit"]) == (23.5, 6.5)
     assert V["hafta_hedef"] == [] and V["yogunluk"] == "rahat" and V["saglik_sekme"] is True
+    assert V["plan_gecikme"] == oneri.PLAN_GECIKME_DK and V["daginik_esik"] == oneri.KURAL4_EN_AZ
+    assert V["bildirim_gunluk"] == bildirim.GUNLUK_EN_COK and V["aksam_soru"] is True and V["gunu_anlat"] is True
 
 
 def test_temizle_beyaz_liste_ve_gecersiz():
@@ -135,6 +137,43 @@ def test_bildirim_ayarlari():
     assert bildirim.karar(K, D, simdi.replace(hour=19, minute=30), {**V, "sessiz_bas": 19.0}) is None
 
 
+def test_bildirim_gunluk_sinir():
+    simdi = dt.datetime(2026, 12, 5, 13, 0, tzinfo=DEFAULT_TZ)
+    K = {"bugun": True, "odak": 135, "mola": {"mola": 46, "hedef": 40}}
+    eski = simdi.timestamp() - 3 * 3600
+    D = {"sessiz_bit": None, "mola_uzat": 0, "bildirimler": [{"ts": eski}]}
+    V = dict(ayarlar.VARSAYILAN)
+    assert bildirim.karar(K, D, simdi, V)
+    assert bildirim.karar(K, D, simdi, {**V, "bildirim_gunluk": 1}) is None
+    assert ayarlar.temizle({"bildirim_gunluk": 2})["bildirim_gunluk"] == 2
+    with pytest.raises(ValueError):
+        ayarlar.temizle({"bildirim_gunluk": 0})
+
+
+def test_plan_gecikmesi_ve_daginiklik_ayardan():
+    plan = [{"id": "p1", "a": 10.0, "b": 12.0, "kat": "Üretim"}]
+    kd = [None] * 60
+    t = 10.0 + 10 / 60                                     # 10 dk geçti
+    assert oneri.kural3(t, plan, kd) is None                # varsayılan 15 dk
+    assert oneri.kural3(t, plan, kd, gecikme=10)["kural"] == 3
+    assert oneri.sec(t, [], plan=plan, kat_dakikalar=kd, plan_gecikme=10)["kural"] == 3
+    D = {"acik": True, "daginik": 6, "dakikalar": "d" * 6 + "o" * 14}
+    assert oneri.kural4(D) is None and oneri.kural4(D, esik=6)["kural"] == 4
+    assert oneri.sec(13.0, [], D, daginik_esik=6)["kural"] == 4
+
+
+def test_aksam_sorulari_ve_gunu_anlat_kapatilir(kdir):
+    AK = PER.replace(hour=21)
+    K = kokpit.topla(AK, True)
+    assert K["mod"] == "aksam" and kokpit.sorular_html(K) and kokpit.anlat_html(K)
+    assert 'data-ac="sayfa-anlat"' in kokpit.kapanis_html(K)
+    ayarlar.yaz({"aksam_soru": False, "gunu_anlat": False}, True)
+    K = kokpit.topla(AK, True)
+    h = kokpit.sayfa(K, "n", "e")
+    assert kokpit.sorular_html(K) == "" and kokpit.anlat_html(K) == ""
+    assert 'data-ac="sayfa-anlat"' not in h and 'id="p-sorular"' not in h and "Yarını kur" in h
+
+
 def test_hafta_gorunen_hedefler_ayardan(kdir):
     W = hafta.topla(PER, True)
     gor, diger = hafta.gorunen_ayir(W["hedefler"], True)
@@ -179,7 +218,8 @@ def test_sayfa_gruplar_saglik_degeri_yok(kdir):
     for g in ("Görünüm", "Gün ritmi", "Odak", "Bildirim", "Hedefler", "Veri ve oturum"):
         assert f">{g}<" in m
     for k in ("yogunluk", "bugun_satir", "tahmin_oyunu", "mola_bildirim", "sessiz", "ogle", "odak_isler",
-              "saglik_sekme", "hafta_hedef", "gun_kapanis"):
+              "saglik_sekme", "hafta_hedef", "gun_kapanis", "aksam_soru", "gunu_anlat", "plan_gecikme",
+              "daginik_esik", "bildirim_gunluk"):
         assert f'id="{k}"' in m
     assert not SAGLIK.search(m.replace("Sağlık sekmesi", "")) and "kart" not in m
     assert m.count('class="vars"') == m.count('class="vars" ') and " hidden>" in m      # varsayılandayken gizli

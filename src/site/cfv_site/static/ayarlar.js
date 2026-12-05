@@ -69,7 +69,7 @@ function hepsiniYaz(A) {
     b.hidden = b.dataset.varsayilan.split(",").every(k => JSON.stringify(A[k]) === JSON.stringify(VARS[k]));
   }
   document.body.classList.toggle("siki", A.yogunluk === "siki");
-  document.querySelector("#mola_bildirim_dk")?.classList.toggle("kapali", !A.mola_bildirim);
+  for (const id of ["mola_bildirim_dk", "bildirim_gunluk"]) document.querySelector("#" + id)?.classList.toggle("kapali", !A.mola_bildirim);
   document.querySelectorAll('.sekme[href="/saglik"], .alt-sekme[href="/saglik"]').forEach(a => { a.hidden = !A.saglik_sekme; });
 }
 

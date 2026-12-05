@@ -210,7 +210,8 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
                          veri_eski=veri_eski, son_veri=son_dk, plan=plan, kat_dakikalar=H.get("kat_dakikalar"),
                          basladim=basladim, atla=atla, durum=durum, fark=f, pencereler=pencereler,
                          sabah=(mod == "sabah"), mola_pencere=(A["ogle_bas"], A["ogle_bit"]),
-                         mola_hedef=A["mola_hedef"])
+                         mola_hedef=A["mola_hedef"], plan_gecikme=A["plan_gecikme"],
+                         daginik_esik=A["daginik_esik"])
     mola = oner if oner and oner["kural"] == 2 else None
     uyarilar = []
     if veri_eski and not mola:
@@ -238,6 +239,7 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
     K = {
         "g": gun.isoformat(), "tarih": bicim.tarih(gun), "bugun": not gecmis_gun, "sentetik": sentetik,
         "saat": bicim.saat(simdi), "t": round(t, 3), "mod": mod, "satirlar": A["bugun_satir"],
+        "aksam_soru": A["aksam_soru"], "gunu_anlat": A["gunu_anlat"],
         "durum": durum, "durum_ad": DURUM_AD[durum],
         "odak": None if odak is None else int(round(odak)), "suren": suren,
         "kiyas": satir, "fark": f, "bant": b, "gun_sonu": gs, "olcek": olcek,
@@ -751,11 +753,12 @@ def _canli_pencere(simdi: dt.datetime, t: float, sayilir: tuple = (), isler: fro
             out["suren"] = dk
     # son 20 dk: dakika başı sınıf (odak / dağınık / boş)
     dak, kd = [], []
-    for i in range(20):
-        m = t1 - (20 - i) * 60 + 30
+    for i in range(60):                                   # kat_dakikalar 60 dk (plan gecikmesi en çok 60), dağınıklık son 20
+        m = t1 - (60 - i) * 60 + 30
         kk = next((c for s, e, c in w if s <= m < e), None)
         kd.append(kk)
-        dak.append("d" if kk in wa.DAGITICI else "o" if kk in IS_ else "b" if kk is None else "n")
+        if i >= 40:
+            dak.append("d" if kk in wa.DAGITICI else "o" if kk in IS_ else "b" if kk is None else "n")
     m = ou.olc(rows, t1, cat, None)
     neden = ou.nedenler(m)
     out["kat_dakikalar"] = kd
@@ -1066,8 +1069,9 @@ def kapanis_html(K: dict) -> str:
         sat.append('<li class="sessiz">Bugün odak bloğu yok.</li>')
     alt = ""
     if K["bugun"]:
-        alt = ('<div class="dugmeler"><a class="dugme birincil" href="/gun/yarin">Yarını kur</a>'
-               '<button type="button" class="dugme" data-ac="sayfa-anlat">Günü anlat ›</button></div>')
+        anlat = ('<button type="button" class="dugme" data-ac="sayfa-anlat">Günü anlat ›</button>'
+                 if K.get("gunu_anlat", True) else "")
+        alt = f'<div class="dugmeler"><a class="dugme birincil" href="/gun/yarin">Yarını kur</a>{anlat}</div>'
     return f'<ul class="kapanis">{"".join(sat)}</ul>{alt}<p class="oneri-durum" role="status" hidden></p>'
 
 
@@ -1079,7 +1083,7 @@ def sag_kart(K: dict) -> str:
 
 
 def sorular_html(K: dict) -> str:
-    if not (K["bugun"] and K["mod"] == "aksam"):
+    if not (K["bugun"] and K["mod"] == "aksam" and K.get("aksam_soru", True)):
         return ""
     sat = []
     for q in K["soru_listesi"]:
@@ -1403,8 +1407,8 @@ def _ust_hero(K: dict) -> str:
 
 def anlat_html(K: dict) -> str:
     """Günü anlat: 5 kart (sayı + şerit · model vs ben · en uzun an · en büyük kaçak · yarına). Otomatik ilerlemez;
-    masaüstünde ve azaltılmış harekette liste, mobilde yatay kaydırma (scroll-snap)."""
-    if not (K["bugun"] and K["mod"] == "aksam"):
+    masaüstünde ve azaltılmış harekette liste, mobilde yatay kaydırma (scroll-snap). Ayarlardan kapatılabilir."""
+    if not (K["bugun"] and K["mod"] == "aksam" and K.get("gunu_anlat", True)):
         return ""
     C, Y, S = K.get("kapanis") or {}, K.get("yarina"), K.get("skor") or {}
     n_blok = len(K["serit"]["bloklar"])

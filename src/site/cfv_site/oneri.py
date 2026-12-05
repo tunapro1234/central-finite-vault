@@ -104,15 +104,15 @@ def plan_simdi(t: float, plan: list[dict] | None, atla: set | None = None) -> di
 
 
 def kural3(t: float, plan: list[dict] | None, kat_dakikalar: list[str | None] | None,
-           basladim: set | None = None, atla: set | None = None) -> dict | None:
-    """Plan bloğu içindeyiz, başlayalı ≥ 15 dk ve son 15 dakikada o işin hiçbir dakikası yok."""
+           basladim: set | None = None, atla: set | None = None, gecikme: int = PLAN_GECIKME_DK) -> dict | None:
+    """Plan bloğu içindeyiz, başlayalı ≥ gecikme dk ve son gecikme dakikada o işin hiçbir dakikası yok (Ayarlar)."""
     p = plan_simdi(t, plan, atla)
     if not p or p["id"] in (basladim or set()) or p["kat"] not in PLAN_KAT_PC:
         return None
     gecen = int(round((t - p["a"]) * 60))
-    if gecen < PLAN_GECIKME_DK or kat_dakikalar is None:
+    if gecen < gecikme or kat_dakikalar is None:
         return None
-    son = [k for k in kat_dakikalar[-PLAN_GECIKME_DK:]]
+    son = [k for k in kat_dakikalar[-gecikme:]]
     if any(k in PLAN_KAT_PC[p["kat"]] for k in son if k):
         return None
     return {"kural": 3, "cumle": f"Plan: {bicim.saat(p['a'])} {p['kat']} · {bicim.sure(gecen)} geçti", "plan_id": p["id"],
@@ -120,13 +120,13 @@ def kural3(t: float, plan: list[dict] | None, kat_dakikalar: list[str | None] | 
                          _b("Bugün atla", "plan_atla", id=p["id"])]}
 
 
-def kural4(dagitici: dict | None, suren: int | None = None) -> dict | None:
+def kural4(dagitici: dict | None, suren: int | None = None, esik: int = KURAL4_EN_AZ) -> dict | None:
     """Odak uyarısının dağılma/zapping ölçüsü açık: son 20 dk'nın kaçı dağınık. Şu an süren bir iş serisi
     varsa (aynı sınıflandırma: kareler ile süren blok tek kaynaktan) dağınık önerisi çıkmaz."""
     if not dagitici or not dagitici.get("acik") or suren:
         return None
     n = int(dagitici.get("daginik", 0))
-    if n < KURAL4_EN_AZ:
+    if n < esik:
         return None
     return {"kural": 4, "cumle": f"Son 20 dk'nın {n}'{_iyelik(n)} dağınık",
             "dakikalar": dagitici.get("dakikalar"),
@@ -193,7 +193,8 @@ def kural8(t: float, etkinlikler: list[dict], kapali: list[tuple[float, float]] 
 def sec(t: float, etkinlikler: list[dict], dagitici: dict | None = None,
         kapali: list[tuple[float, float]] | None = None, suren: int | None = None, **B) -> dict:
     """İlk uyan kural. B (hepsi isteğe bağlı): elle_blok, tip, yer, bosta_dk, mola_uzat, mola_dondu, veri_eski,
-    son_veri, plan, kat_dakikalar, basladim, atla, durum, fark, pencereler, sabah, mola_pencere, mola_hedef (Ayarlar)."""
+    son_veri, plan, kat_dakikalar, basladim, atla, durum, fark, pencereler, sabah; Ayarlar: mola_pencere, mola_hedef,
+    plan_gecikme, daginik_esik."""
     plan, atla = B.get("plan"), B.get("atla") or set()
     pen = B.get("pencereler")
     r = kural1(B.get("elle_blok"))
@@ -202,8 +203,9 @@ def sec(t: float, etkinlikler: list[dict], dagitici: dict | None = None,
                     B.get("mola_hedef", MOLA_HEDEF))
     if not r and B.get("veri_eski"):
         return kural0(B.get("son_veri"))
-    r = r or kural3(t, plan, B.get("kat_dakikalar"), B.get("basladim"), atla)
-    r = r or kural4(dagitici, suren)
+    r = r or kural3(t, plan, B.get("kat_dakikalar"), B.get("basladim"), atla,
+                    B.get("plan_gecikme", PLAN_GECIKME_DK))
+    r = r or kural4(dagitici, suren, B.get("daginik_esik", KURAL4_EN_AZ))
     r = r or kural5(t, etkinlikler, plan, atla)
     r = r or kural6(plan, pen or [], B.get("sabah", False))
     r = r or kural7(B.get("durum", ""), B.get("fark"), plan_simdi(t, plan, atla), pen or [])

@@ -37,7 +37,7 @@ def karar(K: dict, D: dict, simdi: dt.datetime, A: dict | None = None) -> str | 
     if mola["mola"] < A["mola_bildirim_dk"] + int(D.get("mola_uzat") or 0):
         return None
     gecmis = D.get("bildirimler") or []
-    if len(gecmis) >= GUNLUK_EN_COK:
+    if len(gecmis) >= A.get("bildirim_gunluk", GUNLUK_EN_COK):
         return None
     bas = simdi.timestamp() - mola["mola"] * 60
     if any(b["ts"] >= bas - 60 for b in gecmis):          # bu mola için zaten gitti
@@ -62,7 +62,7 @@ def bir_tur(topla_fn, simdi: dt.datetime | None = None, gonder_fn=gonder) -> str
     if not A["mola_bildirim"] or not (A["ogle_bas"] <= t <= A["ogle_bit"] + 0.25):    # pencere dışında hesaplama yok
         return None
     D = kayit.durum(simdi.date(), False, simdi.timestamp())
-    if D["sessiz_bit"] or len(D["bildirimler"]) >= GUNLUK_EN_COK:
+    if D["sessiz_bit"] or len(D["bildirimler"]) >= A.get("bildirim_gunluk", GUNLUK_EN_COK):
         return None
     K = topla_fn(simdi)
     metin = karar(K, D, simdi, A)

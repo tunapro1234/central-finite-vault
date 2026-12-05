@@ -25,15 +25,20 @@ SEMA: dict[str, tuple] = {
     "yogunluk": ("secim", ("rahat", "siki"), "rahat"),
     "bugun_satir": ("coklu", ("dun", "hafta", "model", "ders"), ("dun", "hafta", "model", "ders")),
     "tahmin_oyunu": ("secim", ("her_gun", "pazartesi", "kapali"), "her_gun"),
+    "aksam_soru": ("anahtar", None, True),                 # akşam kapanışındaki kısa sorular
+    "gunu_anlat": ("anahtar", None, True),                 # "Günü anlat" düğmesi + sayfası
     "gun_kapanis": ("saat", (0.0, 6.0, 0.5), 4.0),
     "ogle_bas": ("saat", (10.0, 14.0, 0.25), 11.5),
     "ogle_bit": ("saat", (12.0, 17.0, 0.25), 15.0),
     "mola_hedef": ("dk", (20, 90, 5), 40),
+    "plan_gecikme": ("dk", (5, 60, 5), 15),                # oneri.PLAN_GECIKME_DK
     "odak_isler": ("coklu", ("gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama", "iletisim",
                              "toplanti", "video"),
                    ("gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama")),
+    "daginik_esik": ("dk", (4, 20, 1), 8),                 # oneri.KURAL4_EN_AZ: son 20 dk'nın en az bu kadarı dağınık
     "mola_bildirim": ("anahtar", None, True),
     "mola_bildirim_dk": ("dk", (20, 120, 5), 45),
+    "bildirim_gunluk": ("adet", (1, 5, 1), 3),             # bildirim.GUNLUK_EN_COK
     "sessiz_bas": ("saat", (19.0, 24.0, 0.25), 23.5),
     "sessiz_bit": ("saat", (4.0, 10.0, 0.25), 6.5),
     "saglik_sekme": ("anahtar", None, True),
@@ -87,7 +92,7 @@ def _deger(k: str, v):
     x = round(round(float(v) / adim) * adim, 4)
     if not lo <= x <= hi:
         raise ValueError(k)
-    return int(x) if tur == "dk" else x
+    return int(x) if tur in ("dk", "adet") else x
 
 
 def temizle(d: dict, taban: dict | None = None) -> dict:
