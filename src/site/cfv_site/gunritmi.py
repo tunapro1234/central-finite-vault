@@ -17,7 +17,11 @@ Z90 = NormalDist().inv_cdf(0.9)
 
 
 # ------------------------------------------------------------------------------------------- sabah
-def tahmin_acik(t: float, odak: int | None, tahmin: dict | None, gecildi: bool, bugun: bool) -> bool:
+def tahmin_acik(t: float, odak: int | None, tahmin: dict | None, gecildi: bool, bugun: bool,
+                oyun: str = "her_gun", pazartesi: bool = True) -> bool:
+    """oyun (Ayarlar): her_gun · pazartesi (yalnız Pazartesi) · kapali."""
+    if oyun == "kapali" or (oyun == "pazartesi" and not pazartesi):
+        return False
     return bool(bugun and t < TAHMIN_SON_SAAT and (odak or 0) < TAHMIN_SON_ODAK and tahmin is None and not gecildi)
 
 
@@ -48,7 +52,7 @@ def _bosluklar(bloklar: list[dict], bas: float, son: float, etk: list[dict]) -> 
     return [(a, b) for a, b in out if b > a]
 
 
-def kapanis(bloklar: list[dict], t: float, etk: list[dict]) -> dict:
+def kapanis(bloklar: list[dict], t: float, etk: list[dict], ogle: tuple[float, float] = OGLE) -> dict:
     """{"iyi": {...}|None, "kacan": {...}|None}. İyi: en uzun blok. Kaçan: ilk ve son blok arasındaki en uzun boşluk
     (öğle penceresindeyse "Öğle arası")."""
     if not bloklar:
@@ -63,9 +67,9 @@ def kapanis(bloklar: list[dict], t: float, etk: list[dict]) -> dict:
         a, b = max(bos, key=lambda x: x[1] - x[0])
         dk = int(round((b - a) * 60))
         if dk >= 30:
-            ogle = a < OGLE[1] and b > OGLE[0] and (min(b, OGLE[1]) - max(a, OGLE[0])) * 60 >= dk / 2
-            ad = "Öğle arası" if ogle else "En uzun ara"
-            kacan = {"dk": dk, "a": a, "b": b, "ogle": ogle,
+            ogle_mu = a < ogle[1] and b > ogle[0] and (min(b, ogle[1]) - max(a, ogle[0])) * 60 >= dk / 2
+            ad = "Öğle arası" if ogle_mu else "En uzun ara"
+            kacan = {"dk": dk, "a": a, "b": b, "ogle": ogle_mu,
                      "metin": f"{ad} {bicim.sure(dk)} ({bicim.saat(a)}–{bicim.saat(b)})"}
     return {"iyi": iyi, "kacan": kacan}
 

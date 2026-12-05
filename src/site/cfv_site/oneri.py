@@ -75,16 +75,17 @@ def kural1(elle_blok: dict | None) -> dict | None:
 
 
 def kural2(t: float, tip: str, yer: str | None, etkinlikler: list[dict], bosta_dk: float | None,
-           uzat: int = 0, dondu: bool = False) -> dict | None:
+           uzat: int = 0, dondu: bool = False, pencere: tuple[float, float] = MOLA_PENCERE,
+           hedef_dk: int = MOLA_HEDEF) -> dict | None:
     """Öğle molası: 11:30–15:00, ev günü (okul günü değil), yer = ev, şu an takvimde etkinlik yok, PC ≥ 20 dk boşta."""
     if dondu or bosta_dk is None or bosta_dk < MOLA_BOSTA_DK:
         return None
-    if not (MOLA_PENCERE[0] <= t <= MOLA_PENCERE[1]) or tip == "okul günü" or (yer or "ev") != "ev":
+    if not (pencere[0] <= t <= pencere[1]) or tip == "okul günü" or (yer or "ev") != "ev":
         return None
     if any(e["a"] <= t < e["b"] for e in etkinlikler):
         return None
     dk = int(bosta_dk)
-    hedef = MOLA_HEDEF + int(uzat)
+    hedef = int(hedef_dk) + int(uzat)
     return {"kural": 2, "cumle": f"Öğle molası {bicim.sure(dk)} · hedef {bicim.sure(hedef)}", "mola": dk,
             "hedef": hedef, "amber": dk >= hedef,
             "butonlar": [_b("Döndüm", "mola_don", True), _b("10 dk daha", "mola_uzat", dk=10)]}
@@ -192,12 +193,13 @@ def kural8(t: float, etkinlikler: list[dict], kapali: list[tuple[float, float]] 
 def sec(t: float, etkinlikler: list[dict], dagitici: dict | None = None,
         kapali: list[tuple[float, float]] | None = None, suren: int | None = None, **B) -> dict:
     """İlk uyan kural. B (hepsi isteğe bağlı): elle_blok, tip, yer, bosta_dk, mola_uzat, mola_dondu, veri_eski,
-    son_veri, plan, kat_dakikalar, basladim, atla, durum, fark, pencereler, sabah."""
+    son_veri, plan, kat_dakikalar, basladim, atla, durum, fark, pencereler, sabah, mola_pencere, mola_hedef (Ayarlar)."""
     plan, atla = B.get("plan"), B.get("atla") or set()
     pen = B.get("pencereler")
     r = kural1(B.get("elle_blok"))
     r = r or kural2(t, B.get("tip", "ev hafta içi"), B.get("yer"), etkinlikler, B.get("bosta_dk"),
-                    B.get("mola_uzat", 0), B.get("mola_dondu", False))
+                    B.get("mola_uzat", 0), B.get("mola_dondu", False), B.get("mola_pencere", MOLA_PENCERE),
+                    B.get("mola_hedef", MOLA_HEDEF))
     if not r and B.get("veri_eski"):
         return kural0(B.get("son_veri"))
     r = r or kural3(t, plan, B.get("kat_dakikalar"), B.get("basladim"), atla)

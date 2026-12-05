@@ -44,6 +44,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css", "ozet.css": "text/css",
                 "ozet.js": "text/javascript", "d3-force.bundle.min.js": "text/javascript",
                 "tokens.css": "text/css", "temel.css": "text/css", "kokpit.css": "text/css", "hafta.css": "text/css", "tablo.css": "text/css",
+                "ayarlar.css": "text/css", "ayarlar.js": "text/javascript",
                 "kokpit.js": "text/javascript", "bicim.js": "text/javascript", "favicon.svg": "image/svg+xml",
                 "plan.css": "text/css", "plan.js": "text/javascript",
                 "vendor/number-flow-0.6.2.min.js": "text/javascript",
@@ -311,6 +312,11 @@ def make_handler(app: App):
                 return self.kokpit(path, q, gm)
             if path in ("/hafta", "/kesif") or HAFTA_YOL.match(path):
                 return self.kabuk_sayfa(path)
+            if path == "/ayarlar":
+                from cfv_site import ayarlar_sayfa
+                sent = self.veri_acik()
+                return self.send(200, ayarlar_sayfa.sayfa(sent, simdi_al()).encode(), "text/html; charset=utf-8",
+                                 cache="private, no-store", csp=CSP_KABUK)
             if path == "/" or path.startswith("/api/ozet"):
                 sent = s.require_synthetic
                 if not sent and not app.gercek_acik():
@@ -504,7 +510,36 @@ def make_handler(app: App):
                     r = kokpit.eylem(d, simdi, sent, store=s)
                 onbellek_sil(("kokpit", "canli", "simdi", "hafta"))
                 return self.json(r)
+            if path == "/api/ayarlar":
+                return self.ayar_post(d)
             return self.json({"error": "yok"}, 404)
+
+        def ayar_post(self, d: dict):
+            """{"ayar": {k: v}} · {"varsayilan": [k, ...]} · {"hedef": olcu, "deger": x}. olay.jsonl'e yalnız anahtar adı."""
+            from cfv_site import ayarlar, ayarlar_sayfa
+            sent = self.veri_acik()
+            simdi = simdi_al()
+            ts = simdi.timestamp()
+            if "hedef" in d:
+                r = ayarlar.hedef_istek(str(d["hedef"]), d.get("deger"), ayarlar_sayfa.hedef_tanim(sent, simdi), sent, ts)
+                kayit.olcum({"yol": "/ayarlar", "eylem": "ayar_hedef"}, sent, ts=ts)
+                return self.json({"istek": r})
+            if "varsayilan" in d:
+                ks = d["varsayilan"] if isinstance(d["varsayilan"], list) else [d["varsayilan"]]
+                if not ks or any(k not in ayarlar.SEMA for k in ks):
+                    raise ValueError("anahtar")
+                yeni = {k: ayarlar.VARSAYILAN[k] for k in ks}
+            elif isinstance(d.get("ayar"), dict) and d["ayar"] and all(k in ayarlar.SEMA for k in d["ayar"]):
+                yeni = d["ayar"]
+            else:
+                raise ValueError("ayar")
+            A = ayarlar.yaz(yeni, sent, ts)
+            for k in yeni:
+                kayit.olcum({"yol": "/ayarlar", "eylem": ("ayar_" + k)[:24]}, sent, ts=ts)
+            onbellek_sil(("kokpit", "canli", "simdi", "hafta", "ctx"))
+            _, son_ts, _ = ayarlar.oku_ayrintili(sent)
+            return self.json({"ayarlar": A, "varsayilan": ayarlar.VARSAYILAN,
+                              "son": ayarlar_sayfa.son_metin(son_ts, simdi.tzinfo)})
 
         def range(self, q: dict) -> tuple[str, str]:
             d0, d1 = q.get("from", ""), q.get("to", "")

@@ -36,3 +36,5 @@
   .t-uyari .t-ac{display:block;grid-column:2 / 4;white-space:normal}
   .t-satir .ok{width:12px;height:12px}
 }
+.t-duzenle{margin-top:var(--s2);text-align:right;font-size:var(--t-small)}
+.t-duzenle a{color:var(--muted)}

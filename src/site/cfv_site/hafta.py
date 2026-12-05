@@ -379,6 +379,16 @@ def gun_satir(x: dict) -> str:
                            sinif=" t-bugun" if x["tur"] == "bugun" else "")
 
 
+def gorunen_ayir(hd: list[dict], sentetik: bool) -> tuple[list[dict], list[dict]]:
+    """Ayarlar'da seçilen hedefler (seçim sırasıyla) görünür; seçim yoksa hedefler.json'daki ilk GORUNEN."""
+    from cfv_site import ayarlar
+    sec = [o for o in ayarlar.oku(sentetik)["hafta_hedef"] if any(x["olcu"] == o for x in hd)]
+    if not sec:
+        return hd[:GORUNEN], hd[GORUNEN:]
+    gor = [next(x for x in hd if x["olcu"] == o) for o in sec]
+    return gor, [x for x in hd if x["olcu"] not in sec]
+
+
 def sayfa(W: dict) -> str:
     nav = ('<nav class="h-nav" aria-label="Hafta">'
            + (f'<a class="ok-dugme" href="{W["onceki"]}" aria-label="Önceki hafta">{kabuk.SOL}</a>' if W["onceki"]
@@ -386,7 +396,7 @@ def sayfa(W: dict) -> str:
            + (f'<a class="ok-dugme" href="{W["sonraki"]}" aria-label="Sonraki hafta">{kabuk.SAG}</a>' if W["sonraki"]
               else f'<span class="ok-dugme pasif" aria-hidden="true">{kabuk.SAG}</span>') + '</nav>')
     hd, den = W["hedefler"], W["deneyler"]
-    gor, diger = hd[:GORUNEN], hd[GORUNEN:]
+    gor, diger = gorunen_ayir(hd, W["sentetik"])
     satir = [hedef_satir(x) for x in gor] + ([deney_satir(den[0])] if den else [])
     d_satir = [hedef_satir(x) for x in diger] + [deney_satir(d) for d in den[1:]]
     if d_satir:
@@ -397,7 +407,9 @@ def sayfa(W: dict) -> str:
                      f'<span class="t-ac"></span><svg class="ok" viewBox="0 0 16 16" aria-hidden="true">'
                      f'<path d="M3 6l5 5 5-5"/></svg></summary>{"".join(d_satir)}</details>')
     hedef_ = (f'<section class="tablo h-hedef"><p class="etiket">Hedefler · bu hafta ve son {SERI_HAFTA} hafta</p>'
-              + ("".join(satir) if hd else '<p class="not">Hedef dosyası yok.</p>') + '</section>')
+              + ("".join(satir) if hd else '<p class="not">Hedef dosyası yok.</p>')
+              + ('<p class="t-duzenle"><a href="/ayarlar#hafta_hedef">hedefleri düzenle</a></p>' if hd and W["acik"] else "")
+              + '</section>')
     gun_ = (f'<section class="tablo h-gun"><p class="etiket">7 gün · toplam {_e(bicim.sure(W["odak_top"]))} odak</p>'
             + "".join(gun_satir(x) for x in W["gunler"]) + '</section>')
     govde = (f'<main class="sutun hafta"><div class="h-bas"><p class="h-ust">Hafta {W["no"]} · {_e(W["aralik"])}'

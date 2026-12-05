@@ -68,20 +68,36 @@ def _tarih(g: dt.date, menu: str) -> str:
             f'<div class="menu" role="menu">{menu}</div></details>')
 
 
+DISLI = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4'
+         'M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/>'
+         '<circle cx="12" cy="12" r="6.2"/></svg>')
+
+
+def _sekmeler(sekme: str, sentetik: bool) -> tuple:
+    """Ayarlar'da Sağlık sekmesi kapatılabilir (sayfa yine açılır; o sayfadayken sekme görünür)."""
+    from cfv_site import ayarlar
+    if ayarlar.oku(sentetik)["saglik_sekme"] or sekme == "saglik":
+        return SEKMELER
+    return tuple(x for x in SEKMELER if x[0] != "saglik")
+
+
 def ust_cubuk(sekme: str, gun: str | None = None, bugun_mu: bool = True, tazelik: str | None = None,
               taze: bool = False, sentetik: bool = False, menu: str = "") -> str:
+    SEK = _sekmeler(sekme, sentetik)
     sek = "".join(f'<a href="{h}" class="sekme{" etkin" if k == sekme else ""}"'
                   f'{" aria-current=page" if k == sekme else ""} data-kisayol="{i + 1}">{_e(ad)}</a>'
-                  for i, (k, ad, h) in enumerate(SEKMELER))
+                  for i, (k, ad, h) in enumerate(SEK))
     alt = "".join(f'<a href="{h}" class="alt-sekme{" etkin" if k == sekme else ""}"'
                   f'{" aria-current=page" if k == sekme else ""}><svg viewBox="0 0 24 24" aria-hidden="true">{IKON[k]}</svg>'
-                  f'<span>{_e(ad)}</span></a>' for k, ad, h in SEKMELER)
+                  f'<span>{_e(ad)}</span></a>' for k, ad, h in SEK)
     taz = (f'<span class="tazelik{" taze" if taze else ""}" id="tazelik"><i class="t-nokta"></i>'
            f'<span class="t-ad">veri</span> <b id="tazelik-saat">{_e(tazelik)}</b></span>' if tazelik else "")
     orn = '<span class="cip orn">Örnek veri</span>' if sentetik else ""
     return (f'<header class="ust-cubuk"><div class="ust-ic"><a class="marka" href="/" aria-label="CFV, Bugün">{LOGO}'
             f'<span>CFV</span></a><nav class="sekmeler" aria-label="Bölümler">{sek}</nav><div class="ust-sag">{orn}'
-            f'{_tarih_nav(gun, bugun_mu, menu)}{taz}</div></div></header>'
+            f'{_tarih_nav(gun, bugun_mu, menu)}{taz}<a class="disli{" etkin" if sekme == "ayarlar" else ""}" '
+            f'href="/ayarlar" aria-label="Ayarlar"{" aria-current=page" if sekme == "ayarlar" else ""}>{DISLI}</a>'
+            f'</div></div></header>'
             f'<nav class="alt-cubuk" aria-label="Bölümler">{alt}</nav>')
 
 
@@ -90,6 +106,9 @@ def sayfa(baslik: str, govde: str, sekme: str, gun: str | None = None, bugun_mu:
           nonce: str | None = None, sentetik: bool = False, sinif: str = "", menu: str = "") -> str:
     scr = "".join(f'<script type="module" src="/static/{_e(j)}"></script>' for j in js)
     nn = f' data-nonce="{_e(nonce)}"' if nonce else ""
+    from cfv_site import ayarlar
+    if ayarlar.oku(sentetik)["yogunluk"] == "siki":
+        sinif = (sinif + " siki").strip()
     return (f'<!doctype html><html lang="tr"><head>{head(baslik, css, nonce)}{scr}</head>'
             f'<body class="{_e(sinif)}"{nn}>{ust_cubuk(sekme, gun, bugun_mu, tazelik, taze, sentetik, menu)}{govde}</body></html>')
 

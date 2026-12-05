@@ -16,7 +16,7 @@ import threading
 import time
 
 from cfv.timeutil import DEFAULT_TZ
-from cfv_site import bicim, kayit, oneri
+from cfv_site import ayarlar, bicim, kayit
 
 ESIK_DK = 45
 GUNLUK_EN_COK = 3
@@ -24,15 +24,17 @@ SESSIZ_SAAT = (23.5, 6.5)
 ARALIK_SN = 60
 
 
-def karar(K: dict, D: dict, simdi: dt.datetime) -> str | None:
-    """Gönderilecek metin ya da None (saf; birim testli)."""
+def karar(K: dict, D: dict, simdi: dt.datetime, A: dict | None = None) -> str | None:
+    """Gönderilecek metin ya da None (saf; birim testli). A: Ayarlar (mola bildirimi, kaçıncı dakika, sessiz saatler);
+    verilmezse gerçek ayar dosyası, o da yoksa/bozuksa varsayılan (bildirim sessizce kaybolmaz)."""
+    A = A or ayarlar.oku(False)
     mola = K.get("mola")
-    if not mola or not K.get("bugun"):
+    if not mola or not K.get("bugun") or not A["mola_bildirim"]:
         return None
     t = simdi.hour + simdi.minute / 60
-    if t >= SESSIZ_SAAT[0] or t < SESSIZ_SAAT[1] or D.get("sessiz_bit"):
+    if t >= A["sessiz_bas"] or t < A["sessiz_bit"] or D.get("sessiz_bit"):
         return None
-    if mola["mola"] < ESIK_DK + int(D.get("mola_uzat") or 0):
+    if mola["mola"] < A["mola_bildirim_dk"] + int(D.get("mola_uzat") or 0):
         return None
     gecmis = D.get("bildirimler") or []
     if len(gecmis) >= GUNLUK_EN_COK:
@@ -56,13 +58,14 @@ def gonder(metin: str) -> bool:
 def bir_tur(topla_fn, simdi: dt.datetime | None = None, gonder_fn=gonder) -> str | None:
     simdi = simdi or dt.datetime.now(DEFAULT_TZ)
     t = simdi.hour + simdi.minute / 60
-    if not (oneri.MOLA_PENCERE[0] <= t <= oneri.MOLA_PENCERE[1] + 0.25):    # öğle penceresi dışında hiç hesaplama
+    A = ayarlar.oku(False)
+    if not A["mola_bildirim"] or not (A["ogle_bas"] <= t <= A["ogle_bit"] + 0.25):    # pencere dışında hesaplama yok
         return None
     D = kayit.durum(simdi.date(), False, simdi.timestamp())
     if D["sessiz_bit"] or len(D["bildirimler"]) >= GUNLUK_EN_COK:
         return None
     K = topla_fn(simdi)
-    metin = karar(K, D, simdi)
+    metin = karar(K, D, simdi, A)
     if metin and gonder_fn(metin):
         kayit.olay(simdi.date(), {"tur": "bildirim", "neden": "mola"}, False, ts=simdi.timestamp())
         return metin

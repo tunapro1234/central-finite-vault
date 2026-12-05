@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 
 from cfv.timeutil import DEFAULT_TZ
-from cfv_site import bicim, gunritmi, kayit, oneri, pencere
+from cfv_site import ayarlar, bicim, gunritmi, kayit, oneri, pencere
 
 GUN_TIPLERI = ("okul günü", "ev hafta içi", "hafta sonu")
 DURUM_AD = {"ustunde": "normalin üstünde", "normalde": "normalde", "altinda": "normalin altında",
@@ -179,7 +179,8 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
     son_dk = H.get("son_veri")           # son verinin saati (ondalık)
     veri_eski = (not gecmis_gun and son_dk is not None and (t - son_dk) * 60 > VERI_ESKI_DK and t >= 7)
     etk = H.get("etkinlikler", [])
-    mod = _mod(t, gecmis_gun)
+    A = ayarlar.oku(sentetik)
+    mod = _mod(t, gecmis_gun, A["gun_kapanis"])
     # ---- plan, pencereler, elle blok
     atla, basladim = D["plan_atla"], D["plan_basladim"]
     plan_k = [p for p in (plan or []) if p["id"] not in atla]
@@ -206,7 +207,8 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
                          yer=H.get("yer_kod"), bosta_dk=bosta, mola_uzat=D["mola_uzat"], mola_dondu=dondu,
                          veri_eski=veri_eski, son_veri=son_dk, plan=plan, kat_dakikalar=H.get("kat_dakikalar"),
                          basladim=basladim, atla=atla, durum=durum, fark=f, pencereler=pencereler,
-                         sabah=(mod == "sabah"))
+                         sabah=(mod == "sabah"), mola_pencere=(A["ogle_bas"], A["ogle_bit"]),
+                         mola_hedef=A["mola_hedef"])
     mola = oner if oner and oner["kural"] == 2 else None
     uyarilar = []
     if veri_eski and not mola:
@@ -233,7 +235,7 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
         halka = round(min(1.0, (odak or 0) / gs["nokta"]), 3)
     K = {
         "g": gun.isoformat(), "tarih": bicim.tarih(gun), "bugun": not gecmis_gun, "sentetik": sentetik,
-        "saat": bicim.saat(simdi), "t": round(t, 3), "mod": mod,
+        "saat": bicim.saat(simdi), "t": round(t, 3), "mod": mod, "satirlar": A["bugun_satir"],
         "durum": durum, "durum_ad": DURUM_AD[durum],
         "odak": None if odak is None else int(round(odak)), "suren": suren,
         "kiyas": satir, "fark": f, "bant": b, "gun_sonu": gs, "olcek": olcek,
@@ -264,11 +266,13 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
 
 def _ritim(K: dict, H: dict, D: dict, gecmis: list[dict], gun: dt.date, t: float, sentetik: bool) -> None:
     """Sabah tahmini, akşam üçlü skoru, kapanış satırları, 20 nokta, benzer günler (PLAN §4.2–4.3)."""
+    A = ayarlar.oku(sentetik)
     ta = (H.get("model") or {})
     sabah_nokta = H.get("sabah_nokta")                  # dondurulmuş sabah tahmini (gün içinde değişmez)
     sabah_lo, sabah_hi = H.get("sabah_lo"), H.get("sabah_hi")
     K["tahmin"] = D["tahmin"]
-    K["tahmin_acik"] = gunritmi.tahmin_acik(t, K["odak"], D["tahmin"], D["tahmin_gec"], K["bugun"])
+    K["tahmin_acik"] = gunritmi.tahmin_acik(t, K["odak"], D["tahmin"], D["tahmin_gec"], K["bugun"],
+                                            A["tahmin_oyunu"], gun.weekday() == 0)
     gs = K["gun_sonu"]
     K["cita"] = ({"lo": gs["lo"], "hi": gs["hi"], "metin": bicim.aralik(gs["lo"], gs["hi"])}
                  if gs and not gs.get("emin_degil") else None)
@@ -283,7 +287,8 @@ def _ritim(K: dict, H: dict, D: dict, gecmis: list[dict], gun: dt.date, t: float
                       "gecer": gunritmi.gecer(gidis, noktalar)}
     # akşam / kapanmış gün
     bl = K["serit"]["bloklar"]
-    K["kapanis"] = gunritmi.kapanis(bl, t, H.get("etkinlikler", [])) if K["mod"] in ("aksam", "kapandi") else None
+    K["kapanis"] = (gunritmi.kapanis(bl, t, H.get("etkinlikler", []), (A["ogle_bas"], A["ogle_bit"]))
+                    if K["mod"] in ("aksam", "kapandi") else None)
     K["skor"] = None
     if K["mod"] in ("aksam", "kapandi") and K["odak"] is not None:
         sen = D["tahmin"]["dk"] if D["tahmin"] else None
@@ -337,10 +342,11 @@ def _model_sabah(g: dt.date, sentetik: bool) -> float | None:
         return None
 
 
-def _mod(t: float, gecmis: bool) -> str:
+def _mod(t: float, gecmis: bool, kapanis: float = 4.0) -> str:
+    """Ekran kipi. kapanis (Ayarlar 'gün kapanışı'): sabahın başladığı saat; yalnız kip, veri günü değişmez."""
     if gecmis:
         return "kapandi"
-    if 4 <= t < 10:
+    if kapanis <= t < 10:
         return "sabah"
     if 10 <= t < 19:
         return "gun"
@@ -678,8 +684,10 @@ def sayan(cat, sayilir=()):
     return lambda c, t: ("belge" if (k := cat(c, t)) in S else k)
 
 
-def _canli_pencere(simdi: dt.datetime, t: float, sayilir: tuple = ()) -> dict:
-    """current.json + activity kuyruğu: şu anki kategori, süren iş serisi, son 20 dk dağınıklık. Yalnız kategori."""
+def _canli_pencere(simdi: dt.datetime, t: float, sayilir: tuple = (), isler: frozenset | None = None) -> dict:
+    """current.json + activity kuyruğu: şu anki kategori, süren iş serisi, son 20 dk dağınıklık. Yalnız kategori.
+    isler: odak sayılan işler (Ayarlar; varsayılan IS). Yalnız canlı sınıflandırma; geçmiş bloklar değişmez."""
+    IS_ = isler if isler is not None else frozenset(ayarlar.oku(False)["odak_isler"])
     from cfv import odak_uyari as ou
     from cfv import worktrack_analiz as wa
     from cfv.sources import worktrack as wt
@@ -717,7 +725,7 @@ def _canli_pencere(simdi: dt.datetime, t: float, sayilir: tuple = ()) -> dict:
             break
         if kk in wa.DAGITICI:
             break
-        if kk in IS:
+        if kk in IS_:
             bas = s
         imlec = min(imlec, s)
     if bas is not None:
@@ -730,7 +738,7 @@ def _canli_pencere(simdi: dt.datetime, t: float, sayilir: tuple = ()) -> dict:
         m = t1 - (20 - i) * 60 + 30
         kk = next((c for s, e, c in w if s <= m < e), None)
         kd.append(kk)
-        dak.append("d" if kk in wa.DAGITICI else "o" if kk in IS else "b" if kk is None else "n")
+        dak.append("d" if kk in wa.DAGITICI else "o" if kk in IS_ else "b" if kk is None else "n")
     m = ou.olc(rows, t1, cat, None)
     neden = ou.nedenler(m)
     out["kat_dakikalar"] = kd
@@ -1273,19 +1281,20 @@ def tablo_html(K: dict) -> str:
     sat = []
     for u in K.get("uyarilar", []):
         sat.append(_t_satir("Uyarı", "", "", "", u["metin"], href="/kesif", sinif=" t-uyari"))
-    d = K.get("dun")
+    sec = set(K["satirlar"] if "satirlar" in K else ayarlar.VARSAYILAN["bugun_satir"])   # Ayarlar: görünen satırlar
+    d = K.get("dun") if "dun" in sec or not K["bugun"] else None
     if d:
         gd = dt.date.fromisoformat(d["g"])
         sat.append(_t_satir("Dün" if K["bugun"] else "Önceki gün", bicim.tarih(gd), _mini_gun(d["saatlik"]),
                             _e(bicim.sure(d["odak"])), d["durum_ad"], href=f"/gun/{d['g']}"))
     if K["bugun"]:
-        HC = K.get("hafta_cubuk")
+        HC = K.get("hafta_cubuk") if "hafta" in sec else None
         if HC:
             sat.append(_t_satir(HC["ad"], f"{HC['n']} gün" if HC["n"] else "veri yok", _mini_hafta(HC),
                                 f"ort {_e(bicim.sure(HC['ort']))}" if HC["ort"] is not None else "—",
                                 f"normal {bicim.sure(HC['normal'])}" if HC["normal"] else "", href="/hafta"))
         Y, S = K.get("yirmi"), K.get("skor")
-        if K.get("model"):
+        if K.get("model") and "model" in sec:
             if Y:
                 n = Y["gecer"]
                 kel = "çoğunu geçiyorsun" if n >= 14 else "ortadasın" if n >= 7 else "çoğunun altında"
@@ -1295,7 +1304,7 @@ def tablo_html(K: dict) -> str:
                 kel = f"bu hafta Model {S['hafta_model']} – Sen {S['hafta_sen']}"
             sat.append(_t_satir("Model", "20 olası gün", _mini_yirmi(Y) if Y else "",
                                 f"{Y['gecer']}/20" if Y else "—", kel, ac="sayfa-model"))
-        D = K.get("ders")
+        D = K.get("ders") if "ders" in sec else None
         if D:
             v = D["deger"]
             sat.append(_t_satir("Ders", "haftalık hedef",
@@ -1463,6 +1472,7 @@ def sayfa(K: dict, nonce: str, etag: str = "") -> str:
            f'<section class="gun-serit"><div id="p-serit">{serit(K)}</div>'
            f'<p class="sonra" id="p-sonra">{sonra_html(K)}</p></section>'
            f'<section class="tablo" id="p-tablo">{tablo_html(K)}</section>'
+           + ('<p class="t-duzenle"><a href="/ayarlar#bugun_satir">satırları düzenle</a></p>' if K["bugun"] else '')
            + (f'<section class="sorular-bolum" id="p-sorular">{sor}</section>' if sor else '')
            + f'{_dakika_sayfa(K)}{_model_sayfa(K)}{_nasil_sayfa(K)}{anlat_html(K)}</main>')
     return kabuk.sayfa(
