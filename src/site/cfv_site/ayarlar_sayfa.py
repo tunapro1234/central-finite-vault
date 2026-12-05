@@ -122,6 +122,7 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
     tanim = hedef_tanim(sentetik, simdi)
     bekleyen = ayarlar.bekleyen_istekler(sentetik)
     from cfv import hakem
+    from cfv_site import ozet
 
     gorunum = [
         _satir("yogunluk", "Yoğunluk", _secim("yogunluk", A["yogunluk"]), A, ("yogunluk",)),
@@ -159,7 +160,7 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
                ("mola_bildirim",), "Laptopa sessiz bildirim"),
         _satir("mola_bildirim_dk", "Kaçıncı dakikada", _kutu("mola_bildirim_dk", A["mola_bildirim_dk"],
                                                               ad="Bildirim dakikası"), A, ("mola_bildirim_dk",),
-               "Aralıksız odak bu kadar sürünce", "" if A["mola_bildirim"] else " kapali"),
+               "Öğle molası bu kadar sürünce", "" if A["mola_bildirim"] else " kapali"),
         _satir("sessiz", "Sessiz saatler",
                _kutu("sessiz_bas", A["sessiz_bas"], ad="Sessiz başı") + '<span class="ara">–</span>'
                + _kutu("sessiz_bit", A["sessiz_bit"], ad="Sessiz sonu"), A, ("sessiz_bas", "sessiz_bit"),
@@ -175,7 +176,7 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
         alt, ust, adim = ayarlar.HEDEF_ARALIK[tur]
         b = bekleyen.get(h["olcu"])
         v = b["deger"] if b else h["hedef"]
-        tavan = "tavan" if h.get("yon") == "azalt" else "hedef"
+        tavan = "tavan" if h.get("yon") in ozet.TAVANLI else "hedef"
         not_ = (f'yarın sabah {_hedef_metin(tur, v)} olur (şimdi {_hedef_metin(tur, h["hedef"])})' if b
                 else f'haftalık {tavan}')
         hed.append(f'<div class="ay-satir" id="h-{_e(h["olcu"])}"><div class="ay-ad">{_e(h["ad"])}'

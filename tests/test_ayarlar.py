@@ -210,6 +210,30 @@ def test_hedef_istek_ve_gece_isi(tmp_path, kdir):
     assert len(_satirlar(ip)) == 4                                                     # hiçbir satır silinmedi
 
 
+def test_gece_isi_bozuk_istek_reddedilir_cikis_sifir(tmp_path, kdir, capsys):
+    hp = tmp_path / "hedefler.json"
+    asil = {"hedefler": [{"ad": "Ders", "olcu": "ders_sa", "hedef": 5.0}]}
+    hp.write_text(json.dumps(asil))
+    ip = tmp_path / "istek.jsonl"
+    ip.write_text("5\nbozuk\n" + "\n".join(json.dumps(x) for x in (
+        {"ts": 1, "hedef": "ders_sa", "deger": "6"}, {"ts": 2, "hedef": "ders_sa", "deger": True},
+        {"ts": 3, "hedef": ["x"], "deger": 1}, {"ts": 4, "hedef": "ders_sa", "deger": -1},
+        {"ts": 5, "hedef": "ders_sa", "deger": 6.5})) + "\n")
+    assert ayarlar.main(["uygula", "--hedefler", str(hp), "--istek", str(ip)]) == 0
+    sonuc = json.loads(capsys.readouterr().out)
+    assert [x["sonuc"] for x in sonuc] == ["reddedildi"] * 4 + ["uygulandi"]
+    assert json.loads(hp.read_text())["hedefler"][0]["hedef"] == 6.5
+
+
+def test_etiketler_ogle_molasi_ve_tavan(kdir):
+    m = ayarlar_sayfa.sayfa(True, PER)
+    assert "Öğle molası bu kadar sürünce" in m and "Aralıksız odak" not in m
+    for h in ayarlar_sayfa.hedef_tanim(True, PER):
+        if h.get("yon") in ("azalt", "sinir"):
+            blok = m.rsplit(f">{h['ad']}<", 1)[1][:200]           # Hedefler satırı (çip listesi önce gelir)
+            assert "haftalık tavan" in blok, h["ad"]
+
+
 # ------------------------------------------------------------------------------------------- sayfa + HTTP
 def test_sayfa_gruplar_saglik_degeri_yok(kdir):
     from test_faz2 import SAGLIK

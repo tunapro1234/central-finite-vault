@@ -207,7 +207,7 @@ def bekleyen_istekler(sentetik: bool) -> dict[str, dict]:
 def uygula(hedef_yolu: Path, istek_yolu: Path, kuru: bool = False, ts: float | None = None) -> list[dict]:
     """Gece işi: bekleyen istekleri hedefler.json'a uygular (atomik yazım; önceki dosya hedefler.json.<ts>.onceki olarak kalır) ve her
     istek için islendi satırı ekler. Bilinmeyen ölçü 'reddedildi'. Dönüş: işlenen satırlar."""
-    S = _satirlar(istek_yolu)
+    S = [s for s in _satirlar(istek_yolu) if isinstance(s, dict)]
     islendi = {s.get("islendi") for s in S if "islendi" in s}
     bekleyen = [s for s in S if "hedef" in s and s.get("ts") not in islendi]
     if not bekleyen:
@@ -215,8 +215,12 @@ def uygula(hedef_yolu: Path, istek_yolu: Path, kuru: bool = False, ts: float | N
     ham = json.loads(hedef_yolu.read_text(encoding="utf-8"))
     liste = ham if isinstance(ham, list) else ham.get("hedefler", [])
     sonuc = []
-    for s in bekleyen:
-        h = next((x for x in liste if x.get("olcu") == s["hedef"] and not x.get("saglik")), None)
+    for s in bekleyen:                                   # bozuk istek zinciri durdurmaz: 'reddedildi', çıkış kodu 0
+        d = s.get("deger")
+        gecerli = (isinstance(s.get("hedef"), str) and isinstance(d, (int, float)) and not isinstance(d, bool)
+                   and d == d and 0 <= d <= 1000)
+        h = next((x for x in liste if isinstance(x, dict) and x.get("olcu") == s["hedef"] and not x.get("saglik")),
+                 None) if gecerli else None
         if h is None:
             sonuc.append({"ts": round(ts or time.time(), 1), "islendi": s["ts"], "sonuc": "reddedildi"})
             continue
