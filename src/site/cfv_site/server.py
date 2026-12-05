@@ -44,7 +44,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css", "ozet.css": "text/css",
                 "ozet.js": "text/javascript", "d3-force.bundle.min.js": "text/javascript",
                 "tokens.css": "text/css", "temel.css": "text/css", "kokpit.css": "text/css", "hafta.css": "text/css", "tablo.css": "text/css",
-                "ayarlar.css": "text/css", "ayarlar.js": "text/javascript",
+                "ayarlar.css": "text/css", "ayarlar.js": "text/javascript", "kesif.css": "text/css",
                 "kokpit.js": "text/javascript", "bicim.js": "text/javascript", "favicon.svg": "image/svg+xml",
                 "plan.css": "text/css", "plan.js": "text/javascript",
                 "vendor/number-flow-0.6.2.min.js": "text/javascript",
@@ -465,7 +465,12 @@ def make_handler(app: App):
             s = app.store
             sent = s.require_synthetic
             if path == "/kesif":
-                return self.send(200, hafta.kesif(sent, app.gercek_acik()).encode(), "text/html; charset=utf-8",
+                from cfv_site import kesif
+                simdi = simdi_al()
+                ac = app.gercek_acik()
+                K = onbellek(("kesif", sent, ac, simdi.date().isoformat()), 300,
+                             lambda: kesif.topla(s, simdi.date(), sent, ac))
+                return self.send(200, kesif.sayfa(K).encode(), "text/html; charset=utf-8",
                                  cache="private, no-store", csp=CSP_KABUK)
             if not sent and not app.gercek_acik():
                 raise NotSynthetic("şifre yok")

@@ -1,0 +1,23 @@
+/* Keşif: 3 canlı satır (sadelik RAPOR §3.5). Tablo kuralları tablo.css'te; kutu yok. */
+.kesif .tablo{margin-top:var(--s7)}
+.kesif .tablo .etiket{margin-bottom:var(--s3)}
+.m-kapsam{display:block;width:100%;height:22px}
+.m-kapsam rect{fill:var(--accent)}
+.m-kapsam .k-taban{stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke}
+.m-nokta{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
+.m-nokta i,.k-lej i{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.m-kaynak .n-canli{background:var(--accent)}
+.m-kaynak .n-eski{border:1.3px solid var(--line-2)}
+.m-kaynak .n-durdu{background:var(--bad)}
+.m-karne .n-sen,.k-lej .n-sen{background:var(--accent)}
+.m-karne .n-model,.k-lej .n-model{background:var(--text-2)}
+.m-karne .n-esit{background:var(--line-2)}
+.m-karne .n-yok,.k-lej .n-yok{border:1.3px dashed var(--line-2)}
+.k-lej{margin-top:var(--s3);color:var(--muted);font-size:var(--t-micro);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.k-lej i{margin-left:8px}
+.k-lej i:first-child{margin-left:0}
+.k-not{margin-top:var(--s5)}
+@media (max-width:599px){
+  .m-nokta{gap:2px}
+  .m-nokta i{width:6px;height:6px}
+}

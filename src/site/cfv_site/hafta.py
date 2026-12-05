@@ -1,4 +1,4 @@
-"""Hafta (/hafta, /hafta/<yıl>-W<n>) ve Keşif (/kesif).
+"""Hafta (/hafta, /hafta/<yıl>-W<n>). Keşif ayrı modülde (kesif.py).
 
 Hafta, sadelik RAPOR §3.4: 3 bölge, ayrı panel yok.
 1) Başlık cümlesi (H1): hedef sayımı + en büyük açık ("böyle giderse" açık haftada).
@@ -417,26 +417,3 @@ def sayfa(W: dict) -> str:
              f'{hedef_}{gun_}</main>')
     return kabuk.sayfa(f"Hafta {W['no']} · CFV", govde, "hafta", css=("tablo.css", "hafta.css"),
                        sentetik=W["sentetik"])
-
-
-KAROLAR = (
-    ("/zaman", "Arşiv", "Zaman çizgisi: fotoğraflar, takvim, kişiler", '<path d="M3 12h18M7 8v8M12 6v12M17 9v6"/>'),
-    ("/veri", "Kaynaklar", "Elimizdeki bütün veri: sayılar, tarihler, kaynaklar", '<ellipse cx="12" cy="6" rx="7" ry="3"/>'
-     '<path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'),
-    ("/ayrinti/bugun-model-vs-ben.html", "Model", "Bugün: model ne dedi, sen ne yaptın",
-     '<path d="M3 18l5-6 4 3 8-9"/><circle cx="20" cy="6" r="1.5"/>'),
-    ("/ayrinti/boyle-devam-edersen.html", "Gidiş", "Böyle devam edersen hedefler nereye varır", '<path d="M4 19h16M6 15l4-4 3 3 5-6"/>'),
-    ("/zaman#eslesmeler", "Eşleşmeler", "Aynı kişi mi? Bekleyen kararlar", '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/>'
-     '<path d="M3 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5M11 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5"/>'),
-    ("/?eski=1", "Eski Özet", "Önceki ana sayfa · 3 hafta açık", '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>'),
-)
-
-
-def kesif(sentetik: bool, gercek_acik: bool) -> str:
-    karo = "".join(f'<a class="karo" href="{h}"><svg viewBox="0 0 24 24" aria-hidden="true">{ik}</svg><b>{_e(ad)}</b>'
-                   f'<span>{_e(ac)}</span></a>' for h, ad, ac, ik in KAROLAR)
-    govde = (f'<main class="sutun"><div class="sayfa-bas"><h1>Keşif</h1><p>Bütün veri ve ayrıntı burada. '
-             f'Bulgu akışı Faz 4’te gelir.</p></div><div class="karolar">{karo}</div>'
-             f'{"<p class=not>Örnek veri modunda Kaynaklar, Model ve Gidiş kapalıdır.</p>" if sentetik or not gercek_acik else ""}'
-             f'</main>')
-    return kabuk.sayfa("Keşif · CFV", govde, "kesif", sentetik=sentetik)

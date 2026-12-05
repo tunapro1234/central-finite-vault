@@ -319,10 +319,14 @@ def _ritim(K: dict, H: dict, D: dict, gecmis: list[dict], gun: dt.date, t: float
 
 def _hafta_satirlari(gun: dt.date, gecmis: list[dict], sentetik: bool) -> list[tuple]:
     """Bu haftanın (Pzt'den dün'e) (gün, sen tahmini, model sabah tahmini, gerçek) satırları."""
+    return _satirlar_aralik(gun - dt.timedelta(days=gun.weekday()), gun, gecmis, sentetik)
+
+
+def _satirlar_aralik(bas: dt.date, gun: dt.date, gecmis: list[dict], sentetik: bool) -> list[tuple]:
+    """[bas, gun) arası tahmin yapılmış günlerin (gün, sen, model, gerçek) satırları (Hafta skoru, Keşif karnesi)."""
     out = []
-    pzt = gun - dt.timedelta(days=gun.weekday())
     od = {p["gun"]: p["odak"] for p in gecmis}
-    g = pzt
+    g = bas
     while g < gun:
         T = kayit.durum(g, sentetik)["tahmin"]
         if T and g.isoformat() in od:
