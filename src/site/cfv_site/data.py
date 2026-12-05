@@ -84,10 +84,11 @@ def _dosya_imza(p: Path) -> tuple:
 
 
 def gizli_idler(conn: sqlite3.Connection) -> frozenset[int]:
-    """Gizlenecek olay kimlikleri: sağlık başlıklı takvim/not, "[wt]" takvim kopyaları ve adı sağlık sözcüğü taşıyan
-    WA grubunun mesajları. DB sürümü başına bir kez hesaplanır; sorgular düz SQL `e.id NOT IN (...)` ile süzer."""
-    ids = {i for i, k, t in conn.execute("SELECT id, kind, title FROM event WHERE kind IN ('calendar','note')")
-           if saglik_basligi(t) or (k == "calendar" and kopya_basligi(t))}
+    """Gizlenecek olay kimlikleri: başlığında ya da gövdesinde (not metni, takvim açıklaması) sağlık sözcüğü geçen
+    takvim/not, "[wt]" takvim kopyaları ve adı sağlık sözcüğü taşıyan WA grubunun mesajları. Fazla gizlemek az
+    gizlemekten iyidir. DB sürümü başına bir kez hesaplanır; sorgular düz SQL `e.id NOT IN (...)` ile süzer."""
+    ids = {i for i, k, t, b in conn.execute("SELECT id, kind, title, body FROM event WHERE kind IN ('calendar','note')")
+           if saglik_basligi(t) or saglik_basligi(b) or (k == "calendar" and kopya_basligi(t))}
     jids = {j for j, t in conn.execute(
         "SELECT json_extract(payload, '$.chat_jid'), title FROM event WHERE kind = 'whatsapp' "
         "AND json_extract(payload, '$.chat_type') = 'group' GROUP BY 1, 2") if saglik_basligi(t)}

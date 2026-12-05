@@ -43,10 +43,10 @@ def db(tmp_path):
                     "WHERE e.kind = 'whatsapp' LIMIT 1").fetchone()[0]
     once = dict(c.execute("SELECT kind, count(*) FROM event WHERE local_date = ? GROUP BY 1", (GUN,)).fetchall())
 
-    def ekle(kind, title, payload=None, kisi=None, ext=None):
+    def ekle(kind, title, payload=None, kisi=None, ext=None, body="gövde"):
         cur = c.execute("INSERT INTO event (source_id, external_id, kind, start_utc, local_date, title, body, payload) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (sid, ext or f"test-{kind}-{title}", kind, f"{GUN}T10:00:00Z", GUN, title, "gövde",
+                        (sid, ext or f"test-{kind}-{title}", kind, f"{GUN}T10:00:00Z", GUN, title, body,
                          json.dumps(payload) if payload else None))
         if kisi:
             c.execute("INSERT INTO event_person (event_id, person_id, role) VALUES (?, ?, ?)", (cur.lastrowid, kisi,
@@ -54,7 +54,10 @@ def db(tmp_path):
         return cur.lastrowid
 
     ids = {"uyku": ekle("calendar", "Uyku", kisi=pid), "kilo": ekle("calendar", "Kilo ölçümü"),
-           "konser": ekle("calendar", "Konser test"), "not": ekle("note", "Diyet planı")}
+           "konser": ekle("calendar", "Konser test"), "not": ekle("note", "Diyet planı"),
+           "notgovde": ekle("note", "Hafta sonu", body="alışveriş listesi\nsonra kalori hesabı"),
+           "takvimgovde": ekle("calendar", "Randevu", body="Yer: merkez. Uyku testi sonuçları"),
+           "notduz": ekle("note", "Okuma listesi", body="iki roman, bir deneme")}
     for i in range(5):
         ekle("whatsapp", "Diet grubu", {"chat_jid": "diet-test@g.us", "chat_type": "group"}, kisi=pid, ext=f"wa-{i}")
     c.commit()
@@ -68,8 +71,8 @@ def test_zaman_uclarinda_saglik_yok(db):
     m = s.model()
     # yoğunluk: yalnız sağlık dışı takvim olayı sayılır; not ve WA grubu sayıya girmez
     D = s.density(GUN, GUN)["buckets"][0]
-    assert D.get("calendar", 0) == once.get("calendar", 0) + 1
-    assert D.get("note", 0) == once.get("note", 0) and D.get("whatsapp", 0) == once.get("whatsapp", 0)
+    assert D.get("calendar", 0) == once.get("calendar", 0) + 1                        # yalnız "Konser test"
+    assert D.get("note", 0) == once.get("note", 0) + 1 and D.get("whatsapp", 0) == once.get("whatsapp", 0)
     # grup sohbeti hiç yok
     assert "diet-test@g.us" not in m.chat_name and "diet-test@g.us" not in m.chat_day
     W = s.window("2025-03-01", "2025-03-31")
@@ -79,6 +82,9 @@ def test_zaman_uclarinda_saglik_yok(db):
     # olay ayrıntısı ve kişi sayfası
     assert s.calendar_event(ids["uyku"]) is None and s.calendar_event(ids["not"]) is None
     assert s.calendar_event(ids["konser"])["title"] == "Konser test"
+    # gövdede sağlık sözcüğü: başlık masum olsa da gizli (ayrıntı ucu dahil); masum gövde görünür
+    assert s.calendar_event(ids["notgovde"]) is None and s.calendar_event(ids["takvimgovde"]) is None
+    assert s.calendar_event(ids["notduz"])["title"] == "Okuma listesi"
     cid = m.canon_of_person[pid]
     P = s.person(cid)
     assert all(e["id"] not in (ids["uyku"], ids["kilo"]) for e in P["events"])
