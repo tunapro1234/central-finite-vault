@@ -8,6 +8,8 @@ const toT = d => Date.parse(d + 'T12:00:00Z');
 const toD = t => new Date(t).toISOString().slice(0, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtD = d => { const x = new Date(toT(d)); return `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
+const GUNLER = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+const fmtDk = m => m >= 60 ? `${Math.floor(m / 60)} sa${m % 60 ? ' ' + (m % 60) + ' dk' : ''}` : `${m} dk`;
 const fmtN = n => n >= 1000 ? (n / 1000).toFixed(n >= 1e4 ? 0 : 1) + 'b' : String(n);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -37,6 +39,7 @@ const LANES = [
   { k: 'yer',    ad: 'Yer',    color: '--kat-ders' },
 ];
 const YER = { okul: '--kat-ders', ev: '--line-2', disari: '--kat-ogrenme' };
+const YER_AD = { okul: 'okul', ev: 'ev', disari: 'dışarı' };
 const SRC = { contacts: 'Rehber', whatsapp: 'WhatsApp', 'iphone-photos': 'Fotoğraflar', email: 'E-posta' };
 const KIND_TOT = { whatsapp: 'mesaj', photo: 'foto', video: 'video', calendar: 'etkinlik', note: 'not', email: 'e-posta' };
 const totalsText = t => Object.entries(t || {}).filter(([, n]) => n).sort((a, b) => b[1] - a[1])
@@ -257,6 +260,38 @@ function paintLanes() {
       ctx.globalAlpha = 1;
     }
   });
+  if (S.hoverLane) {  // üzerindeki kova: bütün şeritlerde aynı sütun (çapraz imleç)
+    const b = S.hoverLane, x0 = xOf(Date.parse(b.d + 'T00:00:00Z')), x1 = xOf(bucketEnd(b.d, step));
+    ctx.strokeStyle = C.text; ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(x0) + .5, G.top - 1.5, Math.max(2, Math.round(x1 - x0) - 1), G.bottom - G.top + 3);
+  }
+}
+
+function hitLane(x, y) {  // şerit alanında imlecin altındaki kova (yoksa boş kova)
+  const G = laneGeo();
+  if (y < G.top - 3 || y > G.bottom + 3) return null;
+  const t = tOf(x), { step, buckets } = S.lanes;
+  const b = buckets.find(b => Date.parse(b.d + 'T00:00:00Z') <= t && t < bucketEnd(b.d, step));
+  if (b) return b;
+  const d = new Date(t), gun = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const a = step === 'day' ? gun : step === 'week' ? gun - ((d.getUTCDay() + 6) % 7) * DAY : Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  return { d: toD(a) };
+}
+
+function laneTip(b) {  // yerinde gün/hafta/ay kartı: yalnız sayı
+  const step = S.lanes.step, a = Date.parse(b.d + 'T00:00:00Z'), son = bucketEnd(b.d, step) - DAY, tek = step === 'day';
+  const gun = Math.max(1, Math.round((son + DAY - a) / DAY));
+  const bas = tek ? `${fmtD(b.d)} · ${GUNLER[(new Date(a).getUTCDay() + 6) % 7]}` : `${fmtD(b.d)} – ${fmtD(toD(son))}`;
+  const sat = [], ort = v => fmtDk(Math.round(tek ? v : v / gun)) + (tek ? '' : '/gün');
+  const s1 = [b.mesaj && `${fmtN(b.mesaj)} mesaj`, b.foto && `${fmtN(b.foto)} foto`, b.takvim && `${fmtN(b.takvim)} etkinlik`].filter(Boolean);
+  if (s1.length) sat.push(s1.join(' · '));
+  const s2 = [b.odak != null && `odak ${ort(b.odak)}`, b.video != null && `video ${ort(b.video)}`].filter(Boolean);
+  if (s2.length) sat.push(s2.join(' · '));
+  if (b.yer) sat.push('yer: ' + Object.entries(b.yer).sort((p, q) => q[1] - p[1]).map(([k, n]) => tek ? YER_AD[k] || '?' : `${YER_AD[k] || '?'} ${+n}`).join(' · '));
+  if (!sat.length) sat.push('<span class="muted">kayıt yok</span>');
+  // satırlarda yalnız sayı ve sabit sözcük var (sunucudan metin gelmez); yer adı YER_AD'dan
+  return `<b>${esc(bas)}</b>${sat.join('<br>')}` +
+    `<br><small>çift tık: ${tek ? 'yakınlaş' : 'bu ' + (step === 'week' ? 'haftaya' : 'aya') + ' in'}</small>`;
 }
 
 function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizilir
@@ -462,9 +497,9 @@ cv.addEventListener('pointermove', e => {
     }
     return;
   }
-  const n = hit(e.offsetX, e.offsetY);
-  if (n !== S.hover) { S.hover = n; cv.classList.toggle('hover', !!n); draw(); }
-  showTip(n, e.offsetX, e.offsetY);
+  const n = hit(e.offsetX, e.offsetY), lane = n ? null : hitLane(e.offsetX, e.offsetY);
+  if (n !== S.hover || lane?.d !== S.hoverLane?.d) { S.hover = n; S.hoverLane = lane; cv.classList.toggle('hover', !!n); draw(); }
+  if (lane) tipHtml(laneTip(lane), e.offsetX, e.offsetY); else showTip(n, e.offsetX, e.offsetY);
 });
 const endPtr = e => {
   ptrs.delete(e.pointerId);
@@ -474,12 +509,16 @@ const endPtr = e => {
   const d = drag; drag = null;
   if (d.node) { d.node.fx = d.node.fy = null; sim.alphaTarget(0); }
   if (!d.moved && e.type === 'pointerup') {
-    if (d.node) select(d.node); else { S.selected = null; closePanel(); draw(); }
+    const lane = d.node ? null : hitLane(e.offsetX, e.offsetY);   // dokunmatikte hover yok: dokununca gün kartı
+    if (d.node) select(d.node);
+    else if (lane) { S.hoverLane = lane; tipHtml(laneTip(lane), e.offsetX, e.offsetY); draw(); }
+    else { S.selected = null; S.hoverLane = null; showTip(null); closePanel(); draw(); }
   }
 };
 cv.addEventListener('pointerup', endPtr);
 cv.addEventListener('pointercancel', endPtr);
-cv.addEventListener('pointerleave', () => { if (!drag) { S.hover = null; showTip(null); draw(); } });
+cv.addEventListener('pointerleave', e => { if (!drag && e.pointerType !== 'touch') {   // dokunuş bitince de leave gelir: kart kalsın
+  S.hover = null; S.hoverLane = null; showTip(null); draw(); } });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {  // yatay kaydırma
@@ -494,6 +533,8 @@ cv.addEventListener('dblclick', e => {
   const n = hit(e.offsetX, e.offsetY);
   if (n && n.type === 'photos') return zoomTo(n.from, n.to, 2);
   if (n && n.t0) return zoomTo(n.t0, n.t1, 10);
+  const lane = n ? null : hitLane(e.offsetX, e.offsetY);
+  if (lane && S.lanes.step !== 'day') return zoomTo(lane.d, toD(bucketEnd(lane.d, S.lanes.step) - DAY), 1);
   const tc = tOf(e.offsetX), span = (S.t1 - S.t0) / 3;
   setView(tc - span / 2, tc + span / 2);
 });
@@ -520,7 +561,10 @@ function showTip(d, x, y) {
   else if (d.type === 'photos') sub = d.from === d.to ? fmtD(d.from) : `${fmtD(d.from)} – ${fmtD(d.to)}`;
   else if (d.type === 'chat') sub = `${fmtN(d.n)} mesaj (bu aralıkta)`;
   else if (d.type === 'note') sub = fmtD(d.t);
-  tip.innerHTML = `<b>${esc(d.label)}</b><span class="muted">${TYPES[d.type].label}</span> · ${sub}`;
+  tipHtml(`<b>${esc(d.label)}</b><span class="muted">${TYPES[d.type].label}</span> · ${sub}`, x, y);
+}
+function tipHtml(html, x, y) {
+  tip.innerHTML = html;
   tip.hidden = false;
   const r = tip.getBoundingClientRect();
   tip.style.left = Math.min(x + 14, S.W - r.width - 8) + 'px';
