@@ -23,12 +23,15 @@ import threading
 from pathlib import Path
 
 from cfv.timeutil import DEFAULT_TZ
-from cfv_site import bicim, oneri
+from cfv_site import bicim, gunritmi, kayit, oneri, pencere
 
 GUN_TIPLERI = ("okul günü", "ev hafta içi", "hafta sonu")
 DURUM_AD = {"ustunde": "normalin üstünde", "normalde": "normalde", "altinda": "normalin altında",
             "kayit_yok": "kayıt yok", "baslangic": "başlangıç", "bilinmiyor": "normal henüz yok",
-            "kapandi": "gün kapandı"}
+            "kapandi": "gün kapandı", "askida": "askıda", "gunaydin": "günaydın", "kapaniyor": "gün kapanıyor"}
+ELLE_AD = {"odak": "Odak", "ders": "Ders", "uretim": "Üretim", "operasyon": "Operasyon", "ogrenme": "Öğrenme",
+           "diger": "Diğer"}
+PLAN_KOD = {"Ders": "ders", "Üretim": "uretim", "Operasyon": "operasyon", "Öğrenme": "ogrenme", "Diğer": "diger"}
 KAT_AD = {"gelistirme": "Geliştirme", "agent": "Agent", "terminal": "Terminal", "ai": "AI", "belge": "Belge",
           "cad-3d": "CAD", "planlama": "Planlama", "iletisim": "İletişim", "toplanti": "Toplantı", "video": "Video",
           "sosyal": "Sosyal medya", "oyun": "Oyun", "alisveris": "Alışveriş", "arama": "Arama", "web-bos": "Web",
@@ -133,16 +136,25 @@ def topla(simdi: dt.datetime | None = None, sentetik: bool = True, store=None, c
         raise ValueError("gelecek gün")
     gecmis_gun = gun < bugun
     t = 24.0 if gecmis_gun else simdi.hour + simdi.minute / 60
+    D = kayit.durum(gun, sentetik, simdi.timestamp())
+    sayilir = tuple(D["sayilir"]) if not gecmis_gun else ()
     if sentetik:
         H = _ham_sentetik(simdi, gun, t)
     else:
-        H = _ham_gercek(simdi, gun, t, store, canli_d)
-    return _paket(H, simdi, gun, t, gecmis_gun, sentetik)
+        H = _ham_gercek(simdi, gun, t, store, canli_d, sayilir)
+    return _paket(H, simdi, gun, t, gecmis_gun, sentetik, D, kayit.plan(gun, sentetik))
 
 
-def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool, sentetik: bool) -> dict:
+def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool, sentetik: bool,
+           D: dict | None = None, plan: list[dict] | None = None) -> dict:
+    D = D or kayit.durum(gun, sentetik, simdi.timestamp())
+    now = simdi.timestamp()
+    d0 = dt.datetime.combine(gun, dt.time(), DEFAULT_TZ).timestamp()
     odak = H["odak"]
-    b = bant(H["gecmis"], gun, H["tip"], t) if H["gecmis"] else None
+    # askıdaki günler (misafir/hasta) normale girmez
+    askida_g = kayit.askida_gunler([p["gun"] for p in H["gecmis"]], sentetik) if H["gecmis"] else set()
+    gecmis = [p for p in H["gecmis"] if p["gun"] not in askida_g]
+    b = bant(gecmis, gun, H["tip"], t) if gecmis else None
     if gecmis_gun and b:
         b = {**b, "lo": b["gun_lo"], "hi": b["gun_hi"]}
     durum = durum_sec(odak, b, t, H.get("ilk"), gecmis_gun)
@@ -151,6 +163,9 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
     satir, f = kiyas(odak, b, durum)
     if gecmis_gun:
         satir = satir.replace("bu saatte normal", "böyle bir günde normal")
+    if D["askida"]:
+        durum, f = "askida", None
+        satir = "Askıdaki gün · normale, deneylere ve modele girmez"
     # gün sonu aralığı (model): 5 dk yuvarlak; P10–P90 > 4 sa ise "emin değil"
     gs = H.get("gun_sonu")
     if gs and gs["hi"] - gs["lo"] > EMIN_DEGIL_DK:
@@ -159,24 +174,52 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
     olcek = float(60 * -(-olcek // 60))
     son_dk = H.get("son_veri")           # son verinin saati (ondalık)
     veri_eski = (not gecmis_gun and son_dk is not None and (t - son_dk) * 60 > VERI_ESKI_DK and t >= 7)
-    uyarilar = []
-    if veri_eski:
-        uyarilar.append({"tur": "bad", "metin": f"Laptop verisi gelmiyor · son veri {bicim.saat(son_dk)}"})
     etk = H.get("etkinlikler", [])
+    mod = _mod(t, gecmis_gun)
+    # ---- plan, pencereler, elle blok
+    atla, basladim = D["plan_atla"], D["plan_basladim"]
+    plan_k = [p for p in (plan or []) if p["id"] not in atla]
+    pencereler = []
+    if not gecmis_gun:
+        pay = pencere.saat_payi(gecmis, gun, H["tip"]) if gecmis else None
+        pencereler = pencere.oner(t, etk, pay, H["tip"], kapali=[(p["a"], p["b"]) for p in plan_k])
+    elle = None
+    if D["elle_blok"] and not gecmis_gun:
+        eb = D["elle_blok"]
+        elle = {"ad": ELLE_AD.get(eb["kat"], "Odak"), "gecen": max(0, int((now - eb["bas"]) // 60)), "dk": eb["dk"],
+                "bas": round((eb["bas"] - d0) / 3600, 3)}
+    elle_bloklar = [{"a": round((x["bas"] - d0) / 3600, 3), "b": round((x["bit"] - d0) / 3600, 3),
+                     "ad": ELLE_AD.get(x["kat"], "Odak")} for x in D["elle_bloklar"] if x["bit"] > x["bas"]]
+    if elle:
+        elle_bloklar.append({"a": elle["bas"], "b": round(t, 3), "ad": elle["ad"], "acik": True})
+    # ---- öneri
+    bosta = H.get("bosta_dk")
+    son_ts = d0 + son_dk * 3600 if son_dk is not None else None
+    dondu = bool(D["mola_don"] and son_ts and D["mola_don"] >= son_ts - 60)
     oner = None
     if not gecmis_gun:
-        oner = oneri.sec(t, etk, H.get("dagitici"), suren=H.get("suren"))
-        if veri_eski:
-            oner = {"kural": 0, "cumle": f"Son veri {bicim.saat(son_dk)} · laptop kapalı olabilir",
-                    "butonlar": [{"ad": "Elle blok başlat", "eylem": "blok", "dk": 25, "birincil": True}]}
+        oner = oneri.sec(t, etk, H.get("dagitici"), suren=H.get("suren"), elle_blok=elle, tip=H["tip"],
+                         yer=H.get("yer_kod"), bosta_dk=bosta, mola_uzat=D["mola_uzat"], mola_dondu=dondu,
+                         veri_eski=veri_eski, son_veri=son_dk, plan=plan, kat_dakikalar=H.get("kat_dakikalar"),
+                         basladim=basladim, atla=atla, durum=durum, fark=f, pencereler=pencereler,
+                         sabah=(mod == "sabah"))
+    mola = oner if oner and oner["kural"] == 2 else None
+    uyarilar = []
+    if veri_eski and not mola:
+        uyarilar.append({"tur": "bad", "metin": f"Laptop verisi gelmiyor · son veri {bicim.saat(son_dk)}"})
+    # ---- sıradaki: takvim + plan + pencereler
     siradaki = []
     if not gecmis_gun:
         for e in sorted((e for e in etk if e["b"] > t), key=lambda e: e["a"])[:3]:
-            siradaki.append({"saat": bicim.saat(e["a"]), "ad": e["ad"], "tur": "takvim",
+            siradaki.append({"a": e["a"], "saat": bicim.saat(e["a"]), "ad": e["ad"], "tur": "takvim",
                              "dk": int(round((e["b"] - e["a"]) * 60))})
-        for p in oneri.bos_pencereler(t, etk, en_cok=3):
-            siradaki.append({"saat": bicim.saat(p["a"]), "ad": "Boş pencere", "tur": "pencere", "dk": p["dk"]})
-        siradaki = sorted(siradaki, key=lambda x: x["saat"])[:4]
+        for p in plan_k:
+            if p["b"] > t:
+                siradaki.append({"a": p["a"], "saat": bicim.saat(p["a"]), "ad": p["kat"], "tur": "plan",
+                                 "dk": int(round((p["b"] - p["a"]) * 60)), "kod": PLAN_KOD.get(p["kat"], "diger")})
+        for p in pencereler:
+            siradaki.append({"a": p["a"], "saat": bicim.saat(p["a"]), "ad": "Pencere", "tur": "pencere", "dk": p["dk"]})
+        siradaki = sorted(siradaki, key=lambda x: x["a"])[:4]
     kat = H.get("simdi_kat")
     suren = H.get("suren")
     bloklar = H.get("bloklar", [])
@@ -186,22 +229,103 @@ def _paket(H: dict, simdi: dt.datetime, gun: dt.date, t: float, gecmis_gun: bool
         halka = round(min(1.0, (odak or 0) / gs["nokta"]), 3)
     K = {
         "g": gun.isoformat(), "tarih": bicim.tarih(gun), "bugun": not gecmis_gun, "sentetik": sentetik,
-        "saat": bicim.saat(simdi), "t": round(t, 3), "mod": _mod(t, gecmis_gun),
+        "saat": bicim.saat(simdi), "t": round(t, 3), "mod": mod,
         "durum": durum, "durum_ad": DURUM_AD[durum],
         "odak": None if odak is None else int(round(odak)), "suren": suren,
         "kiyas": satir, "fark": f, "bant": b, "gun_sonu": gs, "olcek": olcek,
         "simdi_kat": kat, "oneri": oner, "bilgi": bilgi,
         "serit": {"bloklar": bloklar, "aktif": H.get("aktif_saat", []), "yer": H.get("yer", []),
-                  "bas": _serit_bas(bloklar), "bit": 24, "son": son_dk, "veri_eski": veri_eski},
-        "siradaki": siradaki,
+                  "bas": _serit_bas(bloklar), "bit": 24, "son": son_dk, "veri_eski": veri_eski and not mola,
+                  "plan": [{**p, "kod": PLAN_KOD.get(p["kat"], "diger"),
+                            "atla": p["id"] in atla} for p in (plan or [])],
+                  "elle": elle_bloklar, "askida": D["askida"]},
+        "siradaki": siradaki, "pencereler": pencereler, "plan_var": plan is not None,
         "model": H.get("model"), "dun": H.get("dun"), "uyarilar": uyarilar,
         "son_veri": bicim.saat(son_dk) if son_dk is not None else None,
         "taze": bool(son_dk is not None and (t - son_dk) * 60 <= 20) if not gecmis_gun else False,
-        "halka": halka, "tip": H["tip"],
+        "halka": halka, "tip": H["tip"], "elle": elle, "mola": mola, "askida": D["askida"],
+        "sessiz_bit": (dt.datetime.fromtimestamp(D["sessiz_bit"], DEFAULT_TZ).strftime("%H:%M")
+                       if D["sessiz_bit"] else None),
+        "sorular": D["sorular"],
     }
+    _ritim(K, H, D, gecmis, gun, t, sentetik)
     K["sekme"] = sekme_basligi(K)
     K["ilk_bos"] = H.get("son_veri") is None and not gecmis_gun
     return K
+
+
+def _ritim(K: dict, H: dict, D: dict, gecmis: list[dict], gun: dt.date, t: float, sentetik: bool) -> None:
+    """Sabah tahmini, akşam üçlü skoru, kapanış satırları, 20 nokta, benzer günler (PLAN §4.2–4.3)."""
+    ta = (H.get("model") or {})
+    sabah_nokta = H.get("sabah_nokta")                  # dondurulmuş sabah tahmini (gün içinde değişmez)
+    sabah_lo, sabah_hi = H.get("sabah_lo"), H.get("sabah_hi")
+    K["tahmin"] = D["tahmin"]
+    K["tahmin_acik"] = gunritmi.tahmin_acik(t, K["odak"], D["tahmin"], D["tahmin_gec"], K["bugun"])
+    gs = K["gun_sonu"]
+    K["cita"] = ({"lo": gs["lo"], "hi": gs["hi"], "metin": bicim.aralik(gs["lo"], gs["hi"])}
+                 if gs and not gs.get("emin_degil") else None)
+    # 20 nokta: modelin sabah dağılımı; ▲ = bugünün tahmini gidişi (gerçek + modelin kalan beklentisi)
+    K["yirmi"] = None
+    if sabah_lo is not None and sabah_hi is not None and not (gs and gs.get("emin_degil")) and K["odak"] is not None:
+        noktalar = gunritmi.yirmi_nokta(sabah_lo, sabah_hi)
+        egri = ta.get("egri") or []
+        kalan = max(0.0, (egri[-1] if egri else 0) - (_at(egri, t) if egri else 0)) if K["bugun"] else 0.0
+        gidis = K["odak"] + kalan
+        K["yirmi"] = {"noktalar": [round(v, 1) for v in noktalar], "gidis": round(gidis, 1),
+                      "gecer": gunritmi.gecer(gidis, noktalar)}
+    # akşam / kapanmış gün
+    bl = K["serit"]["bloklar"]
+    K["kapanis"] = gunritmi.kapanis(bl, t, H.get("etkinlikler", [])) if K["mod"] in ("aksam", "kapandi") else None
+    K["skor"] = None
+    if K["mod"] in ("aksam", "kapandi") and K["odak"] is not None:
+        sen = D["tahmin"]["dk"] if D["tahmin"] else None
+        model = bicim.yuvarla5(sabah_nokta) if sabah_nokta else None
+        hafta = _hafta_satirlari(gun, gecmis, sentetik)
+        if K["bugun"]:
+            hafta.append((gun.isoformat(), sen, model, K["odak"]))
+        m, s_ = gunritmi.skor_hafta(hafta)
+        K["skor"] = {"sen": sen, "model": model, "gercek": K["odak"], "hafta_model": m, "hafta_sen": s_}
+    K["yarina"] = None
+    if K["mod"] == "aksam" and K["bugun"]:
+        yarin = gun + dt.timedelta(days=1)
+        tip_y = (("okul günü" if yarin.weekday() in (1, 3) else gun_tipi(yarin, None)) if sentetik
+                 else gun_tipi(yarin, _bugun_yer(yarin)[0]))
+        pen_y = pencere.oner(6.0, [], pencere.saat_payi(gecmis, yarin, tip_y) if gecmis else None, tip_y)
+        K["yarina"] = gunritmi.yarina(pen_y, (K["kapanis"] or {}).get("kacan"))
+        if K["yarina"]:
+            K["yarina"]["ekli"] = bool(kayit.plan(yarin, sentetik))
+    K["benzer"] = (gunritmi.benzer_gunler(gun, gecmis, K["odak"], K["tip"]) if not K["bugun"] else [])
+    K["soru_listesi"] = [{"id": i, "metin": m, "secenek": list(c)} for i, m, c in kayit.SORULAR]
+    if K["mod"] == "sabah" and not K["askida"]:
+        K["durum_ad"] = "günaydın · " + (K["tip"] if K["durum"] in ("baslangic", "kayit_yok", "bilinmiyor")
+                                          else DURUM_AD[K["durum"]])
+    elif K["mod"] == "aksam" and K["bugun"] and not K["askida"]:
+        K["durum_ad"] = "gün kapanıyor · " + DURUM_AD[K["durum"]]
+
+
+def _hafta_satirlari(gun: dt.date, gecmis: list[dict], sentetik: bool) -> list[tuple]:
+    """Bu haftanın (Pzt'den dün'e) (gün, sen tahmini, model sabah tahmini, gerçek) satırları."""
+    out = []
+    pzt = gun - dt.timedelta(days=gun.weekday())
+    od = {p["gun"]: p["odak"] for p in gecmis}
+    g = pzt
+    while g < gun:
+        T = kayit.durum(g, sentetik)["tahmin"]
+        if T and g.isoformat() in od:
+            out.append((g.isoformat(), T["dk"], _model_sabah(g, sentetik), od[g.isoformat()]))
+        g += dt.timedelta(days=1)
+    return out
+
+
+def _model_sabah(g: dt.date, sentetik: bool) -> float | None:
+    if sentetik:
+        return 210.0
+    try:
+        from cfv_site import gelecek as gl
+        tp = gl.tahmin_dir() / "donmus" / f"{g.isoformat()}.json"
+        return float(gl.tahmin_oku(tp)["nokta"]) if tp.is_file() else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _mod(t: float, gecmis: bool) -> str:
@@ -222,7 +346,7 @@ def _serit_bas(bloklar: list[dict]) -> int:
 def _bilgi(bloklar: list[dict], kat: dict | None, suren: int | None, t: float, gecmis: bool) -> str:
     if not gecmis and kat and suren:
         bas = t - suren / 60
-        return f"{bicim.saat(bas)}'ten beri · {kat['ad']} · {bicim.sure(suren)} sürüyor"
+        return f"{bicim.saat_den(bas)} beri · {kat['ad']} · {bicim.sure(suren)} sürüyor"
     if bloklar:
         b = max(bloklar, key=lambda x: x["b"])
         return f"Son blok {bicim.saat(b['a'])}–{bicim.saat(b['b'])} · {bicim.sure(b['dk'])}"
@@ -230,8 +354,12 @@ def _bilgi(bloklar: list[dict], kat: dict | None, suren: int | None, t: float, g
 
 
 def sekme_basligi(K: dict) -> str:
-    if K["bugun"] and K["serit"]["veri_eski"] and K["son_veri"]:
-        return f"CFV · son veri {K['son_veri']}"
+    if K["bugun"] and K.get("mola"):
+        return f"mola {K['mola']['mola']} · CFV"
+    if K["bugun"] and K.get("elle"):
+        return f"● {K['elle']['ad'].lower()} {K['elle']['gecen']} · CFV"
+    if K["bugun"] and K["serit"]["veri_eski"] and K["serit"]["son"] is not None:
+        return f"CFV · {bicim.saat_den(K['serit']['son'])} beri veri yok"
     if K["odak"] is None:
         return "CFV"
     if K["mod"] == "aksam" or not K["bugun"]:
@@ -240,6 +368,72 @@ def sekme_basligi(K: dict) -> str:
         f = ("+" if K["fark"] > 0 else bicim.EKSI) + str(abs(K["fark"]))
         return f"{f} · {K['saat']} · CFV"
     return f"{bicim.sure(K['odak'])} · {K['saat']} · CFV".replace(" ", " ")
+
+
+# ------------------------------------------------------------------------------------------- eylemler
+EYLEMLER = {"blok_bas", "blok_bitti", "sayilir", "tahmin", "tahmin_gec", "soru", "askiya", "sessiz", "mola_don",
+            "mola_uzat", "plan_basladim", "plan_atla", "plan_kaydir", "pencere_al", "pencereleri_al", "yarina_ekle"}
+
+
+def varsayilan_kat(g: dt.date, sentetik: bool) -> str:
+    """Pencereden plana yazılan bloğun kategorisi: okul günü → Ders, değilse Üretim."""
+    if sentetik:
+        tip = "okul günü" if g.weekday() in (1, 3) else "ev"
+    else:
+        tip = gun_tipi(g, _bugun_yer(g)[0])
+    return "Ders" if tip == "okul günü" else "Üretim"
+
+
+def _plan_ekle(g: dt.date, yeni: list[tuple[float, float]], sentetik: bool, ts: float) -> list[dict]:
+    mevcut = list(kayit.plan(g, sentetik) or [])
+    kat = varsayilan_kat(g, sentetik)
+    ids = {p["id"] for p in mevcut}
+    for a, b in yeni:
+        if any(p["a"] < b and a < p["b"] for p in mevcut):      # çakışan pencere yazılmaz
+            continue
+        i = 0
+        while f"p{int(a * 4)}{i}" in ids:
+            i += 1
+        ids.add(f"p{int(a * 4)}{i}")
+        mevcut.append({"id": f"p{int(a * 4)}{i}", "a": a, "b": b, "kat": kat})
+    return kayit.plan_yaz(g, mevcut, sentetik, ts=ts)
+
+
+def eylem(d: dict, simdi: dt.datetime, sentetik: bool, store=None) -> dict:
+    """POST /api/eylem: öneri/kapanış düğmeleri → kayit.py (ekle-yalnız). Yalnız bugün (yarına_ekle: yarın)."""
+    tur = str(d.get("tur", ""))
+    if tur not in EYLEMLER:
+        raise ValueError("tur")
+    gun, ts = simdi.date(), simdi.timestamp()
+    t = simdi.hour + simdi.minute / 60
+    if tur == "tahmin" and not (t < gunritmi.TAHMIN_SON_SAAT and kayit.durum(gun, sentetik, ts)["tahmin"] is None):
+        raise ValueError("tahmin kapalı")
+    if tur == "sayilir":
+        k = (simdi_veri(simdi, sentetik).get("simdi_kat") or {}).get("kod")
+        if not k:
+            raise ValueError("kategori yok")
+        d = {"tur": "sayilir", "kat": k}
+    if tur == "plan_kaydir":
+        bid = str(d.get("id", ""))
+        pl = [dict(p) for p in kayit.plan(gun, sentetik) or []]
+        for p in pl:
+            if p["id"] == bid:
+                p["a"], p["b"] = min(23.75, p["a"] + .5), min(24.0, p["b"] + .5)
+                break
+        else:
+            raise ValueError("id")
+        return {"ok": True, "plan": kayit.plan_yaz(gun, pl, sentetik, ts=ts)}
+    if tur == "pencere_al":
+        a, b = kayit._sayi(d["a"], 0, 24), kayit._sayi(d["b"], 0, 24)
+        return {"ok": True, "plan": _plan_ekle(gun, [(a, b)], sentetik, ts)}
+    if tur == "pencereleri_al":
+        K = topla(simdi, sentetik, store=store)
+        return {"ok": True, "plan": _plan_ekle(gun, [(p["a"], p["b"]) for p in K["pencereler"]], sentetik, ts)}
+    if tur == "yarina_ekle":
+        a, b = kayit._sayi(d["a"], 0, 24), kayit._sayi(d["b"], 0, 24)
+        return {"ok": True, "plan": _plan_ekle(gun + dt.timedelta(days=1), [(a, b)], sentetik, ts)}
+    o = kayit.olay(gun, kayit.temizle({**d, "tur": tur}), sentetik, ts=ts)
+    return {"ok": True, "olay": o["tur"]}
 
 
 # ------------------------------------------------------------------------------------------- gerçek veri
@@ -348,12 +542,21 @@ def takvim_bugun(store, gun: dt.date) -> list[dict]:
     return sorted(out, key=lambda x: x["a"])
 
 
-def _canli_pencere(simdi: dt.datetime, t: float) -> dict:
+def sayan(cat, sayilir=()):
+    """"Bu iş sayılır": o gün için seçilen kategoriler odak işi gibi sayılır (dağıtıcı olmaktan çıkar)."""
+    if not sayilir:
+        return cat
+    S = set(sayilir)
+    return lambda c, t: ("belge" if (k := cat(c, t)) in S else k)
+
+
+def _canli_pencere(simdi: dt.datetime, t: float, sayilir: tuple = ()) -> dict:
     """current.json + activity kuyruğu: şu anki kategori, süren iş serisi, son 20 dk dağınıklık. Yalnız kategori."""
     from cfv import odak_uyari as ou
     from cfv import worktrack_analiz as wa
     from cfv.sources import worktrack as wt
-    out = {"simdi_kat": None, "suren": None, "dagitici": None, "son_veri": None}
+    out = {"simdi_kat": None, "suren": None, "dagitici": None, "son_veri": None, "bosta_dk": None,
+           "kat_dakikalar": None}
     src = ou.SRC
     try:
         rows = ou.read_tail(src / "activity.jsonl", 1 << 20)
@@ -362,16 +565,21 @@ def _canli_pencere(simdi: dt.datetime, t: float) -> dict:
     rows = ou.acik_pencere(rows, src / "current.json")
     if not rows:
         return out
-    cat = wa.Kategorici(wa.load_extra())
+    ham = wa.Kategorici(wa.load_extra())
+    cat = sayan(ham, sayilir)
     now = simdi.timestamp()
     t1 = max(wt.row_span(r)[1] for r in rows)
+    aktif = [wt.row_span(r)[1] for r in rows if wt.is_active(r)]
+    if aktif:
+        out["bosta_dk"] = max(0, int((now - max(aktif)) // 60))
     d0 = dt.datetime.combine(simdi.date(), dt.time(), DEFAULT_TZ).timestamp()
     out["son_veri"] = round(min((t1 - d0) / 3600, t), 3) if t1 > d0 else None
     if now - t1 > 3 * 60:
         return out      # açık pencere bilinmiyor (laptop uykuda / veri gecikti)
     son = max(rows, key=lambda r: wt.row_span(r)[1])
     k = cat(son.get("class"), son.get("title"))
-    out["simdi_kat"] = {"kod": k, "ad": KAT_AD.get(k, "Diğer")}
+    kh = ham(son.get("class"), son.get("title"))
+    out["simdi_kat"] = {"kod": kh, "ad": KAT_AD.get(kh, "Diğer")}
     # süren iş serisi (≤ 2 dk boşluk); 25 dk'yı geçince odak bloğuna girer → gösterilmez
     w = sorted(((s, e, cat(r.get("class"), r.get("title"))) for s, e, r in ou.pencere(rows, t1 - 3600, t1 + 1)),
                key=lambda x: x[0])
@@ -389,40 +597,54 @@ def _canli_pencere(simdi: dt.datetime, t: float) -> dict:
         if 1 <= dk < 25:
             out["suren"] = dk
     # son 20 dk: dakika başı sınıf (odak / dağınık / boş)
-    dak = []
+    dak, kd = [], []
     for i in range(20):
         m = t1 - (20 - i) * 60 + 30
         kk = next((c for s, e, c in w if s <= m < e), None)
+        kd.append(kk)
         dak.append("d" if kk in wa.DAGITICI else "o" if kk in IS else "b" if kk is None else "n")
     m = ou.olc(rows, t1, cat, None)
     neden = ou.nedenler(m)
+    out["kat_dakikalar"] = kd
     out["dagitici"] = {"acik": bool({"dagilma", "zapping"} & set(neden)), "daginik": dak.count("d"),
                        "odak": dak.count("o"), "dakikalar": "".join(dak)}
     return out
 
 
-def _ham_gercek(simdi: dt.datetime, gun: dt.date, t: float, store, canli_d: dict | None) -> dict:
+def _ham_gercek(simdi: dt.datetime, gun: dt.date, t: float, store, canli_d: dict | None,
+                sayilir: tuple = ()) -> dict:
     from cfv_site import ozet_veri
     gecmis = gecmis_gunler(min(gun + dt.timedelta(days=1), simdi.date()) if gun < simdi.date() else gun)
     if gun < simdi.date():
         return _gecmis_gun_ham(gun, gecmis, simdi, store)
-    cn = canli_d or ozet_veri.canli(simdi, False)
+    cn = canli_d or ozet_veri.canli(simdi, False, sayilir=sayilir)
     yer, misafir = _bugun_yer(gun)
-    H = {"gecmis": gecmis, "tip": gun_tipi(gun, yer), "bloklar": _bloklar(cn.get("bloklar", []))}
+    H = {"gecmis": gecmis, "tip": gun_tipi(gun, yer), "bloklar": _bloklar(cn.get("bloklar", [])), "yer_kod": yer}
     son = cn.get("son")
     H["odak"] = sum(x["dk"] for x in H["bloklar"]) if son is not None else None   # büyük sayı = şeritteki bloklar
     H["ilk"] = min((b["a"] for b in H["bloklar"]), default=None)
     if H["ilk"] is None and son is not None:
         H["ilk"] = _ilk_aktif(cn)
-    H.update(_canli_pencere(simdi, t))
+    H.update(_canli_pencere(simdi, t, sayilir))
     if H["son_veri"] is None:
         H["son_veri"] = son
     H["etkinlikler"] = takvim_bugun(store, gun)
     H["yer"] = _yer_serit(yer, misafir)
     H["gun_sonu"] = _gun_sonu(cn)
     H["model"] = _model(cn, H["gun_sonu"])
+    H.update(_sabah(cn))
     H["dun"] = _dun(gun, gecmis, False)
     return H
+
+
+def _sabah(cn: dict) -> dict:
+    """Dondurulmuş sabah tahmini: nokta ve P10–P90 (gün içi güncellemeden bağımsız; 20 nokta ve üçlü skor)."""
+    ta = cn.get("tahmin")
+    if not ta:
+        return {}
+    n = ta["nokta"]
+    return {"sabah_nokta": n, "sabah_lo": (ta.get("lo") or [None])[-1] or n * .75,
+            "sabah_hi": (ta.get("hi") or [None])[-1] or n * 1.25}
 
 
 def _ilk_aktif(cn: dict) -> float | None:
@@ -499,7 +721,7 @@ def _gecmis_gun_ham(gun: dt.date, gecmis: list[dict], simdi: dt.datetime, store)
     return {"gecmis": gecmis, "tip": p["tip"] if p else gun_tipi(gun, None),
             "odak": od, "bloklar": bl, "ilk": None,
             "son_veri": None, "etkinlikler": [], "yer": [], "gun_sonu": None, "model": None,
-            "dun": _dun(gun, gecmis, False)}
+            "sabah_nokta": _model_sabah(gun, False), "dun": _dun(gun, gecmis, False)}
 
 
 # ------------------------------------------------------------------------------------------- sentetik
@@ -526,14 +748,19 @@ def _ham_sentetik(simdi: dt.datetime, gun: dt.date, t: float) -> dict:
         bl = _bloklar(det["bloklar"])
         return {"gecmis": gecmis, "tip": tip, "odak": sum(x["dk"] for x in bl), "bloklar": bl,
                 "ilk": None, "son_veri": None, "etkinlikler": [], "yer": [], "gun_sonu": None, "model": None,
-                "dun": _dun(gun, gecmis, True)}
+                "sabah_nokta": 210.0, "dun": _dun(gun, gecmis, True)}
     cn = ozet_veri.canli(simdi, True)
     rng = random.Random(gun.toordinal() * 31 + simdi.hour)
     son = cn.get("son")
     bl = _bloklar(cn.get("bloklar", []))
     H = {"gecmis": gecmis, "tip": tip, "bloklar": bl, "odak": sum(x["dk"] for x in bl) if son is not None else None,
-         "ilk": 8.6 if son is not None else None, "son_veri": round(t - 2 / 60, 3) if son is not None else None}
-    if son is not None and 8 <= t < 23.5:
+         "ilk": 8.6 if son is not None else None, "son_veri": round(t - 2 / 60, 3) if son is not None else None,
+         "yer_kod": "okul" if tip == "okul günü" else "ev"}
+    mola = tip != "okul günü" and ozet_veri.MOLA_SENTETIK[0] + 20 / 60 <= t < ozet_veri.MOLA_SENTETIK[1]
+    if mola and son is not None:          # sentetik öğle molası: PC boşta (kural 2 ve sekme başlığı görünsün)
+        H["son_veri"] = ozet_veri.MOLA_SENTETIK[0]
+        H["bosta_dk"] = int((t - ozet_veri.MOLA_SENTETIK[0]) * 60)
+    elif son is not None and 8 <= t < 23.5:
         # tek sınıflandırma: dakika kareleri → çip (son dakika) ve süren seri (sondaki iş dakikaları)
         daginik = simdi.hour % 3 == 2
         k = "video" if daginik else rng.choice(["gelistirme", "agent", "agent", "terminal", "belge"])
@@ -552,10 +779,13 @@ def _ham_sentetik(simdi: dt.datetime, gun: dt.date, t: float) -> dict:
             dk = "o" * 20 if s >= 20 else "".join(rng.choice("oobn") for _ in range(20 - s - 1)) + "b" + "o" * s
             H["suren"] = s
         H["dagitici"] = {"acik": daginik, "daginik": dk.count("d"), "odak": dk.count("o"), "dakikalar": dk}
+        H["kat_dakikalar"] = [k if c == "o" else "video" if c == "d" else "web-diger" if c == "n" else None for c in dk]
+        H["bosta_dk"] = 0
     H["etkinlikler"] = [{"a": 15.75, "b": 16.75, "ad": "Toplantı"}, {"a": 19.0, "b": 19.75, "ad": "Mola"}]
     H["yer"] = _yer_serit("okul" if tip == "okul günü" else "ev", (12.0, 13.0) if tip == "hafta sonu" else None)
     H["gun_sonu"] = _gun_sonu(cn)
     H["model"] = _model(cn, H["gun_sonu"])
+    H.update(_sabah(cn))
     H["dun"] = _dun(gun, gecmis, True)
     return H
 
@@ -592,6 +822,9 @@ def bullet(K: dict) -> str:
     b_et = b if b and b["hi"] >= 5 else None      # normal ≈ 0 → etiket yok (kıyas cümlesi söyler)
     orta = 100 * (b_et["lo"] + b_et["hi"]) / 2 / o if b_et else 50
     et = ['<div class="bullet-et">' + ('<span>0</span>' if orta >= 8 else '')]
+    gs_et = gs and not gs.get("emin_degil") and K["bugun"]
+    if b_et and gs_et and abs(orta - 100 * (gs["lo"] + gs["hi"]) / 2 / o) < 24:
+        b_et = None
     if b_et:
         b = b_et
         et.append(f'<span class="et-normal{" kenar-sol" if orta < 8 else " kenar-sag" if orta > 92 else ""}" style="--x:{_yuzde((b["lo"] + b["hi"]) / 2, o)}">normal</span>')
@@ -600,6 +833,12 @@ def bullet(K: dict) -> str:
                   f'{_e(bicim.tahmin(gs["nokta"]))}</span>')
     et.append(f'<span class="et-son">{int(o // 60)} sa</span></div>')
     return "".join(parca) + "".join(et)
+
+
+def _dugme(x: dict, sinif: str = "dugme") -> str:
+    ek = "".join(f' data-{k}="{_e(v)}"' for k, v in x.items() if k in ("dk", "id", "a", "b", "kat", "cevap", "acik"))
+    return (f'<button type="button" class="{sinif}{" birincil" if x.get("birincil") else ""}" '
+            f'data-eylem="{_e(x["eylem"])}"{ek}>{_e(x["ad"])}</button>')
 
 
 def oneri_html(K: dict) -> str:
@@ -611,12 +850,63 @@ def oneri_html(K: dict) -> str:
         kutu = "".join(f'<i class="dk dk-{c}"></i>' for c in o["dakikalar"])
         d = o["dakikalar"]
         ek = (f'<div class="dakikalar" aria-hidden="true">{kutu}</div><div class="dakika-et"><span>'
-              f'{d.count("d")} dk dağınık</span><span>{d.count("o")} dk odak</span></div>')
-    btn = "".join(
-        f'<button type="button" class="dugme{" birincil" if x.get("birincil") else ""}" data-eylem="{_e(x["eylem"])}"'
-        f' data-dk="{int(x.get("dk", 25))}">{_e(x["ad"])}</button>' for x in o["butonlar"])
-    return (f'<p class="etiket">Öneri</p><p class="oneri-cumle">{_e(o["cumle"])}</p>{ek}'
+              f'{d.count("d")} dk dağınık</span><span>{d.count("o")} dk odak</span></div>')
+    if o["kural"] == 2:          # mola sayacı: dakika dakika ilerler, hedefte amber
+        oran = min(1.0, o["mola"] / max(1, o["hedef"]))
+        ek = (f'<div class="mola-iz{" amber" if o.get("amber") else ""}" aria-hidden="true">'
+              f'<span style="--s:{oran:.3f}"></span></div>')
+    btn = "".join(_dugme(x) for x in o["butonlar"])
+    sinif = " amber" if o.get("amber") else ""
+    return (f'<p class="etiket">Öneri</p><p class="oneri-cumle{sinif}" data-kural="{o["kural"]}">{_e(o["cumle"])}</p>{ek}'
             f'<div class="dugmeler">{btn}</div><p class="oneri-durum" role="status" hidden></p>')
+
+
+def kapanis_html(K: dict) -> str:
+    """Akşam / kapanmış gün kartı: + iyi · − kaçan · → yarına; bugünse [Yarını kur] [Günü anlat ›]."""
+    C = K.get("kapanis") or {}
+    sat = []
+    if C.get("iyi"):
+        sat.append(f'<li><b class="isaret arti" aria-label="iyi">+</b><span>{_e(C["iyi"]["metin"])}</span></li>')
+    if C.get("kacan"):
+        sat.append(f'<li><b class="isaret eksi" aria-label="kaçan">−</b><span>{_e(C["kacan"]["metin"])}</span></li>')
+    Y = K.get("yarina")
+    if Y:
+        d = (('<span class="ekli">eklendi</span>' if Y.get("ekli") else
+              _dugme({"ad": "Yarına ekle", "eylem": "yarina_ekle", "a": Y["a"], "b": Y["b"]}, "dugme kucuk")))
+        sat.append(f'<li><b class="isaret ok" aria-label="yarına">→</b><span>{_e(Y["metin"])}</span>{d}</li>')
+    if not sat:
+        sat.append('<li class="sessiz">Bugün odak bloğu yok.</li>')
+    ust = '<p class="etiket">Gün kapanıyor</p>' if K["bugun"] else '<p class="etiket">Gün</p>'
+    alt = ""
+    if K["bugun"]:
+        alt = ('<div class="dugmeler"><a class="dugme birincil" href="/gun/yarin">Yarını kur</a>'
+               '<button type="button" class="dugme" data-ac="sayfa-anlat">Günü anlat ›</button></div>')
+    elif K.get("benzer"):
+        li = "".join(f'<li><a class="satir" href="/gun/{_e(b["g"])}"><span>{_e(b["tarih"])}</span>'
+                     f'<b>{_e(bicim.sure(b["odak"]))}</b></a></li>' for b in K["benzer"])
+        alt = f'<p class="etiket benzer-et">Bu güne benzeyen 3 gün</p><ul class="liste benzer">{li}</ul>'
+    return f'{ust}<ul class="kapanis">{"".join(sat)}</ul>{alt}<p class="oneri-durum" role="status" hidden></p>'
+
+
+def sag_kart(K: dict) -> str:
+    """Hero'nun sağ kartı: gün/sabah → öneri; akşam/kapanmış gün → kapanış (elle blok açıksa öneri önde)."""
+    if K["mod"] in ("aksam", "kapandi") and not (K["oneri"] and K["oneri"]["kural"] == 1):
+        return kapanis_html(K)
+    return oneri_html(K)
+
+
+def sorular_html(K: dict) -> str:
+    if not (K["bugun"] and K["mod"] == "aksam"):
+        return ""
+    sat = []
+    for q in K["soru_listesi"]:
+        cv = K["sorular"].get(q["id"])
+        ad = {"evet": "Evet", "hayir": "Hayır"}
+        dg = "".join(f'<button type="button" class="secenek{" secili" if cv == c else ""}" data-eylem="soru" '
+                     f'data-id="{_e(q["id"])}" data-cevap="{_e(c)}" aria-pressed="{"true" if cv == c else "false"}">'
+                     f'{_e(ad.get(c, c))}</button>' for c in q["secenek"])
+        sat.append(f'<li><span>{_e(q["metin"])}</span><span class="secenekler" role="group">{dg}</span></li>')
+    return f'<p class="etiket">Üç soru</p><ul class="sorular">{"".join(sat)}</ul>'
 
 
 def serit(K: dict) -> str:
@@ -648,18 +938,29 @@ def serit(K: dict) -> str:
     gelecek = []
     if K["bugun"]:
         for s in K["siradaki"]:
-            hh, mm = s["saat"].split(":")
-            a = int(hh) + int(mm) / 60
+            if s["tur"] == "plan":
+                continue
+            a = s["a"]
             gelecek.append(f'<span class="s-gelecek s-{_e(s["tur"])}" style="left:{x(a)};width:{gen(a, a + s["dk"] / 60)}">'
                            f'<em>{_e(s["ad"].lower() if s["tur"] == "pencere" else s["ad"])}</em></span>')
+    elle = "".join(f'<span class="s-elle{" acik" if e.get("acik") else ""}" style="left:{x(e["a"])};width:{gen(e["a"], e["b"])}"'
+                   f' data-bilgi="{_e(bicim.saat(e["a"]) + "–" + bicim.saat(e["b"]) + " · elle · " + e["ad"])}"></span>'
+                   for e in S.get("elle") or [] if e["b"] > e["a"])
+    plan = "".join(f'<span class="p-blok p-{_e(p["kod"])}{" atla" if p.get("atla") else ""}" '
+                   f'style="left:{x(p["a"])};width:{gen(p["a"], p["b"])}"><em>{_e(p["kat"])}</em></span>'
+                   for p in S.get("plan") or [])
     yer = "".join(f'<span class="y-{_e(y["tur"])}" style="left:{x(y["a"])};width:{gen(max(y["a"], a0), min(y["b"], t))}">'
                   f'<em>{_e(y["ad"])}</em></span>' for y in S.get("yer") or [] if min(y["b"], t) > max(y["a"], a0))
     eksen = "".join(f'<span style="left:{x(h)}">{h:02d}</span>' for h in range(a0 + (a0 % 3 and 3 - a0 % 3), a1 + 1, 3))
     simdi = (f'<span class="s-simdi" style="left:{x(t)}"><b>{_e(K["saat"])}</b></span>' if K["bugun"] else "")
     dolu = x(t)
-    return (f'<div class="serit" style="--dolu:{dolu}" data-bas="{a0}" data-bit="{a1}">'
-            f'<span class="serit-ad ad-sen">sen</span><span class="serit-ad ad-yer">yer</span>'
-            f'<div class="serit-alan"><div class="serit-sen"><div class="serit-gecmis">{"".join(sen)}</div>'
+    pl = bool(plan)
+    return (f'<div class="serit{" plan-var" if pl else ""}{" askida" if S.get("askida") else ""}" style="--dolu:{dolu}" '
+            f'data-bas="{a0}" data-bit="{a1}">'
+            + ('<span class="serit-ad ad-plan">plan</span>' if pl else '')
+            + f'<span class="serit-ad ad-sen">sen</span><span class="serit-ad ad-yer">yer</span>'
+            f'<div class="serit-alan">' + (f'<div class="serit-plan">{plan}</div>' if pl else '')
+            + f'<div class="serit-sen"><div class="serit-gecmis">{"".join(sen)}{elle}</div>'
             f'{"".join(gelecek)}</div><div class="serit-yer">{yer}</div>{simdi}'
             f'<div class="serit-eksen">{eksen}</div></div></div>')
 
@@ -669,8 +970,8 @@ def siradaki_html(K: dict) -> str:
         return ""
     if not K["siradaki"]:
         return '<p class="etiket">Sıradaki</p><p class="sessiz">Bugün için sırada bir şey yok.</p>'
-    li = "".join(f'<li><span class="s-saat">{_e(s["saat"])}</span><i class="kare k-{_e(s["tur"])}"></i>'
-                 f'<span class="s-ad">{_e(s["ad"])}{" <small>takvim</small>" if s["tur"] == "takvim" else ""}</span>'
+    li = "".join(f'<li><span class="s-saat">{_e(s["saat"])}</span><i class="kare k-{_e(s["tur"])}{" k-" + s["kod"] if s.get("kod") else ""}"></i>'
+                 f'<span class="s-ad">{_e(s["ad"])}{" <small>takvim</small>" if s["tur"] == "takvim" else " <small>plan</small>" if s["tur"] == "plan" else ""}</span>'
                  f'<span class="s-dk">{_e(bicim.sure(s["dk"]))}</span></li>' for s in K["siradaki"])
     return f'<p class="etiket">Sıradaki</p><ul class="liste">{li}</ul>'
 
@@ -723,9 +1024,27 @@ def model_html(K: dict) -> str:
     return (f'<div class="kart-bas"><p class="etiket">Model vs Ben</p>'
             f'<button type="button" class="bag" data-ac="sayfa-model">Ayrıntı <svg viewBox="0 0 16 16" '
             f'aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button></div>'
-            f'<p class="kart-cumle">{_e(M["cumle"])}</p>'
+            f'<p class="kart-cumle">{_e(M["cumle"])}</p>{yirmi_html(K)}'
             f'<div class="model-cizim">{model_svg(M)}<span class="m-et">normal</span></div>'
             f'<p class="not">{_e(M["not"])}</p>')
+
+
+def yirmi_html(K: dict) -> str:
+    """Modelin 20 olası günü (○ geçilen değil · ● geçilen) + "Modelin 20 gününden N'ini geçer". Emin değilse yok."""
+    Y = K.get("yirmi")
+    if not Y:
+        return ""
+    n = Y["gecer"]
+    nok = "".join(f'<i class="{"gecti" if i < n else ""}"></i>' for i in range(20))
+    return (f'<div class="yirmi" role="img" aria-label="Modelin 20 gününden {n} tanesini geçer">{nok}'
+            f'<span class="yirmi-et">{_e(bicim.tahmin(Y["gidis"]))}</span></div>'
+            f'<p class="not yirmi-not">Modelin 20 gününden {n}{_e(_iyelik_ek(n))} geçer</p>')
+
+
+def _iyelik_ek(n: int) -> str:
+    """13'ünü · 2'sini · 6'sını · 1'ini (iyelik + belirtme)"""
+    i = oneri._iyelik(n)
+    return f"'{i}n{i[-1]}"
 
 
 def dun_html(K: dict) -> str:
@@ -748,30 +1067,117 @@ def dun_html(K: dict) -> str:
 
 
 def parcalar(K: dict) -> dict:
-    return {"bullet": bullet(K), "oneri": oneri_html(K), "serit": serit(K), "siradaki": siradaki_html(K),
+    return {"bullet": bullet(K), "oneri": sag_kart(K), "serit": serit(K), "siradaki": siradaki_html(K),
             "model": model_html(K), "dun": dun_html(K)}
 
 
 def api(K: dict) -> dict:
     """/api/kokpit gövdesi: sayılar + HTML parçaları. Model eğrileri parçada (SVG) olduğu için ham dizi gitmez."""
     v = {k: K[k] for k in ("g", "tarih", "bugun", "saat", "mod", "durum", "durum_ad", "odak", "suren", "kiyas",
-                           "fark", "simdi_kat", "bilgi", "son_veri", "taze", "halka", "sekme", "sentetik")}
+                           "fark", "simdi_kat", "bilgi", "son_veri", "taze", "halka", "sekme", "sentetik",
+                           "askida")}
+    v["mola"] = K["mola"]["mola"] if K.get("mola") else None
+    v["amber"] = bool(K.get("mola") and K["mola"].get("amber"))
     return {"v": v, "parca": parcalar(K)}
 
 
-def _ust_hero(K: dict) -> str:
+def _cip_suren(K: dict) -> tuple[str, str]:
     kat = K.get("simdi_kat")
     cip = (f'<span class="cip" id="simdi-cip">şu an: {_e(kat["ad"])}</span>' if kat and K["bugun"]
            else '<span class="cip" id="simdi-cip" hidden></span>')
-    suren = (f'<span class="suren" id="suren"><i></i>+{K["suren"]} dk sürüyor</span>' if K.get("suren")
+    suren = (f'<span class="suren" id="suren"><i></i>+{K["suren"]} dk sürüyor</span>' if K.get("suren")
              else '<span class="suren" id="suren" hidden></span>')
+    return cip, suren
+
+
+def tahmin_html(K: dict) -> str:
+    """Sabah: önce tahmin et, sonra gör. 15 dk adımlı kaydırıcı · [Kilitle] · geç (PLAN §4.2)."""
+    if K["tahmin_acik"]:
+        # başlangıç değeri sabit 240: modelin çıtası görünmeden tahmin (çapa etkisi yok)
+        return (f'<div class="tahmin" id="tahmin"><label for="tahmin-k">Sence?</label>'
+                f'<input type="range" id="tahmin-k" min="0" max="600" step="15" value="240" '
+                f'aria-valuetext="{_e(bicim.sure(240))}">'
+                f'<output for="tahmin-k" id="tahmin-o">{_e(bicim.sure(240))}</output>'
+                f'<button type="button" class="dugme birincil" data-eylem="tahmin">Kilitle</button>'
+                f'<button type="button" class="bag" data-eylem="tahmin_gec">geç</button></div>')
+    if K.get("tahmin"):
+        return f'<p class="tahmin-not">Senin tahminin {_e(bicim.sure(K["tahmin"]["dk"]))}</p>'
+    return ""
+
+
+def skor_html(K: dict) -> str:
+    S = K.get("skor")
+    if not S:
+        return ""
+    p = []
+    if S["sen"] is not None:
+        p.append(f'sen {_e(bicim.sure(S["sen"]))}')
+    if S["model"] is not None:
+        p.append(f'model {_e(bicim.tahmin(S["model"]))}')
+    p.append(f'gerçek <b>{_e(bicim.sure(S["gercek"]))}</b>')
+    hafta = (f'<p class="skor-hafta">Bu hafta: Model {S["hafta_model"]} – Sen {S["hafta_sen"]}</p>'
+             if S["hafta_model"] + S["hafta_sen"] else "")
+    return f'<p class="skor" id="skor">{" · ".join(p)}</p>{hafta}'
+
+
+def _ust_hero(K: dict) -> str:
+    cip, suren = _cip_suren(K)
     ilk_not = ('<p class="ilk-not">İlk laptop verisi ~15 dk içinde gelir.</p>' if K.get("ilk_bos") else "")
-    return (f'<div class="durum" id="durum">{_nokta(K["durum"])}<span id="durum-ad">{_e(K["durum_ad"])}</span>'
-            f'{cip}</div>'
-            f'<button type="button" class="sayi" id="sayi" data-ac="sayfa-dakika" aria-label="Bugünün dakikaları">'
-            f'<span class="sayi-ic" id="sayi-ic">{hero_sayi(K)}</span>{suren}</button>'
-            f'<p class="kiyas" id="kiyas">{_e(K["kiyas"])}</p>{ilk_not}'
-            f'<div class="bullet" id="p-bullet">{bullet(K)}</div>')
+    durum = (f'<div class="durum" id="durum">{_nokta(K["durum"])}<span id="durum-ad">{_e(K["durum_ad"])}</span>'
+             f'{cip}</div>')
+    sayi = (f'<button type="button" class="sayi" id="sayi" data-ac="sayfa-dakika" aria-label="Bugünün dakikaları">'
+            f'<span class="sayi-ic" id="sayi-ic">{hero_sayi(K)}</span>{suren}</button>')
+    kiyas = f'<p class="kiyas" id="kiyas">{_e(K["kiyas"])}</p>'
+    bullet_ = f'<div class="bullet" id="p-bullet">{bullet(K)}</div>'
+    if K["mod"] == "sabah" and K["bugun"]:
+        c = K.get("cita")
+        gizli = " gizli" if K["tahmin_acik"] and c else ""
+        cita = (f'<p class="cita{gizli}" id="cita">{_e(c["metin"])}</p>' if c
+                else '<p class="cita bos" id="cita">Model bugün emin değil</p>')
+        simdi_ = (f'<p class="kiyas" id="kiyas">Şimdiye kadar {_e(bicim.sure(K["odak"]))} · {_e(K["kiyas"])}</p>'
+                  if K["odak"] else kiyas)
+        return (f'{durum}<p class="etiket cita-et">Bugünün çıtası</p>{cita}{tahmin_html(K)}{simdi_}{ilk_not}'
+                f'<span hidden><span id="sayi-ic"></span><span id="suren-yer">{suren}</span></span>')
+    if K["mod"] in ("aksam", "kapandi"):
+        return f'{durum}{sayi}{skor_html(K)}{kiyas}{bullet_}'
+    return f'{durum}{sayi}{kiyas}{ilk_not}{bullet_}'
+
+
+def anlat_html(K: dict) -> str:
+    """Günü anlat: 5 kart (sayı + şerit · model vs ben · en uzun an · en büyük kaçak · yarına). Otomatik ilerlemez;
+    masaüstünde ve azaltılmış harekette liste, mobilde yatay kaydırma (scroll-snap)."""
+    if not (K["bugun"] and K["mod"] == "aksam"):
+        return ""
+    C, Y, S = K.get("kapanis") or {}, K.get("yarina"), K.get("skor") or {}
+    n_blok = len(K["serit"]["bloklar"])
+    kart = [("Bugün", f'{bicim.sure(K["odak"] or 0)}', f"{n_blok} odak bloğu · {K['durum_ad'].split(' · ')[-1]}",
+             '<div class="anlat-serit">' + "".join(
+                 f'<i style="left:{100 * (b["a"] - 6) / 18:.1f}%;width:{100 * (b["b"] - b["a"]) / 18:.1f}%"></i>'
+                 for b in K["serit"]["bloklar"] if b["b"] > 6) + '</div>'),
+            ("Model vs Ben", (f'model {bicim.tahmin(S["model"])}' if S.get("model") else "model yok"),
+             (f'gerçek {bicim.sure(S["gercek"])}' + (f' · sen {bicim.sure(S["sen"])}' if S.get("sen") is not None else ""))
+             if S else "", model_svg(K["model"]) if K.get("model") else ""),
+            ("En uzun an", bicim.sure(C["iyi"]["dk"]) if C.get("iyi") else "—",
+             C["iyi"]["metin"] if C.get("iyi") else "Bugün odak bloğu yok", ""),
+            ("En büyük kaçak", bicim.sure(C["kacan"]["dk"]) if C.get("kacan") else "—",
+             C["kacan"]["metin"] if C.get("kacan") else "30 dk'yı geçen ara yok", ""),
+            ("Yarına bir değişiklik", "→", Y["metin"] if Y else "Yarın için pencere bulunamadı", "")]
+    li = "".join(f'<li class="anlat-kart"><p class="etiket">{_e(a)}</p><p class="anlat-sayi">{_e(b)}</p>'
+                 f'<p class="kart-cumle">{_e(c)}</p>{d}</li>' for a, b, c, d in kart)
+    return (f'<dialog class="alt-sayfa anlat" id="sayfa-anlat" aria-labelledby="sa-b"><div class="tutamak"></div>'
+            f'<form method="dialog"><button class="kapat" aria-label="Kapat">×</button></form>'
+            f'<h2 id="sa-b">Günü anlat</h2><ol class="anlat-kartlar">{li}</ol></dialog>')
+
+
+def alt_kontrol(K: dict) -> str:
+    """Alt not satırı: sessiz (1 sa) ve günü askıya al. Yalnız bugün."""
+    if not K["bugun"]:
+        return ""
+    ses = (_dugme({"ad": f"Sessiz · {K['sessiz_bit']}'e kadar · kaldır", "eylem": "sessiz", "dk": 0}, "bag")
+           if K.get("sessiz_bit") else _dugme({"ad": "1 sa sessiz", "eylem": "sessiz", "dk": 60}, "bag"))
+    ask = _dugme({"ad": "Askıdan çıkar" if K["askida"] else "Günü askıya al", "eylem": "askiya",
+                  "acik": 0 if K["askida"] else 1}, "bag")
+    return f'<span class="alt-kontrol">{ses}<span aria-hidden="true">·</span>{ask}</span>'
 
 
 def _dakika_sayfa(K: dict) -> str:
@@ -805,23 +1211,28 @@ def _model_sayfa(K: dict) -> str:
 def sayfa(K: dict, nonce: str, etag: str = "") -> str:
     from cfv_site import kabuk
     gov = (f'<main class="bugun mod-{_e(K["mod"])}" id="bugun" data-g="{_e(K["g"])}" data-bugun="{int(K["bugun"])}" '
-           f'data-halka="{K["halka"] if K["halka"] is not None else ""}" data-taze="{int(K["taze"])}" data-etag="{_e(etag)}">'
+           f'data-halka="{K["halka"] if K["halka"] is not None else ""}" data-taze="{int(K["taze"])}" data-mola="{int(bool(K.get("mola")))}" data-etag="{_e(etag)}">'
            f'<section class="hero"><div class="hero-sol">{_ust_hero(K)}</div>'
-           f'<div class="hero-sag kart" id="p-oneri"{"" if K["bugun"] else " hidden"}>{oneri_html(K)}</div></section>'
+           f'<div class="hero-sag kart" id="p-oneri"{"" if (K["bugun"] or K.get("kapanis")) else " hidden"}>{sag_kart(K)}</div></section>'
            f'<section class="gun-serit"><div class="bilgi-satir"><span id="bilgi">{_e(K["bilgi"])}</span>'
            f'<span class="ipucu">bloğa dokun · ikinci dokunuş ayrıntı</span></div>'
            f'<div id="p-serit">{serit(K)}</div></section>'
            f'<section class="ikili"{"" if K["bugun"] else " hidden"}><div id="p-siradaki">{siradaki_html(K)}</div><div id="p-model">{model_html(K)}</div></section>'
-           f'<section class="dun" id="p-dun">{dun_html(K)}</section>'
+           + (f'<section class="sorular-bolum" id="p-sorular">{sorular_html(K)}</section>' if sorular_html(K) else '')
+           + f'<section class="dun" id="p-dun">{dun_html(K)}</section>'
            f'<footer class="alt-not"><details><summary>Nasıl okunur</summary><p>Büyük sayı bugünkü odak dakikası '
            f'(25 dk ve üstü bloklar). “Normal”, aynı gün tipinin ({_e(K["tip"])}) aynı saatteki orta yarısıdır '
            f'(son 8 haftanın P25–P75’i). Gri bant normal, mavi dolgu sen, köşeli alan modelin gün sonu aralığı.</p>'
-           f'</details>{"<span class=cip>Örnek veri</span>" if K["sentetik"] else ""}</footer>'
-           f'{_dakika_sayfa(K)}{_model_sayfa(K)}</main>')
+           f'</details>{alt_kontrol(K)}{"<span class=cip>Örnek veri</span>" if K["sentetik"] else ""}</footer>'
+           f'{_dakika_sayfa(K)}{_model_sayfa(K)}{anlat_html(K)}</main>')
     return kabuk.sayfa(
         baslik=K["sekme"], govde=gov, sekme="bugun", gun=K["g"], bugun_mu=K["bugun"],
         tazelik=K["son_veri"], taze=K["taze"], css=("kokpit.css",), js=("kokpit.js",), nonce=nonce,
         sentetik=K["sentetik"])
+
+
+def simdi_veri(simdi_: dt.datetime | None = None, sentetik: bool = True) -> dict:
+    return simdi(simdi_, sentetik)
 
 
 def simdi(simdi_: dt.datetime | None = None, sentetik: bool = True) -> dict:
@@ -831,5 +1242,5 @@ def simdi(simdi_: dt.datetime | None = None, sentetik: bool = True) -> dict:
     if sentetik:
         H = _ham_sentetik(simdi_, simdi_.date(), t)
         return {"simdi_kat": H.get("simdi_kat"), "suren": H.get("suren")}
-    P = _canli_pencere(simdi_, t)
+    P = _canli_pencere(simdi_, t, tuple(kayit.durum(simdi_.date(), False, simdi_.timestamp())["sayilir"]))
     return {"simdi_kat": P["simdi_kat"], "suren": P["suren"]}

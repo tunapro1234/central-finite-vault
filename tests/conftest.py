@@ -41,6 +41,11 @@ def _guarded_data_dir() -> Path:
 
 def pytest_configure(config):
     os.environ["CFV_DATA"] = tempfile.mkdtemp(prefix="cfv-test-data-")
+    # site elle kayıt / plan / ölçüm: gerçek /var/lib/cfv-site ya da ortak sentetik dizine yazılmasın
+    k = tempfile.mkdtemp(prefix="cfv-test-kayit-")
+    os.environ["CFV_SITE_KAYIT"] = os.path.join(k, "gercek")
+    os.environ["CFV_SITE_KAYIT_SENTETIK"] = os.path.join(k, "sentetik")
+    os.environ["CFV_SITE_OLAY"] = os.path.join(k, "olay.jsonl")
     db.data_dir = _guarded_data_dir
     for name in _DIRECT_IMPORTERS:
         try:

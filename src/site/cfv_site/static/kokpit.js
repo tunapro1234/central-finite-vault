@@ -1,4 +1,5 @@
 // Bugün canlı katmanı: /api/kokpit (ETag, 60 sn, görünürken) · /api/simdi (30 sn) · NumberFlow · sekme başlığı · favicon halkası.
+// Faz 2: öneri/kapanış düğmeleri POST /api/eylem (sunucuda ekle-yalnız kayıt) · sabah tahmini · üç soru · ölçüm (/api/olay).
 // Hareket yalnız veri değişince; ara kareler gerçek değer. prefers-reduced-motion'da hiç.
 import "./vendor/number-flow-0.6.2.min.js";
 import { sure } from "./bicim.js";
@@ -40,6 +41,7 @@ function sayiGuncelle(dk) {
 
 // ------------------------------------------------------------------ çevre: sekme başlığı + favicon halkası
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let amber = false;
 function halka(oran) {
   const c = document.createElement("canvas");
   c.width = c.height = 32;
@@ -47,7 +49,10 @@ function halka(oran) {
   x.lineWidth = 5;
   x.strokeStyle = css("--line-2");
   x.beginPath(); x.arc(16, 16, 12, 0, Math.PI * 2); x.stroke();
-  if (oran != null && oran > 0) {
+  if (amber) {                       // mola: amber halka (dolu), kırmızı yok
+    x.strokeStyle = css("--warn");
+    x.beginPath(); x.arc(16, 16, 12, 0, Math.PI * 2); x.stroke();
+  } else if (oran != null && oran > 0) {
     x.strokeStyle = css("--accent");
     x.lineCap = "round";
     x.beginPath(); x.arc(16, 16, 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, oran)); x.stroke();
@@ -56,7 +61,7 @@ function halka(oran) {
   if (!l) { l = document.createElement("link"); l.rel = "icon"; document.head.append(l); }
   l.type = "image/png"; l.href = c.toDataURL("image/png");
 }
-function baslik(t) { if (!blokBaslik()) document.title = t; }
+function baslik(t) { document.title = t; }
 
 // ------------------------------------------------------------------ tazelik noktası
 function tazelik(saat, taze, kopuk = false) {
@@ -92,24 +97,25 @@ function uygula(d) {
   $("durum-ad").textContent = v.durum_ad;
   cip(v.simdi_kat, v.suren);
   sayiGuncelle(v.odak);
-  $("kiyas").textContent = v.kiyas;
+  if (v.mod !== "sabah") $("kiyas").textContent = v.kiyas;
   if (!secili) $("bilgi").textContent = v.bilgi;
   for (const [ad, html] of Object.entries(d.parca)) {
     if (onceki[ad] === html) continue;
     if (ad === "bullet") bulletGuncelle(html);
-    else if (ad === "oneri") { if (!blokAcik()) oneriKoy(html, onceki.oneri !== undefined); }
+    else if (ad === "oneri") oneriKoy(html, onceki.oneri !== undefined);
     else if (ad === "serit") { $("p-serit").innerHTML = html; seritBagla(); }
     else { const k = $(`p-${ad}`); if (k) k.innerHTML = html; }
     onceki[ad] = html;
   }
   tazelik(v.son_veri, v.taze);
   baslik(v.sekme);
+  amber = !!v.mola;
   halka(v.halka);
 }
-async function yokla() {
-  if (document.hidden || !BUGUN) return;
+async function yokla(zorla = false) {
+  if ((document.hidden && !zorla) || !BUGUN) return;
   try {
-    const r = await fetch(`/api/kokpit?g=${G}`, { headers: etag ? { "If-None-Match": etag } : {}, cache: "no-store" });
+    const r = await fetch(`/api/kokpit?g=${G}`, { headers: etag && !zorla ? { "If-None-Match": etag } : {}, cache: "no-store" });
     if (r.status === 304) return tazelik(sonVeri, $("tazelik")?.classList.contains("taze"));
     if (r.status === 401) return location.assign("/login");
     if (!r.ok) throw new Error(r.status);
@@ -143,37 +149,85 @@ async function simdiYokla() {
   } catch { /* kokpit yoklaması bağlantıyı zaten gösterir */ }
 }
 
-// ------------------------------------------------------------------ öneri düğmeleri (Faz 2'ye kadar yalnız bu cihazda)
-const BLOK = "cfv-blok";
-const blokAcik = () => { try { const b = JSON.parse(localStorage.getItem(BLOK)); return b && Date.now() < b.bit ? b : null; } catch { return null; } };
-function blokBaslik() {
-  const b = blokAcik();
-  if (!b) return false;
-  document.title = `● blok ${Math.ceil((b.bit - Date.now()) / 60000)} · CFV`;
-  return true;
-}
-function blokGoster() {
-  const b = blokAcik(), d = document.querySelector(".oneri-durum");
-  if (!d) return;
-  if (b) { d.hidden = false; d.textContent = `Blok sürüyor · ${sure(Math.ceil((b.bit - Date.now()) / 60000))} kaldı`; }
-  blokBaslik();
-}
+// ------------------------------------------------------------------ eylemler (sunucuya yazılır; sayfa yalnız yansıtır)
 function oneriKoy(html, hareket) {
   const k = $("p-oneri");
   k.innerHTML = html;
   if (hareket && !az.matches) { k.classList.remove("degisti"); void k.offsetWidth; k.classList.add("degisti"); }
 }
-document.addEventListener("click", e => {
+const OLUMLU = {
+  blok_bas: "Blok başladı", blok_bitti: "Blok bitti", sayilir: "Bugün için odak sayılacak",
+  mola_don: "Hoş geldin", mola_uzat: "10 dk eklendi", plan_basladim: "Not edildi", plan_atla: "Bugün atlandı",
+  plan_kaydir: "30 dk kaydırıldı", pencere_al: "Plana yazıldı", pencereleri_al: "Pencereler plana yazıldı",
+  yarina_ekle: "Yarının planına eklendi", tahmin_gec: "Geçildi",
+};
+const durumYaz = (b, metin) => {
+  const d = b.closest(".kart, section, footer")?.querySelector(".oneri-durum");
+  if (d) { d.hidden = false; d.textContent = metin; }
+};
+async function gonder(tur, veri = {}) {
+  const r = await fetch("/api/eylem", {
+    method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+    body: JSON.stringify({ tur, ...veri }),
+  });
+  if (r.status === 401) { location.assign("/login"); throw new Error("giris"); }
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+let ilkEylem = null;
+document.addEventListener("click", async e => {
   const b = e.target.closest("[data-eylem]");
-  if (!b) return;
-  const d = document.querySelector(".oneri-durum");
-  const ey = b.dataset.eylem, dk = +b.dataset.dk || 25;
-  if (ey === "blok") {
-    localStorage.setItem(BLOK, JSON.stringify({ bas: Date.now(), bit: Date.now() + dk * 60000 }));
-    blokGoster();
-  } else if (ey === "sayilir") { d.hidden = false; d.textContent = "Bu cihazda not edildi; kayıt Faz 2’de gelir."; }
-  else if (ey === "pencere") { d.hidden = false; d.textContent = "Pencere başlayınca sekme başlığı haber verir."; }
+  if (!b || b.disabled) return;
+  const tur = b.dataset.eylem;
+  ilkEylem ??= { ad: tur, ms: Math.round(performance.now()) };
+  if (tur === "plan_duzenle") return location.assign(`/plan/${G}`);
+  const v = {};
+  for (const k of ["dk", "id", "a", "b", "cevap"]) if (b.dataset[k] !== undefined) v[k] = isNaN(+b.dataset[k]) ? b.dataset[k] : +b.dataset[k];
+  if (b.dataset.acik !== undefined) v.acik = b.dataset.acik === "1";
+  if (tur === "soru") v.id = b.dataset.id;            // sayısal görünse de kimlik metindir
+  if (tur === "soru") v.cevap = b.dataset.cevap;
+  if (tur === "tahmin") v.dk = +$("tahmin-k").value;
+  b.disabled = true;
+  try {
+    await gonder(tur, v);
+    if (tur === "soru") {
+      b.parentElement.querySelectorAll(".secenek").forEach(x => { x.classList.toggle("secili", x === b); x.setAttribute("aria-pressed", x === b); });
+    } else if (tur === "tahmin" || tur === "tahmin_gec") {
+      const f = $("tahmin");
+      if (tur === "tahmin") f.outerHTML = `<p class="tahmin-not">Senin tahminin ${sure(v.dk)}</p>`; else f.remove();
+      $("cita")?.classList.remove("gizli");           // önce tahmin, sonra çıta (350 ms)
+    } else if (tur === "askiya" || tur === "sessiz") {
+      return location.reload();
+    } else durumYaz(b, OLUMLU[tur] || "Kaydedildi");
+    if (tur === "yarina_ekle") b.outerHTML = '<span class="ekli">eklendi</span>';
+    setTimeout(() => yokla(true), tur === "soru" ? 0 : 600);
+  } catch (err) {
+    if (String(err.message) !== "giris") durumYaz(b, "Kaydedilemedi · tekrar dene");
+  } finally { b.disabled = false; }
 });
+const tk = $("tahmin-k");
+tk?.addEventListener("input", () => {
+  $("tahmin-o").textContent = sure(+tk.value);
+  tk.setAttribute("aria-valuetext", sure(+tk.value));
+});
+
+// ------------------------------------------------------------------ ölçüm (PLAN §10: yalnız süre/katman/eylem adı)
+let gorunurBas = document.hidden ? null : performance.now(), gorunur = 0, katman = 1;
+document.addEventListener("toggle", e => { if (e.target.tagName === "DIALOG" && e.target.open) katman = 2; }, true);
+new MutationObserver(() => { if (document.querySelector("dialog[open]")) katman = Math.max(katman, 2); })
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+function olcumGonder() {
+  if (gorunurBas != null) { gorunur += performance.now() - gorunurBas; gorunurBas = null; }
+  if (gorunur < 300) return;
+  const d = { yol: location.pathname, mod: kok?.className.match(/mod-(\w+)/)?.[1], gorunur_ms: Math.round(gorunur), katman };
+  if (ilkEylem) { d.eylem = ilkEylem.ad; d.ilk_eylem_ms = ilkEylem.ms; }
+  navigator.sendBeacon?.("/api/olay", new Blob([JSON.stringify(d)], { type: "application/json" }));
+  gorunur = 0; ilkEylem = null; katman = 1;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) olcumGonder(); else gorunurBas = performance.now();
+});
+addEventListener("pagehide", olcumGonder);
 
 // ------------------------------------------------------------------ şerit: dokunuş
 let secili = null;
@@ -212,12 +266,11 @@ if (kok) {
   nfKur(kok);
   seritBagla();
   const h = kok.dataset.halka;
+  amber = kok.dataset.mola === "1";
   halka(h === "" ? null : +h);
-  blokGoster();
   if (BUGUN) {
     setInterval(yokla, 60000);
     setInterval(simdiYokla, 30000);
-    setInterval(blokGoster, 30000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { yokla(); simdiYokla(); } });
   }
 }

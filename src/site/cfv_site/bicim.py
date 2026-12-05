@@ -119,6 +119,15 @@ def ek(n: int) -> str:
     return f"{int(n)}'{'y' if unlu_son else ''}{'a' if kalin else 'e'}"
 
 
+def saat_den(t) -> str:
+    """10:30'dan · 11:40'tan · 09:00'dan · 14:05'ten (saatin okunuşuna göre ayrılma eki)"""
+    s = saat(t)
+    hh, mm = (int(x) for x in s.split(":"))
+    w = _okunus_sonu(mm if mm else hh)
+    son_unlu = next(c for c in reversed(w) if c in "aeıioöuü")
+    return f"{s}'{'t' if w[-1] in 'fstkçşhp' else 'd'}{'a' if son_unlu in 'aıou' else 'e'}n"
+
+
 def kesinlik(p: float) -> str:
     """0.85 → büyük ihtimalle (100'de 85)"""
     k = int(round(p * 100))

@@ -121,9 +121,10 @@ def _baslik_canli(odak: float, t: float, son: float | None, fark: dict | None, t
     return s + "."
 
 
-def canli(simdi: dt.datetime | None = None, sentetik: bool = True) -> dict:
+def canli(simdi: dt.datetime | None = None, sentetik: bool = True, sayilir: tuple = ()) -> dict:
+    """sayilir: "Bu iş sayılır" ile o gün odak sayılan kategoriler (yalnız gerçek veri; kayit.durum'dan)."""
     simdi = simdi or dt.datetime.now(DEFAULT_TZ)
-    d = _canli_sentetik(simdi) if sentetik else _canli_gercek(simdi)
+    d = _canli_sentetik(simdi) if sentetik else _canli_gercek(simdi, sayilir)
     t = d["t"]
     tg = min(t, d["son"]) if d.get("son") is not None else t
     from cfv_site.gelecek import at
@@ -150,7 +151,7 @@ def canli(simdi: dt.datetime | None = None, sentetik: bool = True) -> dict:
     return d
 
 
-def _canli_gercek(simdi: dt.datetime) -> dict:
+def _canli_gercek(simdi: dt.datetime, sayilir: tuple = ()) -> dict:
     from cfv import worktrack_analiz as wa
     from cfv_site import gelecek as gl
 
@@ -158,7 +159,8 @@ def _canli_gercek(simdi: dt.datetime) -> dict:
     t = simdi.hour + simdi.minute / 60
     out = {"t": round(t, 3), "son": None, "gercek": [0.0] * N, "normal": None, "tahmin": None, "guncel": [],
            "bloklar": []}
-    cat = wa.Kategorici(wa.load_extra())
+    from cfv_site.kokpit import sayan
+    cat = sayan(wa.Kategorici(wa.load_extra()), sayilir)
     try:
         tum = gl.bugun_satirlari(gl.aktivite_path(), gun, onceki=8)
     except OSError:
@@ -209,6 +211,9 @@ def _profil_sentetik() -> list[float]:
     return _ornekle(F)
 
 
+MOLA_SENTETIK = (12.5, 13.5)      # sentetik günlerin öğle arası (blok yok; kural 2 önizlemesi)
+
+
 def _canli_sentetik(simdi: dt.datetime) -> dict:
     rng = random.Random(simdi.date().toordinal())
     t = simdi.hour + simdi.minute / 60
@@ -218,9 +223,12 @@ def _canli_sentetik(simdi: dt.datetime) -> dict:
     bloklar = []
     h = 9.0
     while h < min(t, 23.5):
+        if MOLA_SENTETIK[0] - 0.4 < h < MOLA_SENTETIK[1]:
+            h = MOLA_SENTETIK[1]
+            continue
         uz = rng.uniform(0.5, 1.6)
         if rng.random() < 0.7:
-            b = min(h + uz, t)
+            b = min(h + uz, t, MOLA_SENTETIK[0] if h < MOLA_SENTETIK[0] else 99)
             if b - h >= 25 / 60:
                 bloklar.append({"a": round(h, 3), "b": round(b, 3), "dk": round((b - h) * 60 * rng.uniform(.7, 1), 1),
                                 "tur": "odak"})

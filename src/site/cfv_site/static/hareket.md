@@ -16,3 +16,16 @@ Süreler tokens.css'te (`--d-*`), renk yok.
 | Özet/gelecek gerçek çizgisi uzaması | eski Özet | /api/ozet/bugun yeni veri | 400 ms |
 
 Yok: şeridin açılışta dolması (5 Ara'da kaldırıldı: yarım kare gerçek veri gibi okunuyordu), açılışta sayma, kaydırınca beliren öğe, sonsuz nabız, iskelet parıltısı.
+
+## Faz 2 eklemeleri
+
+| Öğe | Tetik | Ne olur | Süre | Azaltılmış hareket |
+|---|---|---|---|---|
+| Sabah çıtası | `Kilitle` / `geç` | Bulanık çıta netleşir (opacity + blur) | 350 ms `--e-out` | Anında |
+| Mola çubuğu | Yoklamada dakika değişti | `scaleX`; hedefte amber | 400 ms `--e-out` | Anında |
+| 20 nokta | Gidiş değişti (12:00/16:00 güncellemesi) | Dolu/boş renk geçişi | 550 ms `--e-inout` | Anında |
+| Öneri/kapanış kartı | İçerik değişti | Faz 1 kart geçişi (8 px) | 220 ms | Solma 0 |
+| Günü anlat | Açılış | Alttan sayfa; mobilde yatay kaydırma (scroll-snap), masaüstünde ve azaltılmış harekette liste | 320 ms | Liste |
+| Plan bloğu ekleme (/gun/yarin) | `+ blok` | 8 px yukarıdan gelir | 220 ms | Yok |
+
+Bilerek yapılmayan: Günü anlat kartlarında "çizginin çizilmesi" veri hareketi (Faz 3'e bırakıldı).

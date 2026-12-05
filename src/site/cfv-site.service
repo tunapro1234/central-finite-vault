@@ -28,8 +28,11 @@ RestartSec=3
 StateDirectory=cfv-site
 StateDirectoryMode=0700
 UMask=0077
-# Disk salt-okur (cfv.sqlite mode=ro); yazılabilen yalnız StateDirectory (/var/lib/cfv-site).
+# Disk salt-okur (cfv.sqlite mode=ro); yazılabilen StateDirectory (/var/lib/cfv-site: elle kayıt, plan, ölçüm)
+# ve laptop-notify olay dosyası.
 ProtectSystem=strict
+# mola bildirimi (PLAN §4.12): laptop-notify bu dosyaya bir satır ekler; başka yere yazılmaz
+ReadWritePaths=/var/lib/laptop-notify
 ProtectHome=read-only
 PrivateTmp=yes
 NoNewPrivileges=yes

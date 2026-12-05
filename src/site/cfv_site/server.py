@@ -37,7 +37,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from cfv import db
 from cfv_site import auth as authmod
-from cfv_site import kabuk, kokpit, ozet, ozet_veri, saglik
+from cfv_site import kabuk, kayit, kokpit, ozet, ozet_veri, saglik
 from cfv_site.data import NotSynthetic, Store
 
 STATIC = Path(__file__).parent / "static"
@@ -45,12 +45,14 @@ STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.cs
                 "ozet.js": "text/javascript", "d3-force.bundle.min.js": "text/javascript",
                 "tokens.css": "text/css", "temel.css": "text/css", "kokpit.css": "text/css", "hafta.css": "text/css",
                 "kokpit.js": "text/javascript", "bicim.js": "text/javascript", "favicon.svg": "image/svg+xml",
+                "plan.css": "text/css", "plan.js": "text/javascript",
                 "vendor/number-flow-0.6.2.min.js": "text/javascript",
                 "font/hanken-grotesk-latin.woff2": "font/woff2", "font/hanken-grotesk-latin-ext.woff2": "font/woff2"}
 # oturumsuz da sunulur: giriş sayfasının stili (veri içermez)
 STATIC_ACIK = {"tokens.css", "temel.css", "favicon.svg", "font/hanken-grotesk-latin.woff2",
                "font/hanken-grotesk-latin-ext.woff2"}
 GUN_YOL = re.compile(r"^/gun/(\d{4}-\d{2}-\d{2})$")
+PLAN_YOL = re.compile(r"^/plan/(\d{4}-\d{2}-\d{2})$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
 _thumb_sem = threading.Semaphore(2)  # /mnt/depo1 SMR: aynı anda en çok 2 dönüştürme
@@ -259,8 +261,11 @@ def make_handler(app: App):
                     return self.send(401, b'{"error":"giris"}', "application/json")
                 data = json.loads(self._body or b"{}")
                 return self.authed_post(path, data)
-            except (ValueError, KeyError, TypeError):
-                return self.json({"error": "istek"}, 400)
+            except NotSynthetic:
+                return self.json({"error": "veri yok"}, 503)
+            except (ValueError, KeyError, TypeError) as e:
+                # yalnız doğrulama mesajı (kısa, sabit sözcük: "kat", "kısa blok", "aralık"…); veri değeri yok
+                return self.json({"error": "istek", "hata": str(e)[:40] if isinstance(e, ValueError) else ""}, 400)
             except Exception as e:  # noqa: BLE001
                 sys.stderr.write(f"hata {path}: {type(e).__name__}\n")
                 return self.json({"error": "sunucu"}, 500)
@@ -297,6 +302,9 @@ def make_handler(app: App):
         # ---------------------------------------------------------- oturumlu
         def authed_get(self, path: str, q: dict):
             s = app.store
+            pm = PLAN_YOL.match(path)
+            if path == "/gun/yarin" or pm:
+                return self.plan_sayfa(pm)
             gm = GUN_YOL.match(path)
             if (path == "/" and q.get("eski") != "1") or gm or path in ("/api/kokpit", "/api/simdi"):
                 return self.kokpit(path, q, gm)
@@ -411,7 +419,8 @@ def make_handler(app: App):
                 return self.redirect("/")
             cn = None
             if gun == simdi.date():
-                cn = onbellek(("canli", sent), 50, lambda: ozet_veri.canli(simdi, sentetik=sent))
+                say = () if sent else tuple(kayit.durum(gun, False, simdi.timestamp())["sayilir"])
+                cn = onbellek(("canli", sent, say), 50, lambda: ozet_veri.canli(simdi, sentetik=sent, sayilir=say))
             K = onbellek(("kokpit", sent, gun, simdi.strftime("%H%M")), 55,
                          lambda: kokpit.topla(simdi, sent, store=s, canli_d=cn, gun=gun))
             govde = json.dumps(kokpit.api(K), ensure_ascii=False, separators=(",", ":")).encode()
@@ -423,6 +432,26 @@ def make_handler(app: App):
             nonce = secrets.token_urlsafe(16)
             return self.send(200, kokpit.sayfa(K, nonce, etag).encode(), "text/html; charset=utf-8",
                              cache="private, no-store", csp=csp_kokpit(nonce))
+
+        def veri_acik(self) -> bool:
+            s = app.store
+            if not s.require_synthetic and not app.gercek_acik():
+                raise NotSynthetic("şifre yok")
+            return s.require_synthetic
+
+        def plan_sayfa(self, pm):
+            """Yarını kur (/gun/yarin) ve bugünün planı (/plan/<bugün|yarın>)."""
+            import datetime as _dt
+
+            from cfv_site import yarin
+            sent = self.veri_acik()
+            simdi = simdi_al()
+            g = simdi.date() + _dt.timedelta(days=1) if pm is None else _dt.date.fromisoformat(pm.group(1))
+            if not (simdi.date() <= g <= simdi.date() + _dt.timedelta(days=1)):
+                return self.redirect("/")
+            nonce = secrets.token_urlsafe(16)
+            return self.send(200, yarin.sayfa(g, sent, app.store, nonce, simdi.date()).encode(),
+                             "text/html; charset=utf-8", cache="private, no-store", csp=csp_kokpit(nonce))
 
         def kabuk_sayfa(self, path: str):
             from cfv_site import hafta
@@ -450,6 +479,23 @@ def make_handler(app: App):
                 return self.json({"ok": s.decisions.undo(int(m.group(1)))})
             if path == "/api/link":
                 return self.json({"id": s.link_people(int(d["a"]), int(d["b"]))})
+            if path in ("/api/eylem", "/api/sessiz", "/api/plan", "/api/olay"):
+                sent = self.veri_acik()
+                simdi = simdi_al()
+                if path == "/api/olay":
+                    kayit.olcum(d, sent, ts=simdi.timestamp())
+                    return self.send(204, b"")
+                if path == "/api/plan":
+                    import datetime as _dt
+
+                    from cfv_site import yarin
+                    r = yarin.kaydet(_dt.date.fromisoformat(str(d["g"])), list(d["bloklar"]), sent, simdi.date())
+                else:
+                    if path == "/api/sessiz":
+                        d = {"tur": "sessiz", "dk": d.get("dk", 60)}
+                    r = kokpit.eylem(d, simdi, sent, store=s)
+                onbellek_sil(("kokpit", "canli", "simdi"))
+                return self.json(r)
             return self.json({"error": "yok"}, 404)
 
         def range(self, q: dict) -> tuple[str, str]:
@@ -551,6 +597,13 @@ def onbellek(anahtar, sure: float, fn):
     return v
 
 
+def onbellek_sil(on_ekler: tuple) -> None:
+    """Kayıt değişti: o kayda bağlı önbellek girdileri (kokpit/canli/simdi) atılır, ilk yoklama yeni hâli görür."""
+    with _onbellek_kilit:
+        for k in [k for k in _onbellek if isinstance(k, tuple) and k and k[0] in on_ekler]:
+            del _onbellek[k]
+
+
 def panel_sayfa(ad: str) -> str:
     """Gelecek paneli sayfasını (gelecek/gidis) gerçek veriyle üret; 60 sn önbellek (activity.jsonl okuması pahalı)."""
     t = time.monotonic()
@@ -596,6 +649,15 @@ def serve(host: str, port: int):
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     httpd.daemon_threads = True
     threading.Thread(target=isit, args=(app,), daemon=True).start()
+    if not app.store.require_synthetic:          # mola bildirimi (gerçek mod; şifre yoksa hiç hesaplamaz)
+        from cfv_site import bildirim
+
+        def _topla(simdi):
+            say = tuple(kayit.durum(simdi.date(), False, simdi.timestamp())["sayilir"])
+            cn = onbellek(("canli", False, say), 50, lambda: ozet_veri.canli(simdi, sentetik=False, sayilir=say))
+            return onbellek(("kokpit", False, simdi.date(), simdi.strftime("%H%M")), 55,
+                            lambda: kokpit.topla(simdi, False, store=app.store, canli_d=cn))
+        bildirim.baslat(app.gercek_acik, _topla)
     if not app.auth.configured():
         sys.stderr.write("UYARI: şifre ayarlanmamış; site hiçbir veri dönmez. `src/site/cfv-site set-password`\n")
     if not app.store.require_synthetic:
