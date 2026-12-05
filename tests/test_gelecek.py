@@ -91,9 +91,38 @@ def test_yuzdelik_ve_turkce_ek():
     assert g.pct_ek(1.0) == "%100'ünden" and g.pct_ek(0.03) == "%3'ünden" and g.pct_ek(0.9) == "%90'ından"
 
 
+def _ana_ve_nasil(html: str) -> tuple[str, str]:
+    """(ana akış, "Nasıl hesaplandı?" içeriği). Bölüm sayfanın en sonunda, varsayılan kapalı olmalı."""
+    assert html.count("<details") == 1 and "<summary>Nasıl hesaplandı?</summary>" in html
+    ana, nasil = html.split("<details", 1)
+    assert nasil.startswith(">"), "details varsayılan kapalı olmalı (open yok)"
+    sonra = nasil.split("</details>", 1)[1]
+    assert "<section" not in sonra and "<h2" not in sonra, "Nasıl hesaplandı? sayfanın en altında olmalı"
+    return ana, nasil
+
+
+GELISTIRICI = ("LightGBM", "TabPFN", "son7", "bootstrap", "4000 kez", "taze küme", "/srv/", "Şaşkınlık", "yüzdelik",
+               "Dağılma", "CV", "model vs ben", "Geçmek için")
+
+
+def test_ana_akista_gelistirici_dili_yok(ortam):
+    """Model adları, ham sayılar, açıklanmamış KPI'lar yalnız en alttaki kapalı "Nasıl hesaplandı?"da."""
+    for saat in (dt.time(5), dt.time(10, 45), dt.time(22, 30)):
+        html = g.uret(GUN, dt.datetime.combine(GUN, saat, DEFAULT_TZ))
+        ana, nasil = _ana_ve_nasil(html)
+        ana = re.sub(r"<style>.*?</style>", "", ana, flags=re.S)          # gömülü font base64'ü
+        for k in GELISTIRICI:
+            assert k not in ana, (saat, k)
+        assert "geride" not in html and "dot good" not in html
+        assert not re.search(r">\d+(?:[.,]\d+)?s<", html)                 # eksen "6s" değil
+    assert "LightGBM" in nasil and "Şaşkınlık" in nasil
+
+
 def test_sayfa_aksam_ve_gizlilik(ortam):
     html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(22, 30), DEFAULT_TZ))
-    assert "Model 180, son 7 gün 120 dedi, sen 90 dk yaptın" in html     # eski biçim: ikisi de, blok düşülmüş
+    ana, nasil = _ana_ve_nasil(html)
+    assert "Model 120–180 dk dedi, sen 90 dk yaptın" in ana              # başlık: yalnız aralık, model adı yok
+    assert "Model 180, son 7 gün 120 dedi." in nasil                     # eski biçim: ikisi de, blok düşülmüş
     assert GIZLI not in html and "rush" not in html and "YouTube" not in html
     assert 'http-equiv="refresh" content="300"' in html and "<script" not in html
 
@@ -311,10 +340,13 @@ def test_yeni_bicim_sayfa(ortam):
     assert T["yeni"] and T["odak"] == [170.0, 230.0] and T["nokta"] == 200.0 and T["model_odak"] == 300.0
     assert [k[0] for k in T["kiyas"]] == ["Son 7 gün (birincil)", "LightGBM (gölge)"]
     html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(22, 30), DEFAULT_TZ))
-    assert "Son 7 gün 200, LightGBM 300 dedi, sen 90 dk yaptın" in html
-    assert "LightGBM gölgede" in html and "Tahminler" in html and ">+110<" in html and ">+210<" in html
+    ana, nasil = _ana_ve_nasil(html)
+    assert "Tahmin 170–230 dk dedi, sen 90 dk yaptın" in ana and "LightGBM" not in ana
+    assert "Son 7 gün 200, LightGBM 300 dedi." in nasil
+    assert "LightGBM gölgede" in nasil and "Tahminler" in nasil and ">+110<" in nasil and ">+210<" in nasil
     sabah = g.uret(GUN, dt.datetime.combine(GUN, dt.time(5, 0), DEFAULT_TZ))
-    assert "Tahmin bugün için 170–230 dk odak diyor" in sabah and "LightGBM 300" in sabah.replace("<br>", " ")
+    ana, nasil = _ana_ve_nasil(sabah)
+    assert "Tahmin bugün için 170–230 dk odak diyor" in ana and "LightGBM 300" in nasil
 
 
 def test_eski_bicim_son7_yaninda(ortam):
@@ -407,8 +439,9 @@ def test_sayfada_gun_ici_aktif_dagilma(ortam):
         rows += _blok_satirlari(GUN - dt.timedelta(days=k), 14.0, 16.0)
     a.write_text("".join(json.dumps(r) + "\n" for r in rows) + a.read_text())
     html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(12, 40), DEFAULT_TZ))
-    ust = html.split("<details>")[0]
-    assert ust.count("12:00 güncel") >= 3 and "12:00 güncel %" in ust   # odak + net aktif + dağılma
+    ust, nasil = _ana_ve_nasil(html)
+    assert ust.count("12:00 güncel") >= 2                                # odak + net aktif
+    assert "12:00 güncel %" in nasil and "12:00 güncel %" not in ust     # dağılma: açıklamasıyla "Nasıl hesaplandı?"da
     assert GIZLI not in html
 
 
@@ -542,3 +575,51 @@ def test_sayfada_tabpfn_golge(ortam):
     assert [k[0] for k in T["kiyas"]] == ["Son 7 gün (birincil)", "LightGBM (gölge)", "TabPFN (gölge)"]
     html = g.uret(GUN, dt.datetime.combine(GUN, dt.time(22, 30), DEFAULT_TZ))
     assert "TabPFN" in html and ">+150<" in html                   # 240 − 90
+
+
+# ------------------------------------------------------------------ font: Türkçe harfler gömülü fontta
+TR_HARF = "ğĞşŞİıöÖçÇüÜ"
+_CMAP_BETIK = ("import json,sys\nfrom fontTools.ttLib import TTFont\n"
+               "print(json.dumps([sorted(TTFont(p).getBestCmap()) for p in sys.argv[1:]]))")
+
+
+def _cmaplar(yollar: list[Path]) -> list[set[int]]:
+    """Her woff2'nin kapsadığı kod noktaları. fontTools .venv'de yoksa onu içeren sistem python3'üyle okunur."""
+    import shutil
+    import subprocess
+    try:
+        from fontTools.ttLib import TTFont
+        return [set(TTFont(str(p)).getBestCmap()) for p in yollar]
+    except ImportError:
+        pass
+    for py in dict.fromkeys(filter(None, ("/usr/bin/python3", shutil.which("python3")))):
+        r = subprocess.run([py, "-c", _CMAP_BETIK, *map(str, yollar)], capture_output=True, text=True)
+        if r.returncode == 0:
+            return [set(x) for x in json.loads(r.stdout)]
+    pytest.skip("fontTools (woff2 desteğiyle) bulunamadı")
+
+
+def _aralikta(cp: int, ur: str) -> bool:
+    for parca in ur.replace(" ", "").split(","):
+        a, _, b = parca.removeprefix("U+").partition("-")
+        if int(a, 16) <= cp <= int(b or a, 16):
+            return True
+    return False
+
+
+def test_gomulu_font_turkce_harfleri_kapsar(tmp_path):
+    """Gelecek/gidiş tek dosya sayfalarına latin + latin-ext gömülü; ğ Ğ ş Ş İ (latin-ext) dahil her Türkçe harf,
+    unicode-range'i onu içeren yüzün fontunda gerçekten var (tarayıcı yüzü unicode-range'e göre seçer)."""
+    import base64
+    css = g.sayfa_css()
+    yuzler = re.findall(r'base64,([A-Za-z0-9+/=]+)\) format\("woff2"\);unicode-range:([^}]+)\}', css)
+    assert len(yuzler) == 2 and "fonts/hanken-grotesk.woff2" not in css
+    yollar = []
+    for i, (b64, _) in enumerate(yuzler):
+        yollar.append(tmp_path / f"y{i}.woff2")
+        yollar[-1].write_bytes(base64.b64decode(b64))
+    cm = _cmaplar(yollar)
+    for h in TR_HARF:
+        sec = [i for i, (_, ur) in enumerate(yuzler) if _aralikta(ord(h), ur)]
+        assert sec, f"{h} hiçbir unicode-range'de yok"
+        assert ord(h) in cm[sec[0]], f"{h} (U+{ord(h):04X}) seçilen yüzün fontunda yok"

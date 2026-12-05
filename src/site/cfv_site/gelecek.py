@@ -30,6 +30,8 @@ from cfv.sources import worktrack as wt
 from cfv.timeutil import DEFAULT_TZ
 
 STIL = Path(__file__).parent / "gelecek_stil"
+FONT = Path(__file__).parent / "static" / "font"          # latin + latin-ext (ğ Ğ ş Ş İ latin-ext'te)
+TOKENS = Path(__file__).parent / "static" / "tokens.css"  # @font-face unicode-range'lerinin tek kaynağı
 AKSAM_SAAT = 22                  # bu saatten sonra günün sonucu tek cümleyle yazılır
 GECMIS_GUN = 60
 X0, X1 = 6, 24                   # grafik saat aralığı
@@ -547,12 +549,12 @@ def _kiyas_metni(T: dict) -> str:
 
 
 def cumle(T: dict, R: dict, aksam: bool) -> str:
+    """Başlık cümlesi: yalnız kullanıcı dili (model adları/karşılaştırmalar "Nasıl hesaplandı?"da)."""
     lo, hi = T["odak"]
     x = R["odak"]
     ad = T.get("ad", "Model")
     if aksam:
-        km = _kiyas_metni(T)
-        s = (km[0].upper() + km[1:] + f" dedi, sen {x:.0f} dk yaptın") if km else f"{ad} {lo:.0f}–{hi:.0f} dk dedi, sen {x:.0f} dk yaptın"
+        s = f"{ad} {lo:.0f}–{hi:.0f} dk dedi, sen {x:.0f} dk yaptın"
         if R["gecmis_yuzdelik_gun"] is not None:
             s += f": geçmiş günlerin {pct_ek(R['gecmis_yuzdelik_gun'])} iyi"
         if R["en_iyi"] and x > R["en_iyi"]["odak"]:
@@ -666,47 +668,89 @@ def svg(T: dict, F: list[float], R: dict, past: list[dict], W: int = 1000, H: in
 
 
 EK_CSS = """
-.chart .past{fill:none;stroke:#d9d9d4;stroke-width:1;opacity:.45}
-.chart .best{fill:none;stroke:#73736c;stroke-width:1.5;stroke-dasharray:5 4}
+.chart .past{fill:none;stroke:var(--border-strong);stroke-width:1;opacity:.45}
+.chart .best{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 4}
 .chart .band{fill:var(--accent);opacity:.16}.chart .band-out{fill:var(--accent);opacity:.06}
 .chart .mid{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:3 4}
 .chart .real{fill:none;stroke:var(--text);stroke-width:2.6}.chart .now{fill:var(--text)}
-.chart .nowline{stroke:var(--border-strong);stroke-dasharray:2 3}.chart .misafir{fill:#f6f6f4}
+.chart .nowline{stroke:var(--border-strong);stroke-dasharray:2 3}.chart .misafir{fill:var(--surface-2)}
 .chart .axis{font-size:inherit}.chart svg.dar{display:none}
 @media (max-width:640px){.chart svg.genis{display:none}.chart svg.dar{display:block}.kpi:last-child{grid-column:1/-1}}
 .nw{white-space:nowrap}
 .chart .kl{fill:var(--text)}.chart .kv{fill:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 .chart .ks{stroke:var(--border);stroke-width:2}
-.chart .kd{stroke-width:2;stroke:var(--accent);fill:#fff}.chart .kd.birincil{fill:var(--accent)}
+.chart .kd{stroke-width:2;stroke:var(--accent);fill:var(--bg)}.chart .kd.birincil{fill:var(--accent)}
 .chart .kd.gunici{fill:var(--text);stroke:var(--text)}
 .chart .kg{stroke:var(--text);stroke-width:2}.chart .kgt{fill:var(--text);font-weight:600}
 .chart .ke{fill:var(--muted);font-variant-numeric:tabular-nums}.chart .ke.en{fill:var(--text);font-weight:600}
-.legend i.d{width:10px;height:10px;border:2px solid var(--accent);border-radius:50%;background:#fff}
+.legend i.d{width:10px;height:10px;border:2px solid var(--accent);border-radius:50%;background:var(--bg)}
 .legend i.d.f{background:var(--accent)}.legend i.d.k{background:var(--text);border-color:var(--text)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13.5px;color:var(--muted);margin:0;padding:0;list-style:none}
 .legend li{display:flex;align-items:center;gap:8px}.legend i{display:inline-block;width:18px;height:0;border-top:2.6px solid var(--text)}
-.legend i.b{border:0;height:10px;background:var(--accent);opacity:.3}.legend i.p{border-top:1.5px dashed #73736c}
-.legend i.g{border-top:1px solid #d9d9d4}.legend i.m{border:0;height:10px;background:#f6f6f4;outline:1px solid #ececea}
+.legend i.b{border:0;height:10px;background:var(--accent);opacity:.3}.legend i.p{border-top:1.5px dashed var(--muted)}
+.legend i.g{border-top:1px solid var(--border-strong)}.legend i.m{border:0;height:10px;background:var(--surface-2);outline:1px solid var(--border)}
 .kpi .v small{font-size:15px;color:var(--muted);font-weight:400;margin-left:4px}
+.nasil .body h3{font-size:14px;font-weight:600;color:var(--text);margin:18px 0 6px}.nasil .body h3:first-child{margin-top:0}
+.nasil .body h3 .meta{font-weight:400;color:var(--muted);margin-left:8px}
+.nasil .body p{margin:0 0 8px}.nasil .chart{margin:6px 0 10px}
+.nasil .satir{list-style:none;margin:0 0 8px;padding:0}.nasil .satir li{padding:3px 0}
 @media (max-width:600px){.head h1{font-size:25px}:root{--gutter:16px}}
 """
 
 
+FONT_YEDEK = (("hanken-grotesk-latin.woff2", "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,"
+                 "U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"),
+              ("hanken-grotesk-latin-ext.woff2", "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,"
+                 "U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"))
+
+
+def font_parcalari() -> list[tuple[str, str]]:
+    """[(dosya adı, unicode-range)] — tokens.css'teki @font-face'lerden (tek kaynak); okunamazsa aynı değerlerin yedeği."""
+    import re
+    try:
+        css = TOKENS.read_text()
+    except OSError:
+        return list(FONT_YEDEK)
+    out = []
+    for blok in re.findall(r"@font-face\s*\{([^}]*)\}", css):
+        ad = re.search(r"/static/font/([\w.-]+\.woff2)", blok)
+        ur = re.search(r"unicode-range\s*:\s*([^;}]+)", blok)
+        if ad and ur and (FONT / ad.group(1)).is_file():
+            out.append((ad.group(1), ur.group(1).strip()))
+    return out or list(FONT_YEDEK)
+
+
+def font_css() -> str:
+    """Hanken Grotesk latin + latin-ext, ikisi de data: URI olarak gömülü (CSP_PANEL font-src data:; gizli statik link
+    tek dosya). Tarayıcı unicode-range'e göre yalnız gereken parçayı kullanır; ğ Ğ ş Ş İ latin-ext'te."""
+    o = []
+    for ad, ur in font_parcalari():
+        b64 = base64.b64encode((FONT / ad).read_bytes()).decode()
+        o.append('@font-face{font-family:"Hanken Grotesk";font-style:normal;font-weight:100 900;font-display:swap;'
+                 f'src:url(data:font/woff2;base64,{b64}) format("woff2");unicode-range:{ur}}}')
+    return "\n".join(o) + "\n"
+
+
 def sayfa_css() -> str:
     """site-yap şablon stili, font gömülü (tek dosya)."""
-    css = (STIL / "stil.css").read_text()
-    font = base64.b64encode((STIL / "hanken-grotesk.woff2").read_bytes()).decode()
-    return css.replace('url("fonts/hanken-grotesk.woff2")', f'url(data:font/woff2;base64,{font})')
+    return font_css() + (STIL / "stil.css").read_text()
+
+
+def _satirlar(f: str, e) -> str:
+    return "<br>".join(f'<span class="nw">{e(x_)}</span>' for x_ in f.split("\n"))
 
 
 def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simdi: dt.datetime, aksam: bool) -> str:
+    """Ana akış yalnız kullanıcı cümleleri: başlık, son veri, Odak / Net aktif / Geçmişe göre, birikimli odak grafiği.
+    Model adları, ham tahminler, Dağılma/Şaşkınlık, karşılaştırma grafiği ve yöntem en alttaki kapalı
+    "Nasıl hesaplandı?" bölümünde."""
     css = sayfa_css()
     lo, hi = T["odak"]
     alo, ahi = T["aktif"]
     dlo, dhi = T["dag"]
     a, b = R["beklenen"]
     x = R["odak"]
-    dot = "good" if x > b else ("warn" if x < a else "accent")
+    dot = "accent" if x > b else ("bos" if x < a else "")      # üstü vurgu, altı boş halka; yeşil/kırmızı yok
     if R["f"] < 0.05 and not aksam:
         dot = ""
     e = html.escape
@@ -724,37 +768,46 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
     blok_not = ("; PC başında olunmayan blok için ikisinden de o saatlerin geçmiş payı düşüldü" if T["misafir"] else "")
     ad = T.get("ad", "Model").lower()
     ham = T.get("ham") or {}
-    if not T.get("yeni") and ham.get("son7") is not None:     # eski biçim: "model 328 · son7 228" (ham, blok düşülmeden)
-        odak_alt = f"model {ham['birincil']:.0f} · son7 {ham['son7']:.0f}"
-        if T["misafir"]:
-            odak_alt += f"\nblok düşülünce {lo:.0f}–{hi:.0f}"
-    else:
-        odak_alt = f"{ad} {lo:.0f}–{hi:.0f}"
-        if ham.get("lightgbm") is not None and T.get("yeni"):
-            odak_alt += f"\nLightGBM {ham['lightgbm'] * ham.get('ko', 1):.0f}"
     gi = R.get("gun_ici") or []
+    gs = f"{gi[-1]['saat']:02d}:00 güncel" if gi else ""
+    # --- ana akış: kullanıcı dili
+    odak_alt = f"{ad} {lo:.0f}–{hi:.0f}"
     if gi and not aksam:
-        odak_alt += f"\n{gi[-1]['saat']:02d}:00 güncel {gi[-1]['tahmin']:.0f}"
+        odak_alt += f"\n{gs} {gi[-1]['tahmin']:.0f}"
     elif R["f"] >= 0.05 and not aksam:
         odak_alt += f"\nbu saatte {a:.0f}–{b:.0f}"
-    aktif_alt, dag_alt = f"{ad} {alo:.0f}–{ahi:.0f}", f"{ad} %{dlo * 100:.0f}–{dhi * 100:.0f}"
+    aktif_alt = f"{ad} {alo:.0f}–{ahi:.0f}"
     if gi and not aksam and gi[-1].get("aktif") is not None:
-        aktif_alt += f"\n{gi[-1]['saat']:02d}:00 güncel {gi[-1]['aktif']:.0f}"
-        if gi[-1].get("dagilma") is not None:
-            dag_alt += f"\n{gi[-1]['saat']:02d}:00 güncel %{gi[-1]['dagilma'] * 100:.0f}"
+        aktif_alt += f"\n{gs} {gi[-1]['aktif']:.0f}"
     kpis = [
         ("Odak", f"{x:.0f}<small>dk</small>", odak_alt),
         ("Net aktif", f"{R['aktif']:.0f}<small>dk</small>", aktif_alt),
-        ("Dağılma", f"%{R['dag_pay'] * 100:.0f}", dag_alt),
-        ("Şaşkınlık", _pct(my) if my is not None else "–",
-         "tahmin dağılımında\nyüzdelik" if my is not None else "gün başlayınca"),
         ("Geçmişe göre", _pct(gy) if gy is not None else "–",
-         (f"{len(past)} günün en iyisi\nbu saatte {best_now['odak']:.0f} dk" if best_now and gy is not None
-          else "gün başlayınca")),
+         (f"geçmiş günlerin bu saatinden iyi\n{len(past)} günün en iyisi bu saatte {best_now['odak']:.0f} dk"
+          if best_now and gy is not None else "gün başlayınca")),
     ]
-    k_html = "".join(f'<div class="kpi"><h3>{e(h)}</h3><div class="v">{v}</div><div class="f">'
-                     + "<br>".join(f'<span class="nw">{e(x_)}</span>' for x_ in f.split("\n")) + "</div></div>"
+    k_html = "".join(f'<div class="kpi"><h3>{e(h)}</h3><div class="v">{v}</div><div class="f">{_satirlar(f, e)}</div></div>'
                      for h, v, f in kpis)
+    uyari = ('<p class="lede">Bugünün tahmini eksik girdiyle yapıldı; ayrıntısı en altta.</p>' if T["uyarilar"] else "")
+    # --- "Nasıl hesaplandı?": geliştirici ayrıntısı
+    if not T.get("yeni") and ham.get("son7") is not None:     # eski biçim: "model 328 · son7 228" (ham, blok düşülmeden)
+        ham_odak = f"model {ham['birincil']:.0f} · son7 {ham['son7']:.0f}"
+        if T["misafir"]:
+            ham_odak += f" · blok düşülünce {lo:.0f}–{hi:.0f}"
+    else:
+        ham_odak = f"{ad} {lo:.0f}–{hi:.0f}"
+        if ham.get("lightgbm") is not None and T.get("yeni"):
+            ham_odak += f" · LightGBM {ham['lightgbm'] * ham.get('ko', 1):.0f}"
+    dag_alt = f"{ad} %{dlo * 100:.0f}–{dhi * 100:.0f}"
+    if gi and not aksam and gi[-1].get("dagilma") is not None:
+        dag_alt += f" · {gs} %{gi[-1]['dagilma'] * 100:.0f}"
+    ham_satir = [f"Odak tahmini: {ham_odak}" + (f" · {gs} {gi[-1]['tahmin']:.0f}" if gi and not aksam else ""),
+                 f"Dağılma (net aktif sürenin dağıtıcı uygulamalardaki payı): %{R['dag_pay'] * 100:.0f} · {dag_alt}",
+                 ("Şaşkınlık (gerçek değer, tahminin geçmiş hatalarıyla kurulan dağılımın hangi yüzdeliğinde): "
+                  + (_pct(my) if my is not None else "gün başlayınca"))]
+    if best:
+        ham_satir.append(f"Geçmiş {len(past)} günün en iyisi {best['odak']:.0f} dk ({_gun_ad(best['gun'])})"
+                         + ("; bugün onu geçtin." if x > best["odak"] else "."))
     k_w, k_d = svg_kiyas(T, R, aksam, 1000, 13, "genis"), svg_kiyas(T, R, aksam, 400, 12, "dar", kisa=True)
     ham_not = ""
     if T["misafir"] and ham.get("son7") is not None:
@@ -771,40 +824,22 @@ def sayfa(T: dict, F: list[float], R: dict, past: list[dict], gun: dt.date, simd
     leg = ('<li><i class="d f"></i>birincil</li><li><i class="d"></i>'
            + ("gölge" if T.get("yeni") else "son 7 gün") + '</li>'
            + ('<li><i class="d k"></i>gün içi güncel</li>' if gi else ""))
-    kiyas_html = (f'''<section class="panel"><h2>Tahminler <span class="meta">günlük odak, dk{" · sağda hata" if aksam else ""}</span></h2>
+    km = _kiyas_metni(T)
+    kiyas_html = (f'''<h3>Tahminler <span class="meta">günlük odak, dk{" · sağda hata" if aksam else ""}</span></h3>
+{f"<p>{e(km[0].upper() + km[1:])} dedi.</p>" if km else ""}
 <div class="chart">{k_w}{k_d}</div>
 <ul class="legend">{leg}<li><i></i>{"gerçek" if aksam else "şimdiye kadar"}</li></ul>
-<p class="lede">{e((gi_not + ham_not).strip())}</p>
-</section>''' if k_w else "")
-    best_line = (f"Geçmiş {len(past)} günün en iyisi {best['odak']:.0f} dk ({_gun_ad(best['gun'])}). "
-                 + ("Bugün onu geçtin." if best and x > best["odak"] else
-                    f"Geçmek için {best['odak'] - x:.0f} dk daha." if best else "")) if best else ""
-    return f"""<!doctype html>
-<html lang="tr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light"><meta name="robots" content="noindex">
-<meta http-equiv="refresh" content="300">
-<title>Bugün: model vs ben</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%232a6fdb'/%3E%3C/svg%3E">
-<style>{css}{EK_CSS}</style></head><body>
-<header class="top"><span class="brand">CFV · Bugün</span><span class="meta">{e(_tarih(gun))} · güncellendi {e(guncel)} ·
-<a href="boyle-devam-edersen.html">Böyle devam edersen →</a></span></header>
-<main><div class="page">
-<section class="head">
-<h1><span class="dot {dot}"></span>{e(cumle(T, R, aksam))}</h1>
-<p class="sub">{e(best_line)}</p>
-<p class="lede">Tahmin donduruldu: {e(T['uretim'][:16].replace('T', ' '))} · {e(veri)} · sayfa 5 dakikada bir yenilenir</p>
-{"".join(f'<p class="lede"><span class="dot warn"></span>Tahmin eksik girdiyle: {e(u)}</p>' for u in T["uyarilar"])}
-{f'<p class="lede">{e(T["dogruluk"])}</p>' if T.get("dogruluk") else ""}
-</section>
-<section class="kpis">{k_html}</section>
-<section class="panel"><h2>Birikimli odak <span class="meta">dakika, saat saat</span></h2>
-<div class="chart">{svg(T, F, R, past, 1000, 420, 13, "genis")}{svg(T, F, R, past, 400, 300, 12, "dar")}</div>
-<ul class="legend"><li><i></i>bugün</li><li><i class="b"></i>{e(ad)} aralığı{" (%50 / %80)" if T.get("yeni") else ""}</li><li><i class="p"></i>en iyi gün</li>
-<li><i class="g"></i>geçmiş günler</li>{misafir}</ul>
-</section>
+<p>{e((gi_not + ham_not).strip())}</p>''' if k_w else "")
+    uyari_ay = "".join(f"<li>Tahmin eksik girdiyle: {e(u)}</li>" for u in T["uyarilar"])
+    nasil = f'''<section class="panel nasil"><details><summary>Nasıl hesaplandı?</summary><div class="body">
+<h3>Bu sayfa</h3>
+<p>Tahmin donduruldu: {e(T['uretim'][:16].replace('T', ' '))} · {e(veri)} · sayfa 5 dakikada bir yenilenir.</p>
+{f'<ul class="satir">{uyari_ay}</ul>' if uyari_ay else ""}
+{f'<p>{e(T["dogruluk"])}</p>' if T.get("dogruluk") else ""}
+<h3>Ham sayılar</h3>
+<ul class="satir">{"".join(f"<li>{e(s_)}</li>" for s_ in ham_satir)}</ul>
 {kiyas_html}
-<section class="panel"><details><summary>Nasıl hesaplanıyor</summary><div class="body">
+<h3>Yöntem</h3>
 <p>{e(aralik_not)}{blok_not}. Saatlere dağılım geçmiş {e(T['yer'])} günlerinin saat profilinden.</p>
 <p>12:00 / 16:00 güncel tahmin: o saate kadar bilinen odak (25 dk'yı doldurmuş blokların o ana kadarki kısmı) + son 7 geçerli
 günün kalan saatlerindeki ortalama odak. Gece deneyinde (38 gün) günlük hatayı 12:00'de 23, 16:00'da 29 dk azalttı.
@@ -813,7 +848,30 @@ son 7 günü anlamlı geçti; öğrenilmiş düzeltme eklenmedi).</p>
 <p>Şaşkınlık: model aralığının ortasına modelin geçmiş hatalarını ({e(str(T.get('egitim_gun') or ''))} günlük eğitim, zaman sıralı CV)
 ekleyip bu saate ölçekledim; gerçek değer o dağılımın hangi yüzdeliğinde. Açık bant %10–90.</p>
 <p>Odak: en az 25 dk süren, dağıtıcı payı %10'un altındaki blok (cfv.worktrack_analiz). Net aktif: 1 saatten uzun tek pencere hariç.</p>
-</div></details></section>
+</div></details></section>'''
+    return f"""<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="300">
+<title>Bugün: tahmin ve gerçek</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%232a6fdb'/%3E%3C/svg%3E">
+<style>{css}{EK_CSS}</style></head><body>
+<header class="top"><span class="brand">CFV · Bugün</span><span class="meta">{e(_tarih(gun))} · güncellendi {e(guncel)} ·
+<a href="boyle-devam-edersen.html">Böyle devam edersen →</a></span></header>
+<main><div class="page">
+<section class="head">
+<h1><span class="dot {dot}"></span>{e(cumle(T, R, aksam))}</h1>
+<p class="lede">{e(veri[0].upper() + veri[1:])}</p>
+{uyari}
+</section>
+<section class="kpis">{k_html}</section>
+<section class="panel"><h2>Birikimli odak <span class="meta">dakika, saat saat</span></h2>
+<div class="chart">{svg(T, F, R, past, 1000, 420, 13, "genis")}{svg(T, F, R, past, 400, 300, 12, "dar")}</div>
+<ul class="legend"><li><i></i>bugün</li><li><i class="b"></i>{e(ad)} aralığı{" (%50 / %80)" if T.get("yeni") else ""}</li><li><i class="p"></i>en iyi gün</li>
+<li><i class="g"></i>geçmiş günler</li>{misafir}</ul>
+</section>
+{nasil}
 </div></main>
 <footer>cfv-site · gelecek paneli · yalnız sayılar</footer>
 </body></html>

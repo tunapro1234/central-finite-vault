@@ -1,0 +1,325 @@
+{
+ "sure": [
+  {
+   "girdi": [
+    0
+   ],
+   "cikti": "0 dk"
+  },
+  {
+   "girdi": [
+    54
+   ],
+   "cikti": "54 dk"
+  },
+  {
+   "girdi": [
+    54.4
+   ],
+   "cikti": "54 dk"
+  },
+  {
+   "girdi": [
+    60
+   ],
+   "cikti": "1 sa"
+  },
+  {
+   "girdi": [
+    72
+   ],
+   "cikti": "1 sa 12 dk"
+  },
+  {
+   "girdi": [
+    125
+   ],
+   "cikti": "2 sa 5 dk"
+  },
+  {
+   "girdi": [
+    null
+   ],
+   "cikti": "—"
+  },
+  {
+   "girdi": [
+    1439.6
+   ],
+   "cikti": "24 sa"
+  }
+ ],
+ "fark": [
+  {
+   "girdi": [
+    15
+   ],
+   "cikti": "+15 dk"
+  },
+  {
+   "girdi": [
+    -61
+   ],
+   "cikti": "−1 sa 1 dk"
+  },
+  {
+   "girdi": [
+    4.9
+   ],
+   "cikti": "aynı"
+  },
+  {
+   "girdi": [
+    -4
+   ],
+   "cikti": "aynı"
+  },
+  {
+   "girdi": [
+    0
+   ],
+   "cikti": "aynı"
+  },
+  {
+   "girdi": [
+    120
+   ],
+   "cikti": "+2 sa"
+  },
+  {
+   "girdi": [
+    null
+   ],
+   "cikti": "—"
+  }
+ ],
+ "tahmin": [
+  {
+   "girdi": [
+    247
+   ],
+   "cikti": "≈ 4 sa 5 dk"
+  },
+  {
+   "girdi": [
+    248
+   ],
+   "cikti": "≈ 4 sa 10 dk"
+  },
+  {
+   "girdi": [
+    290
+   ],
+   "cikti": "≈ 4 sa 50 dk"
+  },
+  {
+   "girdi": [
+    null
+   ],
+   "cikti": "—"
+  }
+ ],
+ "aralik": [
+  {
+   "girdi": [
+    140,
+    175
+   ],
+   "cikti": "2 sa 20 dk – 2 sa 55 dk"
+  },
+  {
+   "girdi": [
+    141,
+    142
+   ],
+   "cikti": "2 sa 20 dk"
+  },
+  {
+   "girdi": [
+    60,
+    300
+   ],
+   "cikti": "1 sa – 5 sa"
+  }
+ ],
+ "saat": [
+  {
+   "girdi": [
+    14.5
+   ],
+   "cikti": "14:30"
+  },
+  {
+   "girdi": [
+    0
+   ],
+   "cikti": "00:00"
+  },
+  {
+   "girdi": [
+    9.999
+   ],
+   "cikti": "10:00"
+  },
+  {
+   "girdi": [
+    24
+   ],
+   "cikti": "24:00"
+  },
+  {
+   "girdi": [
+    13.25
+   ],
+   "cikti": "13:15"
+  }
+ ],
+ "tarih": [
+  {
+   "girdi": [
+    "2026-12-05"
+   ],
+   "cikti": "Cmt 5 Ara"
+  },
+  {
+   "girdi": [
+    "2026-12-07"
+   ],
+   "cikti": "Pzt 7 Ara"
+  },
+  {
+   "girdi": [
+    "2027-02-14"
+   ],
+   "cikti": "Paz 14 Şub"
+  }
+ ],
+ "yuzde": [
+  {
+   "girdi": [
+    0.09
+   ],
+   "cikti": "%9"
+  },
+  {
+   "girdi": [
+    0.5
+   ],
+   "cikti": "%50"
+  },
+  {
+   "girdi": [
+    1
+   ],
+   "cikti": "%100"
+  }
+ ],
+ "sayi": [
+  {
+   "girdi": [
+    1851
+   ],
+   "cikti": "1.851"
+  },
+  {
+   "girdi": [
+    0
+   ],
+   "cikti": "0"
+  },
+  {
+   "girdi": [
+    1234567
+   ],
+   "cikti": "1.234.567"
+  },
+  {
+   "girdi": [
+    -42
+   ],
+   "cikti": "−42"
+  }
+ ],
+ "ek": [
+  {
+   "girdi": [
+    40
+   ],
+   "cikti": "40'a"
+  },
+  {
+   "girdi": [
+    50
+   ],
+   "cikti": "50'ye"
+  },
+  {
+   "girdi": [
+    3
+   ],
+   "cikti": "3'e"
+  },
+  {
+   "girdi": [
+    6
+   ],
+   "cikti": "6'ya"
+  },
+  {
+   "girdi": [
+    100
+   ],
+   "cikti": "100'e"
+  },
+  {
+   "girdi": [
+    1000
+   ],
+   "cikti": "1000'e"
+  },
+  {
+   "girdi": [
+    0
+   ],
+   "cikti": "0'a"
+  },
+  {
+   "girdi": [
+    85
+   ],
+   "cikti": "85'e"
+  },
+  {
+   "girdi": [
+    2
+   ],
+   "cikti": "2'ye"
+  }
+ ],
+ "kesinlik": [
+  {
+   "girdi": [
+    0.85
+   ],
+   "cikti": "büyük ihtimalle (100'de 85)"
+  },
+  {
+   "girdi": [
+    0.6
+   ],
+   "cikti": "muhtemelen (100'de 60)"
+  },
+  {
+   "girdi": [
+    0.45
+   ],
+   "cikti": "belki (100'de 45)"
+  },
+  {
+   "girdi": [
+    0.2
+   ],
+   "cikti": "pek olası değil (100'de 20)"
+  }
+ ]
+}

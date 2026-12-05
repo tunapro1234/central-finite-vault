@@ -19,6 +19,7 @@ from cfv_site.decisions import Decisions, default_path
 from cfv_site.server import App
 
 SIMDI = dt.datetime(2030, 3, 6, 15, 30)          # Çarşamba
+SIFIR_DK = __import__("re").compile(r"(?<![\d,.])0 dk").search   # "0 dk" (30 dk değil)
 SAGLIK_KELIME = ("kg", "kcal", "kalori", "Kilo", "Uyku", "uyku süresi")
 
 
@@ -133,7 +134,7 @@ def test_canli_sentetik_bicim():
 
 def test_canli_gece_baslik():
     d = ov.canli(SIMDI.replace(hour=3, minute=0), sentetik=True)
-    assert "henüz odak yok" in d["baslik"] and d["odak"] == 0
+    assert "henüz sayılan odak yok" in d["baslik"] and d["odak"] == 0 and not SIFIR_DK(d["baslik"])
 
 
 def test_gun_detay_sentetik_ve_gelecek():
@@ -194,3 +195,70 @@ def test_sentetik_hedefte_aralik_satiri():
     ctx = ozet.topla(SIMDI, sentetik=True)
     html = ozet.sayfa(ctx, ov.veri(ctx, ov.canli(SIMDI, True), ov.harita(True, SIMDI.date())))
     assert html.count('class="h-aralik"') == 2 and "büyük olasılıkla" in html   # geniş + dar SVG
+
+
+# ------------------------------------------------------------------ dil: tek kaynak, nötr sözcük, toplam tutarlı
+def test_baslik_hedef_toplam_tum_durumlar():
+    """Her durum (veri yok / sınırda / sınır aşıldı dahil) sayılır: cümledeki sayıların toplamı = hedef sayısı."""
+    import re
+    durumlar = ["hedefte", "sınırda", "ilerliyor", "geride", "geride", "sınır aşıldı", "veri yok", "veri yok", "ilerliyor"]
+    hd = [{"durum": d} for d in durumlar]
+    b = ozet.baslik_hedef(hd)
+    assert b.startswith(f"Bu hafta {len(hd)} hedefin ") and b.endswith("."), b
+    sayilar = [int(n) for n in re.findall(r"(\d+)'", b.split("hedefin", 1)[1])]
+    assert sum(sayilar) == len(hd), b
+    assert sum(n for _, n in ozet.hedef_sayimi(hd)) == len(hd)
+    assert "geride" not in b and "için veri yok" in b and "sınırı aştı" in b, b
+    assert ozet.baslik_hedef([{"durum": "veri yok"}] * 3) == "Bu hafta hedefler için veri yok."
+    assert ozet.baslik_hedef([]) == "Hedef dosyası yok."
+
+
+def test_gun_sayisi_ondaliksiz():
+    assert ozet.bicim("ders_ogrenme_45_gun", 0.0) == "0 gün/hf"
+    assert ozet.bicim("ders_ogrenme_45_gun", 2.6) == "3 gün/hf"
+
+
+def test_canli_baslik_ve_grafik_ayni_sayi():
+    """Başlıktaki fark = grafiğin fark etiketinin kaynağı (d["fark"]["dk"], tek yuvarlama). Sabah normalin altı
+    söylenmez, sayılan odak yokken "0 dk … altında" yazılmaz, "geride" hiç yok."""
+    for saat in range(0, 24):
+        for dk in (0, 20, 40):
+            d = ov.canli(SIMDI.replace(hour=saat, minute=dk), sentetik=True)
+            b, f = d["baslik"], d["fark"]
+            assert "geride" not in b and "gerisinde" not in b, b
+            if f:
+                assert isinstance(f["dk"], int) and ov.fark_metni(f) in b, (b, f)
+                assert f["ayni"] == (abs(f["dk"]) < ozet.AYNI_DK)
+                if f["dk"] < 0:
+                    assert d["t"] >= ozet.BASLANGIC_SAAT, b
+            if d["odak"] < 1:
+                assert f is None and not SIFIR_DK(b), b
+            if d["t"] < ozet.BASLANGIC_SAAT:
+                assert "altında" not in b, b
+
+
+def test_sayfada_geride_ve_saat_kisaltmasi_yok():
+    import re
+    for saat in (6, 9, 15, 22):
+        simdi = SIMDI.replace(hour=saat)
+        ctx = ozet.topla(simdi, sentetik=True)
+        v = ov.veri(ctx, ov.canli(simdi, True), ov.harita(True, simdi.date()))
+        html = ozet.sayfa(ctx, v)
+        assert "geride" not in html and "gerisinde" not in html, saat
+        assert not re.search(r">\d+s<", html), saat                       # eksen "6s" değil "6 sa"
+        assert not re.search(r"\d+[.,]\d+ gün/hf", html), saat           # gün sayısı ondalıksız
+        assert '<link rel="stylesheet" href="/static/tokens.css">' in html
+        assert html.index("/static/tokens.css") < html.index("/static/ozet.css")
+    svg = ozet.svg_bugun(ctx, ozet.normal_gun(ctx), 600, "genis")
+    assert re.search(r">\d+ sa<", svg) and not re.search(r">\d+s<", svg)
+
+
+def test_ozet_css_hex_yok_ve_js_sahte_animasyon_yok():
+    import re
+    st = Path(ozet.__file__).parent / "static"
+    css = (st / "ozet.css").read_text()
+    assert not re.findall(r"#[0-9a-fA-F]{3,6}\b", css)                # renkler tokens.css değişkenleri
+    js = (st / "ozet.js").read_text()
+    for k in ("IntersectionObserver", "sayarakYaz", "'bekle'", "'geride'", "gerisinde"):
+        assert k not in js, k
+    assert "prefers-reduced-motion" in js

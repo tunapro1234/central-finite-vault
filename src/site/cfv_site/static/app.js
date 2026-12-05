@@ -19,12 +19,13 @@ async function api(path, opt) {
 }
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+// Renkler tokens.css'ten: tek vurgu (kişi) + griler; şekil türü ayırır (gökkuşağı yok).
 const TYPES = {
-  person:   { label: 'Kişi',   color: '--person',   band: -1.0, r: [5, 18] },
-  chat:     { label: 'Grup',   color: '--chat',     band: -2.0, r: [6, 15] },
-  calendar: { label: 'Takvim', color: '--calendar', band: 1.0,  r: [4, 12] },
-  photos:   { label: 'Foto',   color: '--photos',   band: 1.9,  r: [5, 17] },
-  note:     { label: 'Not',    color: '--note',     band: 2.7,  r: [3, 7] },
+  person:   { label: 'Kişi',   color: '--accent',        band: -1.0, r: [5, 18] },
+  chat:     { label: 'Grup',   color: '--text-2',        band: -2.0, r: [6, 15] },
+  calendar: { label: 'Takvim', color: '--kat-operasyon', band: 1.0,  r: [4, 12] },
+  photos:   { label: 'Foto',   color: '--muted',         band: 1.9,  r: [5, 17] },
+  note:     { label: 'Not',    color: '--muted',         band: 2.7,  r: [3, 7] },
 };
 const SRC = { contacts: 'Rehber', whatsapp: 'WhatsApp', 'iphone-photos': 'Fotoğraflar', email: 'E-posta' };
 const KIND_TOT = { whatsapp: 'mesaj', photo: 'foto', video: 'video', calendar: 'etkinlik', note: 'not', email: 'e-posta' };
@@ -70,7 +71,7 @@ const sim = d3.forceSimulation([])
 
 // ------------------------------------------------------------------ görünüm
 function setView(t0, t1, keepNodes = true) {
-  const first = toT(S.meta.first) - 60 * DAY, last = toT(S.meta.last) + 60 * DAY;
+  const first = toT(S.meta.first) - 60 * DAY, last = Math.max(toT(S.meta.last), Date.now()) + 60 * DAY;
   let span = Math.min(Math.max(t1 - t0, 4 * DAY), (last - first) * 1.15);
   let c = (t0 + t1) / 2;
   c = Math.min(Math.max(c, first + span * 0.2), last - span * 0.2);
@@ -82,7 +83,7 @@ function setView(t0, t1, keepNodes = true) {
     }
   }
   S.t0 = n0; S.t1 = n1;
-  try { history.replaceState(null, '', `#${toD(n0)}..${toD(n1)}`); } catch (e) { /* yok say */ }
+  try { history.replaceState(null, '', '#' + `${toD(n0)}..${toD(n1)}`); } catch (e) { /* yok say */ }
   $('#span').textContent = `${fmtD(toD(n0))} – ${fmtD(toD(n1))}`;
   scheduleFetch();
   draw();
@@ -101,6 +102,8 @@ async function fetchWindow() {
   if (seq !== S.seq) return;  // daha yeni istek var
   S.density = dens;
   mergeData(w);
+  $('#yuk').hidden = true;
+  $('#bos').hidden = S.nodes.size > 0 || dens.buckets.some(b => b.whatsapp || b.photo);
 }
 
 function jitter(id) {  // kimlikten kararlı 0..1: aynı düğüm her yüklemede aynı yükseklikte
@@ -195,6 +198,7 @@ function thumb(mid) {
 
 function paint() {
   const { W, H } = S, ay = axisY(), C = S.colors;
+  if (!S.meta || !W || !H) return;  // ölçü/veri yokken çizme (soğuk açılışta dev bulanık etiket olmasın)
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
 
@@ -208,15 +212,15 @@ function paint() {
     for (const b of bs) {
       const x = xOf(Date.parse(b.d + 'T00:00:00Z'));
       if (x + bw < 0 || x > W) continue;
-      if (b.whatsapp) { ctx.fillStyle = C.chatA; const h = Math.sqrt(b.whatsapp / mw) * 34; ctx.fillRect(x, ay - 2 - h, bw, h); }
-      if (b.photo) { ctx.fillStyle = C.photosA; const h = Math.sqrt(b.photo / mp) * 34; ctx.fillRect(x, ay + 2, bw, h); }
+      if (b.whatsapp) { ctx.fillStyle = C.msgA; const h = Math.sqrt(b.whatsapp / mw) * 34; ctx.fillRect(x, ay - 2 - h, bw, h); }
+      if (b.photo) { ctx.fillStyle = C.photoA; const h = Math.sqrt(b.photo / mp) * 34; ctx.fillRect(x, ay + 2, bw, h); }
     }
   }
 
   // eksen + işaretler
   ctx.strokeStyle = C.line2; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(0, ay); ctx.lineTo(W, ay); ctx.stroke();
-  ctx.font = '11.5px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.font = `12px ${C.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (const tk of ticks()) {
     const x = xOf(tk.t);
     if (x < -40 || x > W + 40) continue;
@@ -224,6 +228,15 @@ function paint() {
     ctx.beginPath(); ctx.moveTo(x + .5, ay - (tk.major ? 7 : 4)); ctx.lineTo(x + .5, ay + (tk.major ? 7 : 4)); ctx.stroke();
     ctx.fillStyle = tk.major ? C.text : C.muted;
     ctx.fillText(tk.label, x, ay + 40);
+  }
+
+  // şimdi: ince vurgu çizgisi
+  const xn = xOf(Date.now());
+  if (xn >= 0 && xn <= W) {
+    ctx.strokeStyle = C.accentA; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(Math.round(xn) + .5, 0); ctx.lineTo(Math.round(xn) + .5, H); ctx.stroke();
+    ctx.fillStyle = C.accent; ctx.textAlign = 'left'; ctx.font = `500 12px ${C.font}`;
+    ctx.fillText('şimdi', xn + 5, ay + 12);
   }
 
   const focus = S.hover || S.selected;
@@ -288,7 +301,7 @@ function paint() {
   const cand = [...S.nodes.values()].map(d => [prio(d), d]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]);
   const boxes = [];
   for (const [, d] of cand) {
-    ctx.font = (d.type === 'person' ? '600 ' : '') + '12px system-ui, sans-serif';
+    ctx.font = `${d.type === 'person' ? 600 : 400} 12px ${C.font}`;
     const label = d.label.length > 28 ? d.label.slice(0, 27) + '…' : d.label;
     const y = d.y + d.r * (d.type === 'note' ? 1.3 : d.type === 'calendar' ? 0.8 : 1) + 4;
     const w = ctx.measureText(label).width + 6, box = [d.x - w / 2, y, d.x + w / 2, y + 14];
@@ -316,15 +329,23 @@ function resize() {
   draw();
 }
 
-function loadColors() {
+function loadColors() {  // canvas renkleri tokens.css değişkenlerinden okunur
   const C = S.colors;
-  for (const k of ['bg', 'line', 'line2', 'text', 'muted', 'person', 'calendar', 'photos', 'note', 'chat']) C[k] = css('--' + k);
-  for (const k of ['person', 'calendar', 'photos', 'note', 'chat']) C[k + 'A'] = hexA(C[k], k === 'chat' || k === 'photos' ? 0.32 : 0.55);
-  C.link = hexA(C.muted, 0.22); C.linkOn = hexA(C.text, 0.75);
+  for (const k of ['bg', 'line', 'text', 'muted']) C[k] = css('--' + k);
+  C.line2 = css('--line-2'); C.accent = css('--accent'); C.accentA = alpha(C.accent, 0.45);
+  C.font = css('--font') || 'system-ui, sans-serif';
+  for (const [k, t] of Object.entries(TYPES)) { C[k] = css(t.color); C[k + 'A'] = alpha(C[k], 0.5); }
+  C.msgA = alpha(C.accent, 0.28);    // mesaj yoğunluğu (çizginin üstü)
+  C.photoA = alpha(C.muted, 0.28);   // foto yoğunluğu (çizginin altı)
+  C.link = alpha(C.muted, 0.2); C.linkOn = alpha(C.text, 0.6);
 }
-function hexA(hex, a) {
-  const n = parseInt(hex.replace('#', ''), 16);
-  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+const probe = document.createElement('canvas').getContext('2d');
+function alpha(color, a) {  // herhangi bir CSS rengini saydamlıklı rgba'ya çevir (tarayıcı ayrıştırır)
+  probe.fillStyle = 'black'; probe.fillStyle = color;
+  const s = probe.fillStyle;
+  if (s[0] === '#') { const n = parseInt(s.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+  const m = s.match(/[\d.]+/g) || [0, 0, 0];
+  return `rgba(${m[0]},${m[1]},${m[2]},${a * (m[3] ?? 1)})`;
 }
 
 // ------------------------------------------------------------------ etkileşim
@@ -561,16 +582,17 @@ function drawSpark(c, weeks) {
   c.width = r.width * dpr; c.height = r.height * dpr;
   const g = c.getContext('2d'); g.scale(dpr, dpr);
   if (!weeks.length) return;
-  const t0 = Math.min(toT(S.meta.first), toT(weeks[0].d)), t1 = toT(S.meta.last);
+  const t0 = Math.min(toT(S.meta.first), toT(weeks[0].d));
+  const t1 = Math.max(toT(weeks[weeks.length - 1].d) + 7 * DAY, Date.now());
   const X = t => (t - t0) / (t1 - t0) * r.width, mid = r.height * 0.55;
   let mw = 1, mp = 1;
   for (const w of weeks) { mw = Math.max(mw, w.whatsapp || 0); mp = Math.max(mp, w.photo || 0); }
-  g.fillStyle = hexA(S.colors.muted, 0.12);
+  g.fillStyle = alpha(S.colors.muted, 0.12);
   g.fillRect(X(S.t0), 0, Math.max(2, X(S.t1) - X(S.t0)), r.height);
   const bw = Math.max(1, X(t0 + 7 * DAY) - X(t0));
   for (const w of weeks) {
     const x = X(toT(w.d));
-    if (w.whatsapp) { g.fillStyle = S.colors.chat; const h = (w.whatsapp / mw) * (mid - 4); g.fillRect(x, mid - 1 - h, bw, h); }
+    if (w.whatsapp) { g.fillStyle = S.colors.accent; const h = (w.whatsapp / mw) * (mid - 4); g.fillRect(x, mid - 1 - h, bw, h); }
     if (w.photo) { g.fillStyle = S.colors.photos; const h = (w.photo / mp) * (r.height - mid - 4); g.fillRect(x, mid + 1, bw, h); }
   }
   g.fillStyle = S.colors.line2; g.fillRect(0, mid - .5, r.width, 1);
@@ -725,6 +747,7 @@ qi.addEventListener('input', debounce(async () => {
   }
   sr.innerHTML = srItems.map((it, i) => `<button data-i="${i}" class="${i ? '' : 'on'}"><span>${esc(it.label)}</span><small>${esc(it.sub || '')}</small></button>`).join('');
   sr.hidden = !srItems.length;
+  if (!sr.hidden) placeSr();
 }, 140));
 qi.addEventListener('keydown', e => {
   if (e.key === 'Enter' && srItems[0]) { srItems[0].go(); sr.hidden = true; qi.blur(); }
@@ -734,12 +757,19 @@ sr.addEventListener('click', e => {
   const b = e.target.closest('[data-i]');
   if (b) { srItems[+b.dataset.i].go(); sr.hidden = true; }
 });
-document.addEventListener('click', e => { if (!e.target.closest('.search')) sr.hidden = true; });
+document.addEventListener('click', e => { if (!e.target.closest('.search, .sr')) sr.hidden = true; });
+function placeSr() {
+  const r = qi.getBoundingClientRect(), w = Math.min(Math.max(r.width, 280), innerWidth - 16);
+  sr.style.top = (r.bottom + 4) + 'px';
+  sr.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  sr.style.width = w + 'px';
+}
+$('.top').addEventListener('scroll', () => { if (!sr.hidden) placeSr(); }, { passive: true });
 
 async function refreshMeta() {
   S.meta = await api('/api/meta');
   const badge = $('#badge');
-  badge.textContent = S.meta.pending_matches;
+  badge.textContent = S.meta.pending_matches ? S.meta.pending_matches.toLocaleString('tr-TR') : '';
   badge.hidden = !S.meta.pending_matches;
   $('#synth').hidden = !S.meta.synthetic;
 }
@@ -748,11 +778,13 @@ async function refreshMeta() {
 (async function init() {
   loadColors();
   buildFilters();
-  await refreshMeta();
-  if (!S.meta.first) { $('#span').textContent = 'Veri yok.'; return; }
+  document.fonts?.ready.then(draw);  // Hanken yüklenince canvas yazıları yeniden çizilsin
+  try { await refreshMeta(); }
+  catch (e) { $('#yuk').textContent = 'Yüklenemedi. Sayfayı yenileyin.'; return; }
+  if (!S.meta.first) { $('#yuk').textContent = 'Henüz veri yok.'; return; }
   resize();
   window.addEventListener('resize', resize);
   const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
   if (h) setView(toT(h[1]), toT(h[2]), false);
-  else { const t1 = toT(S.meta.last) + 7 * DAY; setView(t1 - 365 * DAY, t1, false); }
+  else { const now = Date.now(); setView(now - 7 * DAY, now + DAY, false); }  // şimdi−7g … şimdi+1g (meta.last kullanılmaz)
 })();

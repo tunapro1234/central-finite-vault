@@ -1,0 +1,38 @@
+/* CFV görsel sistemi — renk YALNIZ burada (PLAN.md §5). Başka dosyada hex renk yok (testle denetlenir). */
+@font-face{font-family:"Hanken Grotesk";font-style:normal;font-weight:100 900;font-display:swap;
+  src:url(/static/font/hanken-grotesk-latin.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Hanken Grotesk";font-style:normal;font-weight:100 900;font-display:swap;
+  src:url(/static/font/hanken-grotesk-latin-ext.woff2) format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+:root{
+  --bg:#fff; --bg-2:#f6f6f4; --bg-3:#ededea; --line:#ececea; --line-2:#d9d9d4;
+  --text:#141413; --text-2:#474742; --muted:#73736c;
+  --accent:#2a6fdb; --accent-ink:#1d58b8;          /* TEK vurgu: sen · odak · şimdi · tıklanır */
+  --accent-band:rgb(42 111 219/.13); --accent-soft:rgb(42 111 219/.08); --normal-band:rgb(115 115 108/.12);
+  --daginik:#d6d6d2;
+  --warn:#b26b00;   /* yalnız eylem gerektiren sınır */
+  --bad:#b42323;    /* yalnız "kaynak durdu" */
+  --kat-ders:#0f8a6c; --kat-ogrenme:#6fb7a5; --kat-uretim:#6d5bd0; --kat-operasyon:#5f6b7a; --kat-diger:#c9c9c3;
+  --saglik:#c4567f; /* yalnız /saglik */
+  --golge:0 1px 1px rgb(60 56 50/.06),0 -8px 24px rgb(60 56 50/.10),0 -24px 64px rgb(60 56 50/.10);
+  /* yazı */
+  --font:"Hanken Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --t-hero:56px; --t-h1:28px; --t-h2:20px; --t-body:16px; --t-label:14px; --t-small:13px; --t-micro:12px;
+  /* boşluk */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:64px; --s9:96px;
+  --ust:56px; --alt:56px; --sutun:880px; --genis:1100px; --kenar:24px; --r:14px;
+  /* hareket */
+  --d-press:120ms; --d-ui:180ms; --d-kart:220ms; --d-sayi:300ms; --d-panel:320ms; --d-veri:400ms; --d-gecis:550ms;
+  --d-dolma:600ms; --d-cizim:800ms;
+  --e-out:cubic-bezier(.23,1,.32,1); --e-inout:cubic-bezier(.77,0,.175,1);
+  --e-sheet:cubic-bezier(.32,.72,0,1); --e-std:cubic-bezier(.2,0,0,1);
+}
+@media (max-width:599px){
+  :root{--t-hero:44px; --t-h1:24px; --t-h2:18px; --kenar:20px}
+}
+@view-transition{navigation:auto}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after,::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){
+    animation-duration:0s!important;transition-duration:0s!important}
+}

@@ -1,6 +1,9 @@
 /* Özet (/) — canlı ve etkileşimli katman. Kütüphane yok; veri sayfaya gömülü JSON (#ozet-veri), canlı yenileme
    /api/ozet/bugun, gün şeridi /api/ozet/gun?g=…  Stil yalnız sınıflarla (CSP style-src 'self'); konum/boyut SVG
-   öznitelikleri ya da CSSOM (el.style.x) ile. prefers-reduced-motion: tüm geçişler anında. */
+   öznitelikleri ya da CSSOM (el.style.x) ile.
+   Hareket (PLAN ilke 6): içerik ilk anda son hâliyle çizilir; sayaç gibi sayma, "görününce belir" yok. Tek hareket:
+   dakikalık /api/ozet/bugun yanıtında veri gerçekten değişince gerçekleşen çizgi eski uçtan yeni uca uzar — her ara
+   kare o saatin gerçek değeridir. prefers-reduced-motion: hiç hareket yok. */
 (() => {
   'use strict';
   const kaynak = document.getElementById('ozet-veri');
@@ -30,7 +33,6 @@
     return e;
   }
   const ease = t => 1 - Math.pow(1 - t, 3);
-  const easeIO = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   const lerp = (a, b, k) => a + (b - a) * k;
   function tween(sure, fn, bitti, gecikme, e) {
     if (az() || sure <= 0) { fn(1); if (bitti) bitti(); return () => {}; }
@@ -63,53 +65,7 @@
   const genislik = el => Math.max(280, Math.round(el.getBoundingClientRect().width));
   const dar = W => W < 560;
 
-  // ------------------------------------------------------------------ sayarak gelen sayılar
-  const SAYI_RE = /(\d+) sa (\d+) dk|(\d+) sa\b|(\d+) dk|%(\d+(?:,\d+)?)|(\d+,\d+)|(\d+)/g;
-  function parcala(metin) {
-    const out = [];
-    let son = 0, m;
-    SAYI_RE.lastIndex = 0;
-    while ((m = SAYI_RE.exec(metin))) {
-      if (m.index > son) out.push(metin.slice(son, m.index));
-      let tur, v, ond = 0;
-      if (m[1] !== undefined) { tur = 'sadk'; v = +m[1] * 60 + +m[2]; }
-      else if (m[3] !== undefined) { tur = 'sadk'; v = +m[3] * 60; }
-      else if (m[4] !== undefined) { tur = 'sadk'; v = +m[4]; }
-      else if (m[5] !== undefined) { tur = 'yuzde'; ond = (m[5].split(',')[1] || '').length; v = parseFloat(m[5].replace(',', '.')); }
-      else if (m[6] !== undefined) { tur = 'ondalik'; ond = m[6].split(',')[1].length; v = parseFloat(m[6].replace(',', '.')); }
-      else { tur = 'tam'; v = +m[7]; }
-      out.push({ tur, v, ond, ham: m[0] });
-      son = SAYI_RE.lastIndex;
-    }
-    if (son < metin.length) out.push(metin.slice(son));
-    return out;
-  }
-  function bicimle(p, v) {
-    if (p.tur === 'sadk') return sadk(v);
-    const sayi = p.ond ? v.toFixed(p.ond).replace('.', ',') : String(Math.round(v));
-    return p.tur === 'yuzde' ? '%' + sayi : sayi;
-  }
-  /* el içeriğini metinle değiştirir; sayılar önceki değerden (yoksa 0'dan) sayarak gelir. */
-  function sayarakYaz(el, metin, sure = 1000) {
-    const yeni = parcala(metin);
-    const eski = el._parca || [];
-    const ayni = eski.length === yeni.length && eski.every((p, i) => typeof p === typeof yeni[i]);
-    el.textContent = '';
-    const dugum = yeni.map(p => {
-      if (typeof p === 'string') { el.appendChild(document.createTextNode(p)); return null; }
-      const ilk = p.tur === 'sadk' ? sadk(0) : bicimle(p, 0);
-      if (el.namespaceURI === NS) { const t = s('tspan', { class: 'sayi' }, el); t.textContent = ilk; return t; }
-      return h('span', 'sayi', el, ilk);
-    });
-    el._parca = yeni;
-    tween(sure, k => {
-      yeni.forEach((p, i) => {
-        if (typeof p === 'string') return;
-        const bas = ayni && typeof eski[i] === 'object' ? eski[i].v : 0;
-        dugum[i].textContent = k >= 1 ? p.ham : bicimle(p, lerp(bas, p.v, k));
-      });
-    });
-  }
+  const SA = v => v / 60 + ' sa';                            // eksen birimi: "6 sa" ("6s" saniye gibi okunuyordu)
 
   // ------------------------------------------------------------------ ipucu (üstüne gel / dokun)
   const ip = document.querySelector('.ipucu');
@@ -149,14 +105,6 @@
   });
   window.addEventListener('scroll', () => { if (ipSahip) ipGizle(); }, { passive: true });
 
-  // ------------------------------------------------------------------ ekrana girince başlat
-  const gozcu = 'IntersectionObserver' in window ? new IntersectionObserver(girisler => {
-    girisler.forEach(g => {
-      if (g.isIntersecting && g.target._giris) { const f = g.target._giris; g.target._giris = null; f(); gozcu.unobserve(g.target); }
-    });
-  }, { threshold: 0.25 }) : null;
-  function girince(el, fn) { if (!gozcu) { fn(); return; } el._giris = fn; gozcu.observe(el); }
-
   // ------------------------------------------------------------------ ortak veri
   const GUNLER = V.gunler.slice();                           // eski → yeni, bugün hariç
   const GUN_MAP = new Map(GUNLER.map(g => [g.g, g]));
@@ -181,10 +129,12 @@
 
   // ================================================================== 1. BUGÜN (canlı)
   const bBugun = document.getElementById('b-bugun');
-  const bugun = { C: V.canli, kutu: bBugun && bBugun.querySelector('.kutu'), cizildi: false, gercekPt: null };
+  const bugun = { C: V.canli, kutu: bBugun && bBugun.querySelector('.kutu'), cizildi: false };
 
-  function gercekNoktalar(C, x0) {
-    const tg = C.son !== null && C.son !== undefined ? Math.min(C.t, C.son) : C.t;
+  /* gerçekleşen eğrinin noktaları, verinin geldiği ana (tg) kadar; kes verilirse o ana kadar (yalnız gerçek değerler) */
+  function gercekNoktalar(C, x0, kes) {
+    let tg = C.son !== null && C.son !== undefined ? Math.min(C.t, C.son) : C.t;
+    if (kes !== undefined) tg = Math.min(tg, kes);
     const pts = [];
     const g = C.gercek;
     for (let i = 0; i < g.length; i++) {
@@ -193,39 +143,32 @@
       if (t >= x0) pts.push([t, g[i]]);
     }
     const k = Math.floor(tg * 4);
-    if (g[k] !== null && g[k] !== undefined && tg > x0) {
+    if (g[k] !== null && g[k] !== undefined && tg > x0 && tg > k / 4) {
       const s1 = g[Math.min(k + 1, g.length - 1)];
       const v = s1 === null || s1 === undefined ? g[k] : lerp(g[k], s1, tg * 4 - k);
       pts.push([tg, v]);
     }
     return pts;
   }
-  function yeniOrnek(pts, M) {
-    if (!pts.length) return [];
-    const out = [];
-    const a = pts[0][0], b = pts[pts.length - 1][0];
-    let j = 0;
-    for (let i = 0; i < M; i++) {
-      const t = M === 1 ? b : a + (b - a) * i / (M - 1);
-      while (j < pts.length - 2 && pts[j + 1][0] < t) j++;
-      const p = pts[j], q = pts[Math.min(j + 1, pts.length - 1)];
-      const k = q[0] === p[0] ? 0 : (t - p[0]) / (q[0] - p[0]);
-      out.push([t, lerp(p[1], q[1], Math.max(0, Math.min(1, k)))]);
-    }
-    return out;
-  }
+  const veriAni = C => (C.son !== null && C.son !== undefined ? Math.min(C.t, C.son) : C.t);
   const egriDegeri = (dizi, t) => {
     if (!dizi) return null;
     const u = Math.max(0, Math.min(24, t)) * 4, k = Math.min(Math.floor(u), dizi.length - 2);
     if (dizi[k] === null || dizi[k + 1] === null) return dizi[k];
     return lerp(dizi[k], dizi[k + 1], u - k);
   };
+  /* başlıkla aynı sayı: sunucudaki C.fark (tek kaynak, tek yuvarlama); "geride" denmez */
+  function farkMetni(f) {
+    if (f.ayni) return f.ref === 'tahmin' ? 'tahminle aynı' : 'normalle aynı';
+    return `${sadk(Math.abs(f.dk))} ${f.dk > 0 ? 'üstünde' : 'altında'}`;
+  }
 
-  function bugunCiz(animasyon) {
+  /* onceki: bir önceki yanıt (veri değiştiyse) → gerçekleşen çizgi eski uçtan yeni uca uzar; yoksa anında son hâl */
+  function bugunCiz(onceki) {
     const C = bugun.C, kutu = bugun.kutu;
     if (!kutu || !C) return;
     const W = genislik(kutu), D = dar(W);
-    const H = D ? 230 : 280, SOL = 34, SAG = D ? 12 : 104, UST = 26, ALT = 26;
+    const H = D ? 230 : 280, SOL = 42, SAG = D ? 12 : 104, UST = 26, ALT = 26;
     let x0 = 6;
     if ((C.gercek[24] || 0) > 0) x0 = 0;
     const ta = C.tahmin;
@@ -242,24 +185,19 @@
     const adimY = ymax <= 240 ? 60 : 120;
     for (let v = 0; v <= ymax; v += adimY) {
       s('line', { class: 'izgara', x1: SOL, x2: W - SAG, y1: Y(v), y2: Y(v) }, svg);
-      s('text', { class: 'eksen', x: SOL - 6, y: Y(v) + 4, 'text-anchor': 'end' }, svg).textContent = v / 60 + 's';
+      s('text', { class: 'eksen', x: SOL - 6, y: Y(v) + 4, 'text-anchor': 'end' }, svg).textContent = SA(v);
     }
     for (let t = Math.ceil(x0 / 3) * 3; t <= 24; t += D ? 6 : 3) {
       s('text', { class: 'eksen', x: X(t), y: H - 6, 'text-anchor': 'middle' }, svg).textContent = t === 24 ? '24' : String(t).padStart(2, '0');
     }
-    const klipId = 'klip-bugun';
-    const klip = s('clipPath', { id: klipId }, s('defs', null, svg));
-    const klipR = s('rect', { x: 0, y: 0, width: W, height: H }, klip);
-    const katman = s('g', { 'clip-path': `url(#${klipId})` }, svg);
-    let bant = null, tYol = null, nYol = null;
     if (ta) {
       const lo = diziPts(ta.lo), hi = diziPts(ta.hi);
-      bant = s('path', { class: 'bant', d: yol(hi) + 'L' + lo.reverse().map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('L') + 'Z' }, katman);
+      s('path', { class: 'bant', d: yol(hi) + 'L' + lo.reverse().map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('L') + 'Z' }, svg);
     }
-    if (C.normal) nYol = s('path', { class: 'egri-normal', d: yol(diziPts(C.normal)) }, katman);
-    if (ta) tYol = s('path', { class: 'egri-tahmin', d: yol(diziPts(ta.egri)) }, katman);
-    const alan = s('path', { class: 'alan-gercek' }, katman);
-    const gYol = s('path', { class: 'egri-gercek' }, katman);
+    if (C.normal) s('path', { class: 'egri-normal', d: yol(diziPts(C.normal)) }, svg);
+    if (ta) s('path', { class: 'egri-tahmin', d: yol(diziPts(ta.egri)) }, svg);
+    const alan = s('path', { class: 'alan-gercek' }, svg);
+    const gYol = s('path', { class: 'egri-gercek' }, svg);
     // uç etiketleri
     const uclar = [];
     if (!D && ta) uclar.push([ta.egri[96], `tahmin ${sadk(ta.nokta)}`, 'uc-tahmin']);
@@ -275,13 +213,22 @@
       s('text', { class: 'uc ' + cls, x: W - SAG + 8, y }, svg).textContent = metin;
     });
     if (guncel) s('circle', { class: 'nokta-guncel', cx: X(24), cy: Y(guncel.tahmin), r: 4 }, svg);
-    // şu an çizgisi + yarış
-    const simdi = s('g', { class: 'simdi-g' }, svg);
+    // şu an çizgisi (her dakika anında atlar)
+    const simdi = s('g', { class: 'simdi-g', transform: `translate(${X(Math.max(x0, C.t)).toFixed(1)},0)` }, svg);
     s('line', { class: 'simdi', x1: 0, x2: 0, y1: UST - 8, y2: H - ALT }, simdi);
-    const simdiYazi = s('text', { class: 'simdi-yazi', x: 0, y: UST - 12, 'text-anchor': 'middle' }, simdi);
-    const fark = s('line', { class: 'fark' }, svg);
-    const farkYazi = s('text', { class: 'fark-yazi' }, svg);
-    const tNokta = ta ? s('circle', { class: 'nokta-tahmin', r: 4.5 }, svg) : null;
+    s('text', { class: 'simdi-yazi', x: 0, y: UST - 12, 'text-anchor': 'middle' }, simdi).textContent = 'şu an ' + saatYaz(C.t);
+    // fark: başlıktaki sayının aynısı (C.fark), verinin geldiği anda referans eğriyle gerçek arasında
+    const f = C.fark;
+    const refDizi = f ? (f.ref === 'tahmin' ? (ta && ta.egri) : C.normal) : null;
+    const farkG = s('g', { class: 'fark-g' }, svg);
+    if (f && refDizi && f.t > x0) {
+      const gv = egriDegeri(C.gercek, f.t), rv = egriDegeri(refDizi, f.t);
+      s('line', { class: 'fark', x1: X(f.t), x2: X(f.t), y1: Y(gv), y2: Y(rv) }, farkG);
+      s('circle', { class: 'nokta-tahmin', r: 4.5, cx: X(f.t), cy: Y(rv) }, farkG);
+      const sagda = !D || X(f.t) + 110 < W - SAG;
+      s('text', { class: 'fark-yazi ' + (f.ayni ? '' : f.dk > 0 ? 'ust' : 'alt'), x: X(f.t) + (sagda ? 10 : -10),
+        y: (Y(gv) + Y(rv)) / 2 + 4, 'text-anchor': sagda ? 'start' : 'end' }, farkG).textContent = farkMetni(f);
+    }
     const gNokta = s('circle', { class: 'nokta-gercek', r: 5.5 }, svg);
     // hover katmanı
     const hedef = s('rect', { class: 'vurus', x: SOL, y: UST, width: W - SOL - SAG, height: H - UST - ALT }, svg);
@@ -292,70 +239,33 @@
       const px = (ev.clientX - r.left) * W / r.width;
       const t = Math.max(x0, Math.min(24, x0 + (px - SOL) / (W - SOL - SAG) * (24 - x0)));
       imlec.setAttribute('x1', X(t)); imlec.setAttribute('x2', X(t)); imlec.style.opacity = 1;
-      const tg = Math.min(bugun.C.t, bugun.C.son ?? bugun.C.t);
       const sat = [saatYaz(t)];
-      if (t <= tg + 1e-6) sat.push([`sen ${sadk(egriDegeri(bugun.C.gercek, t) || 0)}`, 'ip-gercek']);
+      if (t <= veriAni(bugun.C) + 1e-6) sat.push([`sen ${sadk(egriDegeri(bugun.C.gercek, t) || 0)}`, 'ip-gercek']);
       if (bugun.C.tahmin) sat.push([`tahmin ${sadk(egriDegeri(bugun.C.tahmin.egri, t))}`, 'ip-tahmin']);
       if (bugun.C.normal) sat.push([`normal gün ${sadk(egriDegeri(bugun.C.normal, t))}`, 'ip-normal']);
       return sat;
     });
     hedef.addEventListener('pointerleave', () => { imlec.style.opacity = 0; });
 
-    const M = 160;
-    function gercekKoy(pts, tSimdi) {
+    function gercekKoy(pts) {
       gYol.setAttribute('d', yol(pts));
       alan.setAttribute('d', pts.length > 1 ? yol(pts) + `L${X(pts[pts.length - 1][0]).toFixed(1)},${Y(0)}L${X(pts[0][0]).toFixed(1)},${Y(0)}Z` : '');
-      const xs = X(Math.max(x0, tSimdi));
-      simdi.setAttribute('transform', `translate(${xs.toFixed(1)},0)`);
-      simdiYazi.textContent = 'şu an ' + saatYaz(tSimdi);
       const son = pts[pts.length - 1];
       if (son) { gNokta.setAttribute('cx', X(son[0])); gNokta.setAttribute('cy', Y(son[1])); gNokta.style.opacity = 1; }
       else gNokta.style.opacity = 0;
-      const yaris = pts.length > 1 ? 1 : 0;
-      [fark, farkYazi, tNokta].forEach(e => { if (e) e.style.opacity = yaris; });
-      if (tNokta && son) {
-        const tv = egriDegeri(bugun.C.tahmin.egri, son[0]);
-        tNokta.setAttribute('cx', X(son[0])); tNokta.setAttribute('cy', Y(tv));
-        const f = son[1] - tv;
-        farkYazi.style.opacity = Math.max(son[1], tv) < 10 ? 0 : yaris;
-        fark.setAttribute('x1', X(son[0])); fark.setAttribute('x2', X(son[0]));
-        fark.setAttribute('y1', Y(son[1])); fark.setAttribute('y2', Y(tv));
-        const sagda = X(son[0]) + 90 < W - SAG || D === false;
-        farkYazi.setAttribute('x', X(son[0]) + (sagda ? 10 : -10));
-        farkYazi.setAttribute('text-anchor', sagda ? 'start' : 'end');
-        farkYazi.setAttribute('y', (Y(son[1]) + Y(tv)) / 2 + 4);
-        farkYazi.textContent = Math.abs(f) < 5 ? 'başa baş' : `${f > 0 ? '+' : '−'}${sadk(Math.abs(f))} ${f > 0 ? 'önde' : 'geride'}`;
-        farkYazi.setAttribute('class', 'fark-yazi ' + (Math.abs(f) < 5 ? '' : f > 0 ? 'onde' : 'geride'));
-      }
     }
-    const hedefPts = yeniOrnek(gercekNoktalar(C, x0), M);
-    const tHedef = C.t;
-    if (animasyon === 'giris') {
-      klipR.setAttribute('width', SOL);
-      tween(1300, k => klipR.setAttribute('width', lerp(SOL, W, k)), null, 100, easeIO);
-      const bosPts = hedefPts.map(p => [p[0], 0]);
-      const t0 = hedefPts.length ? hedefPts[0][0] : x0;
-      gercekKoy([], x0);
-      tween(1500, k => {
-        const n = Math.max(2, Math.round(k * hedefPts.length));
-        gercekKoy(hedefPts.slice(0, n).map((p, i) => [p[0], lerp(bosPts[i][1], p[1], Math.min(1, k * 1.2))]), lerp(t0, tHedef, k));
-      }, null, 200, easeIO);
-    } else if (animasyon === 'gecis' && bugun.gercekPt) {
-      const eski = bugun.gercekPt, eskiT = bugun.tSimdi;
-      tween(900, k => {
-        gercekKoy(hedefPts.map((p, i) => [lerp(eski[i] ? eski[i][0] : p[0], p[0], k), lerp(eski[i] ? eski[i][1] : p[1], p[1], k)]),
-          lerp(eskiT, tHedef, k));
-      }, null, 0, easeIO);
-    } else if (animasyon === 'giris-bekle') gercekKoy([], x0);
-    else gercekKoy(hedefPts, tHedef);
-    bugun.gercekPt = hedefPts;
-    bugun.tSimdi = tHedef;
+    const tYeni = veriAni(C), tEski = onceki ? veriAni(onceki) : tYeni;
+    if (onceki && tEski < tYeni && !az()) {
+      // yalnız yeni gelen parça açılır: ara karede çizgi tEski..tYeni arasındaki bir ana kadar, o anın gerçek değeriyle
+      farkG.style.opacity = 0;
+      tween(400, k => gercekKoy(gercekNoktalar(C, x0, lerp(tEski, tYeni, k))), () => { farkG.style.opacity = 1; });
+    } else gercekKoy(gercekNoktalar(C, x0));
     bugun.cizildi = true;
   }
-  function bugunMetin(ilk) {
+  function bugunMetin() {
     const C = bugun.C;
     const h2 = bBugun.querySelector('h2'), not = bBugun.querySelector('.not');
-    sayarakYaz(h2, C.baslik, ilk ? 1200 : 700);
+    h2.textContent = C.baslik;
     const parca = [];
     if (C.tahmin) parca.push(`tahmin (${C.tahmin.ad}) günü ${sadk(C.tahmin.nokta)} ile bitirir`);
     if (C.normal) parca.push(`normal gün ${sadk(C.normal[96])}`);
@@ -368,6 +278,8 @@
       .forEach(([c, m]) => { if ((c === 'i-tahmin' || c === 'i-bant') && !bugun.C.tahmin) return; const sp = h('span', '', g); h('i', c, sp); sp.appendChild(document.createTextNode(m)); });
     return g;
   }
+  const veriDegisti = (a, b) => a.son !== b.son || a.odak !== b.odak || a.gercek.length !== b.gercek.length
+    || a.gercek.some((v, i) => v !== b.gercek[i]);
   async function bugunYenile() {
     if (document.hidden) return;
     try {
@@ -375,17 +287,22 @@
       if (r.status === 401 || r.status === 303) { clearInterval(bugun.zam); return; }
       if (!r.ok) return;
       const C = await r.json();
+      const eski = bugun.C;
+      const degisti = veriDegisti(eski, C);
       bugun.C = C;
-      bugunMetin(false);
-      bugunCiz('gecis');
+      bugunMetin();
+      bugunCiz(degisti ? eski : null);          // değişmediyse yalnız şu an çizgisi ilerler (anında)
+      if (degisti) {                            // tazelik noktası bir kez atar (döngü yok)
+        const n = bBugun.querySelector('.canli-nokta');
+        n.classList.remove('atim'); void n.getBoundingClientRect(); n.classList.add('atim');
+      }
     } catch (e) { /* ağ hatası: bir sonraki dakika */ }
   }
   if (bBugun && bugun.C) {
     bBugun.querySelector('.canli-nokta').hidden = false;
     bBugun.insertBefore(bugunGosterge(), bBugun.querySelector('.kutu').nextSibling);
-    bugunMetin(true);
-    bugunCiz(az() ? null : 'giris-bekle');
-    girince(bBugun, () => bugunCiz('giris'));
+    bugunMetin();
+    bugunCiz(null);
     bugun.zam = setInterval(bugunYenile, 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) bugunYenile(); });
   }
@@ -446,9 +363,9 @@
     const enTur = Object.keys(turTop).sort((a, c) => turTop[c] - turTop[a])[0];
     const cumle = h('p', 'gp-cumle', ic);
     const tipMetin = d.g === BUGUN ? 'gün sürüyor' : (TIP_AD[b.tip] || '');
-    sayarakYaz(cumle, (d.bloklar.length ? `${d.bloklar.length} odak bloğu, toplam ${sadk(toplam)}` : 'Odak bloğu yok')
+    cumle.textContent = (d.bloklar.length ? `${d.bloklar.length} odak bloğu, toplam ${sadk(toplam)}` : 'Odak bloğu yok')
       + (tipMetin ? ` · ${tipMetin}` : '') + (enTur ? ` · en çok ${enTur}` : '')
-      + (b.c !== null && b.c !== undefined && KUME[b.c] ? ` · tip: ${KUME[b.c]}` : ''), 700);
+      + (b.c !== null && b.c !== undefined && KUME[b.c] ? ` · tip: ${KUME[b.c]}` : '');
     // 24 saat şeridi
     const W = genislik(ic), D = dar(W);
     const H = 64, SOL = 0, SAGP = 0;
@@ -461,12 +378,10 @@
       s('text', { class: 'eksen', x: X(t), y: 60, 'text-anchor': t === 0 ? 'start' : t === 24 ? 'end' : 'middle' }, svg)
         .textContent = String(t % 24 === 0 && t ? 24 : t).padStart(2, '0') + ':00';
     }
-    d.bloklar.forEach((x, i) => {
+    d.bloklar.forEach(x => {
       const r = s('rect', { class: 'blok', x: X(x.a), y: 8, width: Math.max(2, X(x.b) - X(x.a)), height: 30, rx: 3 }, svg);
       const yog = Math.min(1, x.dk / Math.max(1, (x.b - x.a) * 60));
       r.style.opacity = 0.45 + 0.55 * yog;
-      const tamW = Math.max(2, X(x.b) - X(x.a));
-      if (!az()) { r.setAttribute('width', 0); tween(500, k => r.setAttribute('width', tamW * k), null, 60 * i); }
       ipBagla(r, () => [`${saatYaz(x.a)}–${saatYaz(x.b)}`, `${sadk(x.dk)} odak`, [`baskın: ${x.ad}`, 'ip-alt']]);
     });
     if (d.g === BUGUN && bugun.C) {
@@ -483,8 +398,6 @@
           const w = (d.kova[g.k] || 0) / top * W;
           if (w <= 0) return;
           const r = s('rect', { class: 'k' + (j + 1), x, y: 0, width: Math.max(0, w - 2), height: 22, rx: 3 }, kv);
-          const xx = x, ww = Math.max(0, w - 2);
-          if (!az()) { r.setAttribute('width', 0); r.setAttribute('x', xx); tween(600, k => r.setAttribute('width', ww * k), null, 200 + 70 * j); }
           ipBagla(r, () => [g.ad, `${sadk(d.kova[g.k])} · %${Math.round(d.kova[g.k] / top * 100)}`]);
           x += w;
         });
@@ -500,14 +413,14 @@
 
   // ================================================================== 2. GÜNLER (çubuklar, hafta/ay, kaydırma)
   const bGunler = document.getElementById('b-gunler');
-  const gunler = { mod: 'ay', son: BUGUN, onceki: new Map() };
+  const gunler = { mod: 'ay', son: BUGUN };
   const MOD = { hafta: 7, ay: 30, ceyrek: 91 };
   function pencereGunleri() {
     const n = MOD[gunler.mod], out = [];
     for (let i = n - 1; i >= 0; i--) out.push(gunEkle(gunler.son, -i));
     return out;
   }
-  function gunlerBaslik(isoler, ilk) {
+  function gunlerBaslik(isoler) {
     const vals = isoler.map(gunBilgi).filter(b => b.g !== BUGUN && b.o !== null);
     const h2 = bGunler.querySelector('h2');
     const pencere = gunler.son === BUGUN ? `Son ${isoler.length} gün` : `${kisaTarih(isoler[0])} – ${kisaTarih(isoler[isoler.length - 1])}`;
@@ -520,13 +433,13 @@
       m += Math.abs(f) < 0.05 ? ', normal civarı' : `, normalin %${Math.round(Math.abs(f) * 100)} ${f > 0 ? 'üstü' : 'altı'}`;
     }
     m += `; ${iyi} iyi, ${dus} düşük gün.`;
-    sayarakYaz(h2, m, ilk ? 1000 : 600);
+    h2.textContent = m;
   }
-  function gunlerCiz(animasyon) {
+  function gunlerCiz() {
     const kutu = bGunler.querySelector('.kutu');
     const W = genislik(kutu), D = dar(W);
     const isoler = pencereGunleri();
-    const H = D ? 200 : 230, SOL = 34, ALT = 26, UST = 12;
+    const H = D ? 200 : 230, SOL = 42, ALT = 26, UST = 12;
     const deg = isoler.map(gunBilgi);
     let ymax = Math.max(60, V.normal || 0, ...deg.map(b => b.o || 0));
     ymax = 60 * Math.ceil(ymax / 60);
@@ -537,9 +450,8 @@
     const svg = s('svg', { class: 'grafik', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Günlük odak' }, kutu);
     for (let v = 0; v <= ymax; v += ymax <= 300 ? 60 : 120) {
       s('line', { class: 'izgara', x1: SOL, x2: W, y1: Y(v), y2: Y(v) }, svg);
-      s('text', { class: 'eksen', x: SOL - 6, y: Y(v) + 4, 'text-anchor': 'end' }, svg).textContent = v / 60 + 's';
+      s('text', { class: 'eksen', x: SOL - 6, y: Y(v) + 4, 'text-anchor': 'end' }, svg).textContent = SA(v);
     }
-    const yeni = new Map();
     const etiketAdim = n <= 7 ? 1 : n <= 30 ? (D ? 7 : 3) : (D ? 21 : 7);
     deg.forEach((b, i) => {
       const x = SOL + adim * i + (adim - bw) / 2;
@@ -550,16 +462,6 @@
       const r = s('rect', { class: cls, x, y, width: bw, height: hy, rx: Math.min(3, bw / 3) }, svg);
       r.dataset.g = b.g;
       if (gunPanelGunler && gunPanelGunler._iso === b.g) r.classList.add('secili');
-      yeni.set(b.g, { x, y, h: hy });
-      const eski = gunler.onceki.get(b.g);
-      if (animasyon === 'bekle' && !az()) { r.setAttribute('y', Y(0)); r.setAttribute('height', 0); }
-      else if (animasyon && !az()) {
-        const sx = eski ? eski.x : x, sy = eski ? eski.y : Y(0), sh = eski ? eski.h : 0;
-        r.setAttribute('x', sx); r.setAttribute('y', sy); r.setAttribute('height', sh);
-        tween(animasyon === 'giris' ? 700 : 500, k => {
-          r.setAttribute('x', lerp(sx, x, k)); r.setAttribute('y', lerp(sy, y, k)); r.setAttribute('height', lerp(sh, hy, k));
-        }, null, animasyon === 'giris' ? 18 * i : (eski ? 0 : 8 * i));
-      }
       // geniş vuruş alanı
       const vur = s('rect', { class: 'vurus-cubuk', x: SOL + adim * i, y: UST, width: adim, height: H - UST - ALT + 4 }, svg);
       vur.dataset.g = b.g;
@@ -572,12 +474,8 @@
           .textContent = bugunMu ? 'bugün' : n <= 7 ? GUN[haftaGunu(td)] : `${td.getDate()} ${AY[td.getMonth()]}`;
       }
     });
-    if (V.normal) {
-      const nl = s('line', { class: 'normal', x1: SOL, x2: W, y1: Y(V.normal), y2: Y(V.normal) }, svg);
-      if (animasyon === 'giris' && !az()) { nl.style.opacity = 0; tween(600, k => { nl.style.opacity = k; }, null, 500); }
-    }
-    gunler.onceki = yeni;
-    gunlerBaslik(isoler, animasyon === 'giris');
+    if (V.normal) s('line', { class: 'normal', x1: SOL, x2: W, y1: Y(V.normal), y2: Y(V.normal) }, svg);
+    gunlerBaslik(isoler);
     const ileri = bGunler.querySelector('.kd-ileri');
     if (ileri) ileri.disabled = gunler.son >= BUGUN;
     const geri = bGunler.querySelector('.kd-geri');
@@ -611,19 +509,19 @@
       if (iso < isoler[0] || iso > isoler[isoler.length - 1]) {
         gunler.son = iso > gunEkle(BUGUN, -MOD[gunler.mod] + 1) ? BUGUN : gunEkle(iso, Math.floor(MOD[gunler.mod] / 2));
         if (gunler.son > BUGUN) gunler.son = BUGUN;
-        gunlerCiz('gecis');
+        gunlerCiz();
       }
       gunlerSec(iso);
     };
     const kd = h('div', 'kontrol', null);
     bGunler.insertBefore(kd, bGunler.querySelector('.kutu'));
-    kontrolSatiri(kd, [['hafta', 'Hafta'], ['ay', 'Ay'], ['ceyrek', '3 ay']], gunler.mod, m => { gunler.mod = m; gunler.son = BUGUN; gunlerCiz('gecis'); });
+    kontrolSatiri(kd, [['hafta', 'Hafta'], ['ay', 'Ay'], ['ceyrek', '3 ay']], gunler.mod, m => { gunler.mod = m; gunler.son = BUGUN; gunlerCiz(); });
     const sag = h('div', 'kaydir', kd);
     const geri = h('button', 'kd-geri', sag, '‹'); geri.type = 'button'; geri.setAttribute('aria-label', 'geri');
     h('span', 'kd-etiket', sag);
     const ileri = h('button', 'kd-ileri', sag, '›'); ileri.type = 'button'; ileri.setAttribute('aria-label', 'ileri');
-    geri.onclick = () => { gunler.son = gunEkle(gunler.son, -MOD[gunler.mod]); gunlerCiz('gecis'); };
-    ileri.onclick = () => { const y = gunEkle(gunler.son, MOD[gunler.mod]); gunler.son = y > BUGUN ? BUGUN : y; gunlerCiz('gecis'); };
+    geri.onclick = () => { gunler.son = gunEkle(gunler.son, -MOD[gunler.mod]); gunlerCiz(); };
+    ileri.onclick = () => { const y = gunEkle(gunler.son, MOD[gunler.mod]); gunler.son = y > BUGUN ? BUGUN : y; gunlerCiz(); };
     // kaydırma jesti (mobil)
     let x0 = null;
     const kutuG = bGunler.querySelector('.kutu');
@@ -639,14 +537,12 @@
     [['t-dusuk', 'düşük'], ['t-normal', 'normal'], ['t-iyi', 'iyi'], ['t-bugun-i', 'bugün (sürüyor)'],
       ['i-normal', V.normal ? 'normal gün ' + sadk(V.normal) : 'normal gün']].forEach(([c, m]) => { const sp = h('span', '', gs); h('i', c, sp); sp.appendChild(document.createTextNode(m)); });
     bGunler.insertBefore(gs, gunPanelGunler);
-    gunlerCiz(az() ? null : 'bekle');
-    gunler.onceki = new Map();
-    girince(bGunler, () => gunlerCiz('giris'));
+    gunlerCiz();
   }
 
   // ================================================================== 3. HEDEFLER
   const bHedef = document.getElementById('b-hedef');
-  function hedefCiz(animasyon) {
+  function hedefCiz() {
     const kutu = bHedef.querySelector('.kutu');
     const hd = (V.hedefler || []).slice(0, 6);
     if (!hd.length) return;
@@ -676,14 +572,9 @@
       alt.textContent = D ? x.durum : `${x.durum} · hedef ${x.hedef_metin}`;
       if (x.deger !== null && x.deger !== undefined) {
         const bas = x.taban !== null ? x.taban : 0;
-        const yolc = s('line', { class: 'h-yol ' + x.sinif, x1: X(bas), x2: X(bas), y1: yb, y2: yb }, g);
-        const nokta = s('circle', { class: 'h-nokta ' + x.sinif, cx: X(bas), cy: yb, r: 6 }, g);
-        const son = () => { yolc.setAttribute('x2', X(x.deger)); nokta.setAttribute('cx', X(x.deger)); };
-        if (animasyon === 'giris' && !az()) {
-          tween(1000, k => { yolc.setAttribute('x2', lerp(X(bas), X(x.deger), k)); nokta.setAttribute('cx', lerp(X(bas), X(x.deger), k)); }, null, 120 * i, easeIO);
-          sayarakYaz(deger, x.metin, 1000 + 120 * i);
-        } else if (animasyon === 'bekle') { deger.textContent = ''; }
-        else { son(); deger.textContent = x.metin; }
+        s('line', { class: 'h-yol ' + x.sinif, x1: X(bas), x2: X(x.deger), y1: yb, y2: yb }, g);
+        s('circle', { class: 'h-nokta ' + x.sinif, cx: X(x.deger), cy: yb, r: 6 }, g);
+        deger.textContent = x.metin;
       } else deger.textContent = '—';
       const vur = s('rect', { class: 'vurus', x: 0, y: y0, width: W, height: satir + ek(x) }, g);
       ipBagla(vur, () => [x.ad, `bu hafta ${x.metin}`].concat(x.aralik ? [x.aralik] : [],
@@ -691,13 +582,12 @@
     });
   }
   if (bHedef && (V.hedefler || []).length) {
-    hedefCiz(az() ? null : 'bekle');
-    girince(bHedef, () => hedefCiz('giris'));
+    hedefCiz();
   }
 
   // ================================================================== 4. ZAMAN
   const bZaman = document.getElementById('b-zaman');
-  function zamanCiz(animasyon) {
+  function zamanCiz() {
     const kutu = bZaman.querySelector('.kutu');
     const Z = V.zaman;
     const W = genislik(kutu), D = dar(W);
@@ -713,25 +603,16 @@
       const ts = s('tspan', { class: 'z-n' }, t); ts.textContent = ` · ${n} gün`;
       const top = GRUP.reduce((a, g) => a + (k[g.k] || 0), 0);
       if (!top) return;
-      let x = SOL, gecikme = 0;
+      let x = SOL;
       const gen = W - SOL;
       GRUP.forEach((g, j) => {
         const pay = (k[g.k] || 0) / top, w = pay * gen;
         if (w <= 0) return;
         const ww = Math.max(0, w - 2), xx = x;
         const r = s('rect', { class: 'k' + (j + 1), x: xx, y, width: ww, height: bh, rx: 3 }, svg);
-        let etk = null;
         if (ww >= 34) {
-          etk = s('text', { class: 'z-etk' + (j === 2 || j === 3 ? ' koyu' : ''), x: xx + ww / 2, y: y + bh / 2 + 4, 'text-anchor': 'middle' }, svg);
-          etk.textContent = '%' + Math.round(pay * 100);
-        }
-        if (animasyon && !az()) {
-          r.setAttribute('width', 0);
-          if (etk) etk.style.opacity = 0;
-          if (animasyon === 'giris') {
-            tween(450, q => r.setAttribute('width', ww * q), () => { if (etk) tween(250, q => { etk.style.opacity = q; }); }, 250 * i + gecikme, t => t);
-            gecikme += 450 * pay + 40;
-          }
+          s('text', { class: 'z-etk' + (j === 3 || j === 4 ? ' koyu' : ''), x: xx + ww / 2, y: y + bh / 2 + 4, 'text-anchor': 'middle' }, svg)
+            .textContent = '%' + Math.round(pay * 100);
         }
         ipBagla(r, () => [g.ad, `%${Math.round(pay * 100)} · günde ${sadk((k[g.k] || 0) / Math.max(1, n))}`, [ad.toLowerCase(), 'ip-alt']]);
         x += w;
@@ -739,8 +620,7 @@
     });
   }
   if (bZaman && V.zaman) {
-    zamanCiz(az() ? null : 'bekle');
-    girince(bZaman, () => zamanCiz('giris'));
+    zamanCiz();
   }
 
   // ================================================================== 5. TAKVİM + OYNAT
@@ -769,7 +649,7 @@
       sp.appendChild(document.createTextNode(' ' + ({ iyi: 'iyi', normal: 'normal', dusuk: 'düşük', yok: 'PC yok' })[k]));
     });
   }
-  function takvimBaslik(ilk) {
+  function takvimBaslik() {
     const say = {};
     let bu = 0;
     const hafta = takvimGunleri();
@@ -780,10 +660,10 @@
     let m = `Son ${HAFTA} haftada ${say.iyi || 0} iyi, ${say.dusuk || 0} düşük gün`;
     if (say.yok) m += ` ve ${say.yok} PC'siz gün`;
     m += `; bu hafta ${bu} iyi gün.`;
-    sayarakYaz(bTakvim.querySelector('h2'), m, ilk ? 1100 : 0);
+    bTakvim.querySelector('h2').textContent = m;
     return say;
   }
-  function takvimCiz(mod) {
+  function takvimCiz() {
     const kutu = bTakvim.querySelector('.kutu');
     const W = genislik(kutu), D = dar(W);
     const SOL = 30, UST = 18, ara = D ? 3 : 4;
@@ -801,7 +681,7 @@
       hf.forEach((iso, i) => {
         const y = UST + i * (kare + ara);
         const tip = kareTipi(iso);
-        const r = s('rect', { class: 'kare t-' + (mod === 'bos' && tip !== 'gelecek' ? 'bos' : tip), x, y, width: kare, height: kare, rx: 4 }, svg);
+        const r = s('rect', { class: 'kare t-' + tip, x, y, width: kare, height: kare, rx: 4 }, svg);
         r.dataset.g = iso;
         takvim.kareler.set(iso, r);
         if (tip !== 'gelecek') {
@@ -813,14 +693,6 @@
     });
   }
   function takvimSec(iso) { takvim.kareler.forEach((r, g) => r.classList.toggle('secili', g === iso)); }
-  function takvimGiris() {
-    // sütun sütun beliren kareler (oynatın kısa hâli)
-    const sira = takvimGunleri().flat().filter(iso => iso <= BUGUN);
-    sira.forEach((iso, i) => {
-      const r = takvim.kareler.get(iso);
-      setTimeout(() => { r.setAttribute('class', 'kare pop t-' + kareTipi(iso)); }, az() ? 0 : 8 * i);
-    });
-  }
   function oynat() {
     const btn = bTakvim.querySelector('.oy-dugme');
     if (takvim.oynuyor) { clearInterval(takvim.oynuyor); takvim.oynuyor = null; btn.textContent = '▶ Devam'; btn.classList.remove('oynuyor'); return; }
@@ -836,7 +708,7 @@
       const iso = sira[takvim.indeks];
       const tip = kareTipi(iso);
       const r = takvim.kareler.get(iso);
-      r.setAttribute('class', 'kare pop t-' + tip);
+      r.setAttribute('class', 'kare t-' + tip);
       if (tip !== 'bugun') takvim.say[tip] = (takvim.say[tip] || 0) + 1;
       takvimSayac(takvim.say);
       const d = tarih(iso);
@@ -860,10 +732,8 @@
     h('span', 'oy-tarih', oy, '');
     h('div', 'oy-sayac', oy);
     bTakvim.querySelector('.not').textContent = `Her kare bir gün; renk günün odağına göre (normal gün = son 28 PC gününün medyanı${V.normal ? ', ' + sadk(V.normal) : ''}). Bir kareye dokun: o günün şeridi açılır.`;
-    const say = takvimBaslik(false);
-    takvimSayac(say);
-    takvimCiz(az() ? null : 'bos');
-    girince(bTakvim, () => { takvimBaslik(true); takvimGiris(); });
+    takvimSayac(takvimBaslik());
+    takvimCiz();
   }
 
   // ================================================================== 6. HARİTA (gün gömmesi)
@@ -969,12 +839,6 @@
     h('div', 'gosterge h-gosterge', bHarita);
     haritaGosterge();
     haritaGuncelle(false);
-    girince(bHarita, () => {
-      if (az()) return;
-      harita.i = 0; haritaGuncelle(true);
-      const hedefI = NOK.length - 1;
-      tween(1800, k => { harita.i = Math.round(k * hedefI); haritaGuncelle(true); }, null, 100, easeIO);
-    });
   } else if (bHarita) {
     bHarita.querySelector('.kutu').textContent = 'Gün haritası için veri yok.';
   }
@@ -987,10 +851,10 @@
       if (Math.abs(window.innerWidth - sonW) < 24) return;
       sonW = window.innerWidth;
       if (bugun.cizildi) bugunCiz(null);
-      if (bGunler) { gunler.onceki = new Map(); gunlerCiz(null); }
-      if (bHedef && (V.hedefler || []).length) hedefCiz(null);
-      if (bZaman && V.zaman) zamanCiz(null);
-      if (bTakvim && !takvim.oynuyor) takvimCiz(null);
+      if (bGunler) gunlerCiz();
+      if (bHedef && (V.hedefler || []).length) hedefCiz();
+      if (bZaman && V.zaman) zamanCiz();
+      if (bTakvim && !takvim.oynuyor) takvimCiz();
       if (bHarita && NOK.length > 3) haritaCiz();
     }, 180);
   });

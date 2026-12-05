@@ -29,15 +29,17 @@ from cfv import worktrack_analiz as wa
 from . import gelecek as gl
 
 e = html.escape
-# kategori grupları: sabit sıra + sabit renk (dataviz doğrulayıcısından geçti; "Diğer" nötr)
+# kategori grupları: sabit sıra + sabit renk. PLAN §5: tek vurgu (agent = senin işin) + koyudan açığa griler; renkler
+# gelecek_stil/stil.css :root değişkenleri (hex yalnız orada, tokens.css ile aynı). SVG'de style="fill:…" ile kullanılır.
 GRUPLAR = [
-    ("agent", "Agent + terminal", {"agent", "terminal"}, "#257de0"),
-    ("video", "Video", {"video"}, "#f47230"),
-    ("iletisim", "İletişim", {"iletisim", "toplanti"}, "#00b894"),
-    ("web", "Web", {"web-diger", "web-bos", "arama", "alisveris"}, "#f2a600"),
-    ("sosyal", "Sosyal + oyun", {"sosyal", "oyun"}, "#ee7fac"),
-    ("diger", "Diğer", set(), "#c4c4bd"),
+    ("agent", "Agent + terminal", {"agent", "terminal"}, "var(--accent)"),
+    ("video", "Video", {"video"}, "var(--text-2)"),
+    ("iletisim", "İletişim", {"iletisim", "toplanti"}, "var(--muted)"),
+    ("web", "Web", {"web-diger", "web-bos", "arama", "alisveris"}, "var(--gri-orta)"),
+    ("sosyal", "Sosyal + oyun", {"sosyal", "oyun"}, "var(--kat-diger)"),
+    ("diger", "Diğer", set(), "var(--surface-3)"),
 ]
+KOYU_ZEMIN = {"agent", "video"}          # üstündeki yüzde yazısı beyaz
 RENK = {g: r for g, _, _, r in GRUPLAR}
 AD = {g: a for g, a, _, _ in GRUPLAR}
 # zihin: agentlarla konuşurken (prompt dikkat süresi) — dk sütunları
@@ -51,12 +53,14 @@ ZIHIN = [("ogrenme", "Öğrenme + ders", ("ogrenme_dk", "ders_dk")), ("uretim", 
 #   hizalı = hedef 3; sunucu/agent bakımı ve altyapı hedef dışı (meta). Ayrım prompt etiketinin AGENT KÖKÜYLE yapılır
 #   (zihin/.ara/etiketli.jsonl: yalnız gun, kova, kok, dk okunur; metin alanları okunmaz). Kökü ikisine de uymayan ya da
 #   etiket dosyası yoksa operasyon "yarı hizalı": ayrı çubuk, hizalı toplama KATILMAZ.
-HEDEF_KOVA = [("ogrenme", "Öğrenme", "#6a4ce2"), ("ders", "Ders", "#008a17"),
-              ("uretim", "Üretim (Probot, projeler)", "#257de0"),
-              ("operasyon", "Probot operasyonu (baskı, stok, teslim)", "#84b9f3")]
-HIZASIZ_RENK, BILINMEZ_RENK = "#d9d9d4", "#ececea"
+HEDEF_KOVA = [("ogrenme", "Öğrenme", "var(--kat-ogrenme)"), ("ders", "Ders", "var(--kat-ders)"),
+              ("uretim", "Üretim (Probot, projeler)", "var(--kat-uretim)"),
+              ("operasyon", "Probot operasyonu (baskı, stok, teslim)", "var(--kat-operasyon)")]
+HIZASIZ_RENK, BILINMEZ_RENK = "var(--border-strong)", "var(--border)"
 YARI = ("yari", "Yarı hizalı (operasyon, ayrılamadı)")
-YARI_DOLGU = "repeating-linear-gradient(135deg,#84b9f3 0 3px,#fff 3px 6px)"     # HTML; SVG'de aynı desen <pattern>
+YARI_DOLGU = "repeating-linear-gradient(135deg,var(--kat-operasyon) 0 3px,var(--bg) 3px 6px)"  # HTML; SVG'de <pattern>
+# agentlarla konuşurken: hedefe hizalı kovalar vurgu, gerisi gri
+ZIHIN_VURGU = {"ogrenme", "uretim", "operasyon"}
 OPS_PROBOT = re.compile(r"^(probot|server-3dprinter|3dprinter|sticker|uretim|kitap)(\b|-|$)")
 OPS_ALTYAPI = re.compile(r"^(server-|blueprint|bp\b|bp-|bptest|worktrack|usage|gitea|tuck|op-main|dizin:|cfv|akis|phone$)")
 PC_HEDEF = {"is-probot": "uretim", "cad-3d": "uretim"}
@@ -65,7 +69,9 @@ ZIHIN_HIZA = {"ogrenme": ("ogrenme_dk",), "ders": ("ders_dk",), "uretim": ("uret
 ZIHIN_TUM = ("ogrenme_dk", "ders_dk", "uretim_dk", "operasyon_dk", "review_dk", "burokrasi_dk", "kisisel_dk", "meta_dk")
 UFUK = (30, 90, 365)
 SIM = 4000
-YER_RENK = {"EV": "#257de0", "OKUL": "#00b894"}
+SENARYO_ODAK = "Aktif sürenin %5'i daha odak olsa"
+YER_RENK = {"EV": "var(--accent)", "OKUL": "var(--kat-operasyon)"}
+YER_YOK_RENK = "var(--kat-diger)"
 
 
 def grup(kat: str) -> str:
@@ -279,7 +285,7 @@ def yelpaze(gunler: dict[str, dict], son: str, model: dict | None, seed: int) ->
         bas = min(d for d in en_iyi_hafta(gunler))
         sen.append(("En iyi haftan gibi", f"{gl._gun_ad(bas)} haftası", lambda: rng.choice(iyi)["odak"]))
     if son30:
-        sen.append(("Dağılma 5 puan azalsa", "son 30 gün, aktif sürenin %5'i odağa",
+        sen.append((SENARYO_ODAK, "son 30 gün + aktif sürenin %5'i, üst sınır",
                     lambda: (lambda g: g["odak"] + 0.05 * g["aktif"])(rng.choice(son30))))
     out = []
     for ad, alt, cek in sen:
@@ -307,12 +313,12 @@ def svg_hafta(H: list[dict], W: int, Hh: int, fs: int, cls: str) -> str:
                 continue
             y -= hh
             o.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw - gap:.1f}" height="{max(hh - 2, 0.5):.1f}" '
-                     f'fill="{RENK[g]}"><title>{e(h["hafta"])} ({h["gun"]} gün) · {e(AD[g])} %{h["pay"][g] * 100:.0f} '
+                     f'style="fill:{RENK[g]}"><title>{e(h["hafta"])} ({h["gun"]} gün) · {e(AD[g])} %{h["pay"][g] * 100:.0f} '
                      f'({h["dk"] * h["pay"][g] / 60:.1f} sa)</title></rect>')
             if hh >= fs * 1.6 and bw - gap >= fs * 2.6:
-                tc = "#fff" if g in ("agent",) else "#141413"
+                tc = "var(--bg)" if g in KOYU_ZEMIN else "var(--text)"
                 o.append(f'<text x="{x + (bw - gap) / 2:.1f}" y="{y + hh / 2 + fs * .35:.1f}" text-anchor="middle" '
-                         f'fill="{tc}" style="font-variant-numeric:tabular-nums">{h["pay"][g] * 100:.0f}</text>')
+                         f'style="fill:{tc};font-variant-numeric:tabular-nums">{h["pay"][g] * 100:.0f}</text>')
         lab = f'{h["bas"].day} {gl.AYLAR[h["bas"].month - 1][:3]}'
         if W >= 600 or i % 2 == (n - 1) % 2:
             o.append(f'<text class="axis" x="{x + (bw - gap) / 2:.1f}" y="{Hh - B + fs + 4}" text-anchor="middle">'
@@ -341,7 +347,7 @@ def svg_gunler(D: list[dict], W: int, fs: int, cls: str) -> str:
         vals = [d.get(key) for d in D if d.get(key) is not None]
         top = ust or max(vals + [1.0])
         top = max(top, 1.0)
-        o.append(f'<text class="axis" x="0" y="{y0 - fs * .45:.1f}" style="font-weight:600;fill:#474742">{e(ad)}</text>')
+        o.append(f'<text class="axis" x="0" y="{y0 - fs * .45:.1f}" style="font-weight:600;fill:var(--text-2)">{e(ad)}</text>')
         o.append(f'<line class="grid" x1="{L}" x2="{W - R}" y1="{y0 + h:.1f}" y2="{y0 + h:.1f}"/>')
         o.append(f'<text class="axis" x="{L - 6}" y="{y0 + fs * .8:.1f}" text-anchor="end">{top:.0f}</text>')
         o.append(f'<line class="grid" x1="{L}" x2="{W - R}" y1="{y0:.1f}" y2="{y0:.1f}" stroke-dasharray="2 3"/>')
@@ -352,9 +358,9 @@ def svg_gunler(D: list[dict], W: int, fs: int, cls: str) -> str:
             x = L + i * bw
             tip = f'{gl._gun_ad(d["gun"])}: {v:.0f} dk · {d.get("yer") or "?"}'
             bh = max(min(v, top) / top * h, 1.0)
-            c = YER_RENK.get(d.get("yer") or "", "#c4c4bd")
+            c = YER_RENK.get(d.get("yer") or "", YER_YOK_RENK)
             o.append(f'<rect x="{x + 1:.1f}" y="{y0 + h - bh:.1f}" width="{max(bw - 2, 1):.1f}" height="{bh:.1f}" '
-                     f'rx="{min(2, bw / 4):.1f}" fill="{c}"><title>{e(tip)}</title></rect>')
+                     f'rx="{min(2, bw / 4):.1f}" style="fill:{c}"><title>{e(tip)}</title></rect>')
         y0 += h
     # x etiketleri: pazartesiler
     for i, d in enumerate(D):
@@ -378,8 +384,8 @@ def svg_hizali(D: list[dict], W: int, Hh: int, fs: int, cls: str) -> str:
     o = [f'<svg class="{cls}" viewBox="0 0 {W} {Hh}" role="img" aria-label="gün gün hedefe hizalı odak" '
          f'style="font-size:{fs}px">',
          f'<defs><pattern id="yari-{cls}" width="6" height="6" patternUnits="userSpaceOnUse" '
-         f'patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/>'
-         f'<rect width="3" height="6" fill="#84b9f3"/></pattern></defs>',
+         f'patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--bg)"/>'
+         f'<rect width="3" height="6" style="fill:var(--kat-operasyon)"/></pattern></defs>',
          f'<line class="grid" x1="{L}" x2="{W - R}" y1="{T + ih:.1f}" y2="{T + ih:.1f}"/>',
          f'<line class="grid" x1="{L}" x2="{W - R}" y1="{T}" y2="{T}" stroke-dasharray="2 3"/>',
          f'<text class="axis" x="{L - 6}" y="{T + fs * .35:.1f}" text-anchor="end">{top:.0f}</text>',
@@ -396,7 +402,7 @@ def svg_hizali(D: list[dict], W: int, Hh: int, fs: int, cls: str) -> str:
             hh = v / top * ih
             y -= hh
             o.append(f'<rect x="{x + 1:.1f}" y="{y:.1f}" width="{max(bw - 2, 1):.1f}" height="{max(hh - 1, .5):.1f}" '
-                     f'fill="{r}"><title>{e(gl._gun_ad(d["gun"]))} · {e(a)} {v:.0f} dk · hizalı {hiz:.0f}/{tum:.0f} dk'
+                     f'style="fill:{r}"><title>{e(gl._gun_ad(d["gun"]))} · {e(a)} {v:.0f} dk · hizalı {hiz:.0f}/{tum:.0f} dk'
                      f'</title></rect>')
         g = dt.date.fromisoformat(d["gun"])
         if g.weekday() == 0 and (W >= 600 or (i // 7) % 2 == 0):
@@ -455,6 +461,8 @@ table.t th:first-child,table.t td:first-child{text-align:left}table.t th{font-we
 .yigin{display:flex;height:22px;gap:2px}.yigin b{display:block;height:100%}
 .yigin b:first-child{border-radius:4px 0 0 4px}.yigin b:last-child{border-radius:0 4px 4px 0}
 .legend b{font-weight:500;color:var(--text)}.nw{white-space:nowrap}
+.nasil .body h3{font-size:14px;font-weight:600;color:var(--text);margin:18px 0 6px}.nasil .body h3:first-child{margin-top:0}
+.nasil .body p{margin:0 0 8px}
 """
 
 
@@ -499,23 +507,27 @@ def sayfa(ctx: dict) -> str:
         tab.append(f"<tr><td>{e(AD[g])}</td>" + "".join(f"<td>{_n(_sa(K30[g], u))}</td>" for u in UFUK)
                    + "".join(f"<td>{_n(_sa(K7[g], u))}</td>" for u in UFUK) + "</tr>")
     zsec = ""
+    nasil: list[str] = []          # "Nasıl hesaplandı?" (sayfa sonu, kapalı): yöntem ve geliştirici notları
     if Z30:
         zolc = max(zyil.values()) or 1
-        zbars = bar_satirlari([(a, "var(--accent)", zyil[k], _sa(Z7[k], 365)) for k, a, _ in ZIHIN], zolc, "sa")
+        zbars = bar_satirlari([(a, "var(--accent)" if k in ZIHIN_VURGU else "var(--gri-orta)", zyil[k], _sa(Z7[k], 365))
+                               for k, a, _ in ZIHIN], zolc, "sa")
         for k, a, _ in ZIHIN:
             tab.append(f"<tr><td>{e(a)} (prompt)</td>" + "".join(f"<td>{_n(_sa(Z30[k], u))}</td>"
                                                                 for u in UFUK)
                        + "".join(f"<td>{_n(_sa(Z7[k], u))}</td>" for u in UFUK) + "</tr>")
         zsec = f"""<section class="panel"><h2>Agentlarla konuşurken <span class="meta">bu tempoyla 1 yılda, saat</span></h2>
 {zbars}
-<p class="note">Prompt dikkat süresi: ardışık iki prompt arası ≤10 dk ise o süre sayıldı. Son 30 gün: {ctx['zn30']} gün,
-son 7 gün: {ctx['zn7']} gün veri. Çizgi: son 7 günün temposu.</p></section>"""
+<p class="note">Agentlara yazarken geçen süre. Son 30 gün: {ctx['zn30']} gün, son 7 gün: {ctx['zn7']} gün veri.
+Çizgi: son 7 günün temposu.</p></section>"""
+        nasil.append("<h3>Agentlarla konuşurken</h3><p>Prompt dikkat süresi: ardışık iki prompt arası ≤10 dk ise o süre "
+                     "sayıldı. Vurgulu çubuklar hedefe hizalı kovalar (öğrenme + ders, üretim, operasyon).</p>")
     tab.append("</table>")
     gun_sec = ""
     if ctx["gunler"]:
         yl = "".join(f'<li><i style="background:{r}"></i>{e(y.title())}</li>' for y, r in YER_RENK.items())
         gun_sec = f"""<section class="panel"><h2>Gün gün <span class="meta">son {len(ctx['gunler'])} gün</span></h2>
-<ul class="legend">{yl}<li><i style="background:#c4c4bd"></i>Dışarı / belirsiz</li></ul>
+<ul class="legend">{yl}<li><i style="background:{YER_YOK_RENK}"></i>Dışarı / belirsiz</li></ul>
 <div class="chart">{svg_gunler(ctx['gunler'], 1000, 13, 'genis')}{svg_gunler(ctx['gunler'], 400, 11, 'dar')}</div>
 <p class="note">Odak dakikası, renk o günün yeri. Boş sütun: o gün kayıt yok.</p></section>"""
     hz_sec = ""
@@ -543,7 +555,7 @@ son 7 gün: {ctx['zn7']} gün veri. Çizgi: son 7 günün temposu.</p></section>
             bilesim += (f'<li><i style="background:{YARI_DOLGU}"></i>{e(YARI[1])} '
                         f'<b class="nw">{h30["yari"]:.0f} dk</b></li>')
         bilesim += (f'<li><i style="background:{HIZASIZ_RENK}"></i>Hedef dışı <b class="nw">{h30["hizasiz"]:.0f} dk</b></li>'
-                    + (f'<li><i style="background:{BILINMEZ_RENK};outline:1px solid #d9d9d4"></i>Prompt kaydı yok '
+                    + (f'<li><i style="background:{BILINMEZ_RENK};outline:1px solid var(--border-strong)"></i>Prompt kaydı yok '
                        f'<b class="nw">{h30["bilinmez"]:.0f} dk</b></li>' if h30["bilinmez"] >= 1 else ""))
         seg = "".join(f'<b style="width:{100 * h30[k] / tum(h30):.2f}%;background:{r}" title="{e(a)}"></b>'
                       for k, a, r in HEDEF_KOVA + [(YARI[0], YARI[1], YARI_DOLGU), ("hizasiz", "Hedef dışı", HIZASIZ_RENK),
@@ -554,10 +566,11 @@ son 7 gün: {ctx['zn7']} gün veri. Çizgi: son 7 günün temposu.</p></section>
 <ul class="legend">{bilesim}</ul>
 {isaret}
 <div class="chart">{svg_hizali(gunler_hz, 1000, 220, 13, 'genis')}{svg_hizali(gunler_hz, 400, 190, 11, 'dar')}</div>
-<p class="note">Bu tempoyla 1 yılda {_n(_sa(hiz(h30), 365))} saat hizalı odak. Eşleme: Probot/CAD pencereleri doğrudan üretim;
+<p class="note">Bu tempoyla 1 yılda {_n(_sa(hiz(h30), 365))} saat hizalı odak.</p></section>"""
+        nasil.append("""<h3>Hedefe hizalı odak</h3><p>Eşleme: Probot/CAD pencereleri doğrudan üretim;
 agent ve terminal odağı o günün prompt dikkat payına göre öğrenme, ders, üretim ve operasyona bölünür; operasyon agent köküne
 göre ayrılır: Probot üretimi (baskı, stok, teslim) hizalı, sunucu/agent bakımı hedef dışı, ayrılamayan kısım "yarı hizalı" (toplama
-katılmaz). Review, bürokrasi, meta ve diğer pencereler hedef dışı. Hedefler: /srv/cfv/hedefler.md (taslak).</p></section>"""
+katılmaz). Review, bürokrasi, meta ve diğer pencereler hedef dışı. Hedefler: /srv/cfv/hedefler.md (taslak).</p>""")
         for k, a, _ in HEDEF_KOVA:
             tab.insert(-1, f"<tr><td>{e(a)} (hizalı odak)</td>" + "".join(f"<td>{_n(_sa(h30[k], u))}</td>" for u in UFUK)
                        + "".join(f"<td>{_n(_sa(h7[k], u))}</td>" for u in UFUK) + "</tr>")
@@ -594,14 +607,21 @@ haftalarda laptop kaydı yok{f" ya da çok seyrek ({ctx['h_atilan']} hafta çık
 {zsec}
 <section class="panel"><h2>Önümüzdeki 30 günde odak <span class="meta">toplam saat, %10–90 aralığı ve ortanca</span></h2>
 {yelpaze_html(Y)}
-<p class="note">Her senaryo {SIM} kez 30 gün çekildi (bootstrap). "Dağılma 5 puan azalsa": dağıtıcıya giden aktif sürenin %5'i
-odağa geçer varsayımı, yani üst sınır.</p>
-{f'<p class="note"><span class="dot warn"></span> {e(ctx["model_not"])}</p>' if ctx.get("model_not") else ""}
+<p class="note">Çizgi en olası toplam, bant %80 olasılıkla düşeceği aralık.</p>
 </section>
 {gun_sec}
 <section class="panel"><details><summary>Tablo: 30 / 90 / 365 gün</summary><div class="body tablo">{''.join(tab)}
-<p class="note">Saat. Tempo, son 30 (ya da 7) takvim gününde verisi olan günlerin ortalaması; kayıt olmayan gün sıfır sayılmadı.
-Kategoriler cfv.worktrack_analiz'den, ham pencere başlığı sayfada yok.</p></div></details></section>
+<p class="note">Saat. Tempo, son 30 (ya da 7) takvim gününde verisi olan günlerin ortalaması; kayıt olmayan gün sıfır sayılmadı.</p>
+</div></details></section>
+<section class="panel nasil"><details><summary>Nasıl hesaplandı?</summary><div class="body">
+{''.join(nasil)}
+<h3>Önümüzdeki 30 gün</h3>
+<p>Her senaryo {SIM} kez 30 gün çekildi (bootstrap): geçmiş günlerden rastgele 30 gün seçilip odakları toplandı.
+"{e(SENARYO_ODAK)}": dağıtıcıya giden aktif sürenin %5'i odağa geçer varsayımı, yani üst sınır.</p>
+{f'<p>{e(ctx["model_not"])}</p>' if ctx.get("model_not") else ""}
+<h3>Kategoriler</h3>
+<p>Kategoriler cfv.worktrack_analiz'den, ham pencere başlığı sayfada yok.</p>
+</div></details></section>
 </div></main>
 </body></html>
 """

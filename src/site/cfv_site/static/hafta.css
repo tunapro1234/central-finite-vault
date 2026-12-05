@@ -1,0 +1,7 @@
+/* Hafta: eski Özet grafikleri (ozet.css) yeni kabukta. ozet.css'in genel öğe kurallarını kabuğa uydurur. */
+body{background:var(--bg);color:var(--text);font-family:var(--font)}
+.hafta .bolum-ilk{margin-top:0}
+.hafta .kutu{margin-top:var(--s4)}
+.hafta .diger{margin-top:var(--s5)}
+.alt-not-sade{margin-top:var(--s8);padding-top:var(--s5);border-top:1px solid var(--line);font-size:var(--t-small);color:var(--muted);
+  display:flex;align-items:center;gap:var(--s2)}

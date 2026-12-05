@@ -90,11 +90,11 @@ def test_saglik_kaynagi_okunmaz(ortam, monkeypatch):
 def test_yelpaze_senaryolari(ortam):
     ctx = gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ))
     Y = {y["ad"]: y for y in ctx["yelpaze"]}
-    assert set(Y) == {"Model", "Son 30 gün gibi", "Son 7 gün gibi", "En iyi haftan gibi", "Dağılma 5 puan azalsa"}
+    assert set(Y) == {"Model", "Son 30 gün gibi", "Son 7 gün gibi", "En iyi haftan gibi", gd.SENARYO_ODAK}
     for y in Y.values():
         assert y["p10"] <= y["p50"] <= y["p90"]
     # dağılma senaryosu: her güne 0.05 × 400 = 20 dk → 30 günde +10 sa
-    assert Y["Dağılma 5 puan azalsa"]["p50"] - Y["Son 30 gün gibi"]["p50"] == pytest.approx(10, abs=1.5)
+    assert Y[gd.SENARYO_ODAK]["p50"] - Y["Son 30 gün gibi"]["p50"] == pytest.approx(10, abs=1.5)
     assert Y["Model"]["p50"] == pytest.approx(120, abs=6)       # 240 dk/gün ± 10 → 120 sa
 
 
@@ -180,3 +180,40 @@ def test_son_tahmin_yeni_bicim_adi(tmp_path):
         "birincil": {"yontem": {"odak_dk": "son7"}}, "panel": {"cv_odak": [["2030-01-01", 210.0, 200.0]]}}))
     m = gd.son_tahmin(don)
     assert m["ad"] == "Tahmin (son 7 gün)" and m["nokta"] == 200.0 and m["err"] == [10.0]
+
+
+def test_ana_akista_gelistirici_dili_yok_ve_tek_vurgu(ortam):
+    """Yöntem/geliştirici notları en alttaki kapalı "Nasıl hesaplandı?"da; renkler stil.css değişkenleri (hex yok)."""
+    import re
+    wt = ortam / "data" / "processed" / "worktrack"
+    rows = ["tur\tgun\tbasla\tbitis\tsure_dk\taktif_dk\tbaskin"] + [
+        f"tespit\t{(BUGUN - dt.timedelta(days=k)).isoformat()}\t09:00\t11:00\t120\t100\tagent" for k in range(1, 31)]
+    (wt / "odak_bloklari.tsv").write_text("\n".join(rows) + "\n")
+    html = gd.sayfa(gd.topla(BUGUN, dt.datetime.combine(BUGUN, dt.time(8), DEFAULT_TZ)))
+    govde = html.split("</style>", 1)[1]
+    ana, nasil = govde.split("<summary>Nasıl hesaplandı?</summary>", 1)
+    assert ana.rstrip().endswith("<details>"), "Nasıl hesaplandı? varsayılan kapalı olmalı"
+    assert "<section" not in nasil.split("</details>", 1)[1], "Nasıl hesaplandı? sayfanın en altında olmalı"
+    for k in ("LightGBM", "TabPFN", "son7", "bootstrap", "4000 kez", "taze küme", "/srv/", "Şaşkınlık", "yüzdelik",
+              "Dağılma", "worktrack_analiz", "Prompt dikkat süresi"):
+        assert k not in ana, k
+    assert "bootstrap" in nasil and "/srv/cfv/hedefler.md" in nasil and "Prompt dikkat süresi" in nasil
+    assert "geride" not in html and not re.search(r">\d+(?:[.,]\d+)?s<", html)
+    assert not re.search(r"#[0-9a-fA-F]{3,6}\b", govde)                  # gövdede hex renk yok: hepsi var(--…)
+    for eski in ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2", "#008a17", "#84b9f3"):
+        assert eski not in html, eski                                    # gökkuşağı paleti gitti
+
+
+def test_stil_css_renkleri_tek_yerde():
+    """stil.css tek başına yayınlanır: hex yalnız :root'ta bir kez; yeşil "iyi" yok; değerler tokens.css ile aynı."""
+    import re
+    css = (Path(gd.__file__).parent / "gelecek_stil" / "stil.css").read_text()
+    kok = re.search(r":root \{(.*?)\n\}", css, re.S)
+    assert kok and not re.findall(r"#[0-9a-fA-F]{3,6}\b", css.replace(kok.group(0), ""))
+    assert "--good" not in css and "#0ca30c" not in css
+    tokens = (Path(gd.__file__).parent / "static" / "tokens.css").read_text()
+    tv = dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{3,6})\b", tokens))
+    sv = dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{3,6})\b", kok.group(1)))
+    for ad in ("text", "text-2", "muted", "accent", "accent-ink", "warn", "bad", "kat-ders", "kat-ogrenme", "kat-uretim",
+               "kat-operasyon", "kat-diger", "daginik"):
+        assert sv[ad].lower() == tv[ad].lower(), ad

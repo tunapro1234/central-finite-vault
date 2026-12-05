@@ -1,25 +1,20 @@
-/* /saglik — sağlık paneli (giriş arkasında). Renkler style.css ile aynı aile; grafik paleti
-   dataviz doğrulayıcısından geçti (koyu zemin #17181c): #6d8cff, #d4803a. */
-:root {
-  color-scheme: dark;
-  --bg: #17181c; --line: #34363e; --line2: #4a4d57; --text: #d8d8dc; --muted: #8b8d96;
-  --accent: #6d8cff; --kahve: #d4803a; --tag: #f0a35e;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text);
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-a { color: var(--accent); text-decoration: none; }
+/* /saglik — sağlık paneli (giriş arkasında; sağlık verisi YALNIZ burada). Renk yalnız tokens.css değişkeni:
+   ana seri --accent, ikinci seri (kahve öncesi / iç sınır) --saglik, üstte 4 px --saglik şeridi (PLAN §4.10). */
+:root { --line2: var(--line-2); --kahve: var(--saglik); --tag: var(--muted); }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); font-feature-settings: "tnum" 1; }
+a { color: var(--accent-ink); text-decoration: none; }
 small { color: var(--muted); }
 
-.ust { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px;
-  border-bottom: 1px solid var(--line); }
-.marka { color: var(--text); font-weight: 700; letter-spacing: .04em; }
-.bas { font-weight: 600; }
-.tag { font-size: 11px; font-weight: 500; color: var(--tag); border: 1px solid currentColor; border-radius: 4px;
-  padding: 0 5px; }
+.ust { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 860px; margin: 0 auto;
+  padding: 24px 16px 0; border-top: 4px solid var(--saglik); }
+.ust .marka { display: none; }
+.bas { font-weight: 600; font-size: var(--t-h1); letter-spacing: -.01em; }
+.tag { font-size: var(--t-small); font-weight: 500; color: var(--text-2); background: var(--bg-2); border-radius: 13px;
+  padding: 2px 10px; }
 .aralik { margin-left: auto; display: flex; gap: 4px; }
-.aralik a { color: var(--muted); padding: 4px 10px; border: 1px solid transparent; border-radius: 7px; }
-.aralik a.on { color: var(--text); border-color: var(--line); }
+.aralik a { color: var(--muted); padding: 6px 12px; border-radius: 10px; min-height: 36px; display: inline-flex; align-items: center; }
+.aralik a.on { color: var(--text); background: var(--bg-2); }
+body > .ust { position: static; }
 
 main { max-width: 860px; margin: 0 auto; padding: 28px 16px 48px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 28px 24px; margin-bottom: 44px; }

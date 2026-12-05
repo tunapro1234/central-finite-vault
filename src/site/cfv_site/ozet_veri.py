@@ -89,17 +89,35 @@ def _harita_sentetik(bugun: dt.date) -> dict:
 
 
 # ------------------------------------------------------------------------------------------- bugün (canlı)
-def _baslik_canli(odak: float, t: float, tahmin_simdi: float | None, normal_simdi: float | None,
-                  tahmin_son: float | None) -> str:
-    if t < 7 or (odak < 1 and (tahmin_simdi or 0) < 10):
+def fark_hesapla(odak: float, t: float, tahmin_simdi: float | None, normal_simdi: float | None) -> dict | None:
+    """Bugün kartının TEK karşılaştırması: başlık da grafik etiketi de bunu yazar (tek kaynak, tek yuvarlama).
+    dk = round(odak − referans) tam dakika. Sayılan odak yokken ya da 11:00'den önce altındaysa None (sabah cezası yok)."""
+    ref, ad = (tahmin_simdi, "tahmin") if tahmin_simdi else (normal_simdi, "normal")
+    if odak < 1 or not ref or ref < 10:
+        return None
+    dk = int(round(odak - ref))
+    if dk < 0 and t < ozet.BASLANGIC_SAAT:
+        return None
+    return {"dk": dk, "ref": ad, "ayni": abs(dk) < ozet.AYNI_DK}
+
+
+def fark_metni(f: dict) -> str:
+    """'tahminin 1 sa 02 dk altında' · 'normal günün 20 dk üstünde' · 'tahminle aynı' ("geride" denmez)."""
+    if f["ayni"]:
+        return "tahminle aynı" if f["ref"] == "tahmin" else "normal günle aynı"
+    ad = "tahminin" if f["ref"] == "tahmin" else "normal günün"
+    return f"{ad} {ozet.sa_dk(abs(f['dk']))} {'üstünde' if f['dk'] > 0 else 'altında'}"
+
+
+def _baslik_canli(odak: float, t: float, son: float | None, fark: dict | None, tahmin_son: float | None) -> str:
+    if t < 7 or odak < 1:
+        bas = "Bugün henüz laptop verisi yok" if son is None and t >= 7 else "Bugün henüz sayılan odak yok"
         if tahmin_son:
-            return f"Bugün henüz odak yok; tahmin günü {ozet.sa_dk(tahmin_son)} odakla bitireceğini söylüyor."
-        return "Bugün henüz odak yok."
+            return f"{bas}; tahmin günün {ozet.sa_dk(tahmin_son)} odakla biteceğini söylüyor."
+        return bas + "."
     s = f"Bugün şu ana kadar {ozet.sa_dk(odak)} odak"
-    ref, ad = (tahmin_simdi, "tahminin") if tahmin_simdi else (normal_simdi, "normal günün")
-    if ref and ref >= 10:
-        f = odak - ref
-        s += (f", {ad} tam hizasında" if abs(f) < 5 else f", {ad} {ozet.sa_dk(abs(f))} {'önünde' if f > 0 else 'gerisinde'}")
+    if fark:
+        s += ", " + fark_metni(fark)
     return s + "."
 
 
@@ -112,9 +130,13 @@ def canli(simdi: dt.datetime | None = None, sentetik: bool = True) -> dict:
     odak = at(d["gercek"], tg) if d["gercek"] else 0.0
     ta = d.get("tahmin")
     d["odak"] = round(odak, 1)
-    d["tahmin_simdi"] = round(at(ta["egri"], t), 1) if ta else None
-    d["normal_simdi"] = round(at(d["normal"], t), 1) if d.get("normal") else None
-    d["baslik"] = _baslik_canli(odak, t, d["tahmin_simdi"], d["normal_simdi"], ta["nokta"] if ta else None)
+    # karşılaştırma verinin geldiği ana (tg) göre: tahmin/normal o saatteki değeriyle (grafikteki noktalarla aynı an)
+    d["tahmin_simdi"] = round(at(ta["egri"], tg), 1) if ta else None
+    d["normal_simdi"] = round(at(d["normal"], tg), 1) if d.get("normal") else None
+    d["fark"] = fark_hesapla(odak, t, d["tahmin_simdi"], d["normal_simdi"])
+    if d["fark"]:
+        d["fark"]["t"] = round(tg, 3)
+    d["baslik"] = _baslik_canli(odak, t, d.get("son"), d["fark"], ta["nokta"] if ta else None)
     d["saat"] = f"{simdi.hour:02d}:{simdi.minute:02d}"
     # gerçekleşen eğri: yalnız veri anına kadar (sonrası null → çizgi orada biter)
     kes = int(tg * 4)
@@ -285,10 +307,9 @@ def veri(ctx: dict, canli_d: dict, harita_d: dict) -> dict:
         o = v["odak"] if v else None
         gunler.append({"g": g.isoformat(), "o": None if o is None else round(o, 1), "tip": ozet.gun_tipi(o, normal),
                        "c": kume.get(g.isoformat()), "k": Z.get(g.isoformat())})
-    from cfv import hakem
     hd = [{"ad": x["ad"], "deger": x["deger"], "taban": x["taban"], "hedef": x["hedef"], "metin": x["metin"],
-           "hedef_metin": x["hedef_metin"], "taban_metin": hakem.bicim(x.get("olcu", ""), x["taban"]),
-           "durum": x["durum"], "sinif": ozet.DURUM_SINIF.get(x["durum"], "yok"), "aralik": x.get("aralik")}
+           "hedef_metin": x["hedef_metin"], "taban_metin": ozet.bicim(x.get("olcu", ""), x["taban"]),
+           "durum": ozet.durum_ad(x["durum"]), "sinif": ozet.DURUM_SINIF.get(x["durum"], "yok"), "aralik": x.get("aralik")}
           for x in ctx["hedefler"]]
     return {
         "sentetik": ctx["sentetik"], "bugun": bugun.isoformat(), "normal": None if normal is None else round(normal, 1),

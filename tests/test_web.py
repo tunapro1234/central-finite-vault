@@ -207,7 +207,12 @@ PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
              "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
              "/zaman", "/static/ozet.css", "/static/ozet.js", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",
-             "/veri", "/olmayan"]
+             "/veri", "/?eski=1", "/hafta", "/kesif", "/gun/2024-01-02", "/api/kokpit", "/api/simdi",
+             "/static/kokpit.js", "/static/kokpit.css", "/static/bicim.js", "/static/vendor/number-flow-0.6.2.min.js",
+             "/olmayan"]   # /olmayan SON kalır (test_login_flow PROTECTED[:-1])
+# giriş sayfasının stili oturumsuz açılır (veri içermez)
+ACIK = ["/static/tokens.css", "/static/temel.css", "/static/favicon.svg", "/static/font/hanken-grotesk-latin.woff2",
+        "/static/font/hanken-grotesk-latin-ext.woff2"]
 
 
 def test_nothing_without_session(server):
@@ -216,6 +221,10 @@ def test_nothing_without_session(server):
         assert r.status in (303, 401), p
         assert len(data) < 40, p
         assert r.getheader("X-Robots-Tag") is None  # nginx ekler (çift başlık olmasın)
+    for p in ACIK:
+        r, data = req(server, "GET", p)
+        assert r.status == 200 and len(data) > 100, p
+    assert req(server, "GET", "/static/../server.py")[0].status in (303, 401, 404)
     r, data = req(server, "GET", "/robots.txt")
     assert b"Disallow: /" in data
     # sahte çerez
@@ -442,7 +451,19 @@ def test_saglik_http(server, store, tmp_path, monkeypatch):
 
 def test_ozet_http(server):
     cookie = login(server)[0].getheader("Set-Cookie").split(";")[0]
+    # yeni Bugün (kokpit): tek modül betik, nonce'lu CSP (NumberFlow gölge stili), satır içi betik yok
     r, body = req(server, "GET", "/", headers={"Cookie": cookie})
+    t = body.decode()
+    assert r.status == 200 and "örnek veri" in t.lower() and "no-store" in r.getheader("Cache-Control")
+    assert re.findall(r"<script[^>]*>", t) == ['<script type="module" src="/static/kokpit.js">']
+    csp = r.getheader("Content-Security-Policy")
+    nonce = re.search(r'data-nonce="([^"]+)"', t).group(1)
+    assert f"'nonce-{nonce}'" in csp and "script-src 'self'" in csp and "unsafe-eval" not in csp
+    assert "style-src-attr 'unsafe-inline'" in csp and "script-src 'self';" in csp
+    for sekme in ('href="/"', 'href="/hafta"', 'href="/kesif"', 'href="/saglik"'):
+        assert sekme in t
+    # eski Özet ?eski=1 ile açık
+    r, body = req(server, "GET", "/?eski=1", headers={"Cookie": cookie})
     t = body.decode()
     assert r.status == 200 and "örnek veri" in t and "no-store" in r.getheader("Cache-Control")
     # yalnız iki script: çalışmayan JSON veri bloğu + dış /static/ozet.js (satır içi çalıştırılabilir kod yok)
@@ -451,7 +472,10 @@ def test_ozet_http(server):
     csp = r.getheader("Content-Security-Policy")
     assert "style-src 'self'" in csp and "script-src 'self'" in csp and "unsafe-inline" not in csp
     r, body = req(server, "GET", "/zaman", headers={"Cookie": cookie})
-    assert r.status == 200 and b"app.js" in body
+    assert r.status == 200 and b"app.js" in body and b'class="ust-cubuk"' in body
+    for p in ("/hafta", "/kesif"):
+        r, body = req(server, "GET", p, headers={"Cookie": cookie})
+        assert r.status == 200 and b'class="ust-cubuk"' in body and b"<script" not in body, p
     # gelecek paneli sayfaları sentetik modda kapalı: gerçek dosya okunmaz
     for p in ("/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html"):
         r, body = req(server, "GET", p, headers={"Cookie": cookie})
@@ -508,11 +532,13 @@ def test_veri_haritasi_gercek_mod(dbfile, tmp_path, monkeypatch):
         assert r.status in (303, 401) and b"sentetik" not in body              # oturumsuz: veri yok
         app.auth.valid = lambda tok: True
         r, body = req(port, "GET", "/veri")
-        assert r.status == 200 and body == sayfa.read_bytes()
+        t = body.decode()
+        assert r.status == 200 and t.startswith("<!doctype html>") and 'class="ust-cubuk"' in t   # kabuk çubuğu eklendi
+        assert "<p>sentetik 12 kayıt</p>" in t and "<title>Veri haritası</title>" in t
         csp = r.getheader("Content-Security-Policy")
         assert "default-src 'none'" in csp and "script-src" not in csp and "no-store" in r.getheader("Cache-Control")
         sayfa.write_text("<!doctype html><p>yenilendi</p>", encoding="utf-8")
-        assert req(port, "GET", "/veri")[1] == b"<!doctype html><p>yenilendi</p>"   # önbellek yok
+        assert b"<p>yenilendi</p>" in req(port, "GET", "/veri")[1]                  # önbellek yok
         sayfa.unlink()
         assert req(port, "GET", "/veri")[0].status == 404
         app.auth.configured = lambda: False                                        # şifre dosyası yok → kapalı

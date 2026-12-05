@@ -36,13 +36,20 @@ NORMAL_GUN = 28            # "normal" = son 28 PC gününün medyanı
 CUBUK_GUN = 14             # Bugün grafiğinde gösterilen geçmiş gün
 TAKVIM_HAFTA = 9
 DUSUK, IYI = 0.6, 1.25     # gün tipi eşikleri (normalin katı)
+BASLANGIC_SAAT = 11        # bundan önce "altında" karşılaştırması yazılmaz (PLAN §4.1 "başlangıç": sabah cezası yok)
+AYNI_DK = 5                # tahminle fark bundan küçükse "aynı" (PLAN §4.1)
 GORUNEN_HEDEF = 6          # fazlası "diğer hedefler" altında
-# zaman grupları: (anahtar, ad, kovalar) — sıra kategorik palet sırası (ozet.css k1..k5)
+# zaman grupları: (anahtar, ad, kovalar) — sıra ozet.css k1..k5 sırası (PLAN §5 kategori seti + griler)
 GRUPLAR = (("ders", "Ders + öğrenme", ("ders", "ogrenme")), ("uretim", "Üretim", ("uretim",)),
            ("operasyon", "Operasyon", ("operasyon",)), ("review", "Review", ("review",)),
            ("diger", "Diğer (bürokrasi, meta, kişisel)", ("burokrasi", "meta", "kisisel")))
 DURUM_SINIF = {"hedefte": "iyi", "sınırda": "iyi", "ilerliyor": "orta", "geride": "kotu", "sınır aşıldı": "kotu",
                "veri yok": "yok"}
+# hakem.hedef_durumu'nun durum adları → ekranda görünen ad (PLAN ilke 7: "geride" denmez)
+DURUM_AD = {"geride": "tabanda", "sınırda": "sınır içinde"}
+# başlık sayımı: (görünen ad, hangi durumlar) — sıralı; listede olmayan durum kendi adıyla sona eklenir
+DURUM_GRUP = (("hedefte", ("hedefte", "sınırda")), ("ilerliyor", ("ilerliyor",)), ("tabanda", ("geride",)),
+              ("sınırı aştı", ("sınır aşıldı",)))
 
 
 def _e(s) -> str:
@@ -54,6 +61,18 @@ def sa_dk(dk: float) -> str:
     if dk < 60:
         return f"{dk} dk"
     return f"{dk // 60} sa {dk % 60:02d} dk" if dk % 60 else f"{dk // 60} sa"
+
+
+def durum_ad(durum: str) -> str:
+    return DURUM_AD.get(durum, durum)
+
+
+def bicim(olcu: str, v) -> str:
+    """hakem.bicim; gün sayısı ondalıksız ("0,0 gün/hf" değil "0 gün/hf")."""
+    from cfv import hakem
+    if v is not None and hakem.OLCULER.get(olcu, ("", "sa", False))[1] == "gun":
+        return f"{int(round(v))} gün/hf"
+    return hakem.bicim(olcu, v)
 
 
 def hafta_gunleri(g: dt.date) -> list[dt.date]:
@@ -107,8 +126,8 @@ def gercek_topla(simdi: dt.datetime) -> dict:
             if h.get("saglik") or h["olcu"] in hakem.SAGLIK_OLCU:
                 continue
             x = hakem.hedef_durumu(h, b.get(h["olcu"]))
-            x["metin"] = hakem.bicim(h["olcu"], x["deger"])
-            x["hedef_metin"] = hakem.bicim(h["olcu"], h["hedef"])
+            x["metin"] = bicim(h["olcu"], x["deger"])
+            x["hedef_metin"] = bicim(h["olcu"], h["hedef"])
             if h["olcu"] == "ogrenme_sa" and b.get("_ogrenme_olcu") == "tarz":
                 x["aralik"] = ogrenme_aralik(bugun)
             hedefler.append(x)
@@ -182,7 +201,7 @@ def sentetik_topla(simdi: dt.datetime, seed: int = 7) -> dict:
             ("Bürokrasi payı", "burokrasi_pay", 0.07, 0.05, "azalt", 0.06, "pay")):
         from cfv import hakem
         x = hakem.hedef_durumu({"ad": ad, "olcu": olcu, "taban": taban, "hedef": hedef, "yon": yon}, v)
-        x["metin"], x["hedef_metin"] = hakem.bicim(olcu, v), hakem.bicim(olcu, hedef)
+        x["metin"], x["hedef_metin"] = bicim(olcu, v), bicim(olcu, hedef)
         if olcu == "ogrenme_sa":
             x["aralik"] = "büyük olasılıkla 0,4–1,8 sa"
         hedefler.append(x)
@@ -209,14 +228,18 @@ def gun_tipi(odak: float | None, normal: float | None) -> str:
 
 
 def baslik_bugun(ctx: dict, normal: float | None) -> str:
+    """Statik yedek başlık (JS'siz). Sayılan odak yokken "0 dk" yazmaz; 11:00'den önce normalin altını söylemez."""
     x, n = ctx["bugun_odak"], ctx["normal_simdi"]
-    if ctx["t"] < 7 or (x < 1 and (n or 0) < 10):
-        return ("Bugün henüz odak yok; normal bir gün " + sa_dk(normal) + " odakla biter.") if normal else "Bugün henüz odak yok."
+    if ctx["t"] < 7 or x < 1:
+        return ("Bugün henüz sayılan odak yok; normal bir gün " + sa_dk(normal) + " odakla biter.") if normal else \
+            "Bugün henüz sayılan odak yok."
     s = f"Bugün: {sa_dk(x)} odak"
     if n and n >= 10:
         f = x / n - 1
-        s += (", bu saate kadar normal civarı" if abs(f) < 0.1 else
-              f", bu saate kadar normalin %{abs(f) * 100:.0f} {'üstü' if f > 0 else 'altı'}")
+        if abs(f) < 0.1:
+            s += ", bu saate kadar normal civarı"
+        elif f > 0 or ctx["t"] >= BASLANGIC_SAAT:
+            s += f", bu saate kadar normalin %{abs(f) * 100:.0f} {'üstü' if f > 0 else 'altı'}"
     return s + "."
 
 
@@ -230,15 +253,26 @@ def iyelik(n: int) -> str:
     return f"{n}'{ek}"
 
 
+def hedef_sayimi(hd: list[dict]) -> list[tuple[str, int]]:
+    """[(görünen ad, sayı)] — her hedef tam bir kez sayılır (toplam = len(hd)); "veri yok" en sonda."""
+    grup = {d: ad for ad, ds in DURUM_GRUP for d in ds}
+    say: dict[str, int] = {}
+    for x in hd:
+        ad = grup.get(x["durum"]) or durum_ad(x["durum"])
+        say[ad] = say.get(ad, 0) + 1
+    sira = [ad for ad, _ in DURUM_GRUP] + sorted(k for k in say if k not in {a for a, _ in DURUM_GRUP} and k != "veri yok")
+    return [(ad, say[ad]) for ad in sira + ["veri yok"] if say.get(ad)]
+
+
 def baslik_hedef(hd: list[dict]) -> str:
     if not hd:
         return "Hedef dosyası yok."
-    say: dict[str, int] = {}
-    for x in hd:
-        k = DURUM_SINIF.get(x["durum"], "yok")
-        say[k] = say.get(k, 0) + 1
-    p = [f"{iyelik(say[k])} {ad}" for k, ad in (("iyi", "hedefte"), ("orta", "ilerliyor"), ("kotu", "geride")) if say.get(k)]
-    return (f"Bu hafta {len(hd)} hedefin " + ", ".join(p) + ".") if p else "Bu hafta hedefler için veri yok."
+    s = hedef_sayimi(hd)
+    if all(ad == "veri yok" for ad, _ in s):
+        return "Bu hafta hedefler için veri yok."
+    p = [f"{iyelik(n)} {ad}" for ad, n in s if ad != "veri yok"]
+    p += [f"{iyelik(n)} için veri yok" for ad, n in s if ad == "veri yok"]
+    return f"Bu hafta {len(hd)} hedefin " + ", ".join(p) + "."
 
 
 def paylar(k: dict) -> dict:
@@ -306,7 +340,7 @@ def iki(fn, *a) -> str:
 def svg_bugun(ctx: dict, normal: float | None, W: int, cls: str) -> str:
     gunler = [ctx["bugun"] - dt.timedelta(days=k) for k in range(CUBUK_GUN, 0, -1)] + [ctx["bugun"]]
     deg = [(ctx["gunler"].get(g.isoformat()) or {}).get("odak") for g in gunler[:-1]] + [ctx["bugun_odak"]]
-    H, SOL, ALT, UST = 190, 34, 26, 14
+    H, SOL, ALT, UST = 190, 42, 26, 14
     ymax = max([v or 0 for v in deg] + [normal or 0, ctx["normal_simdi"] or 0, 60])
     ymax = 60 * (int(ymax // 60) + 1)
     n = len(gunler)
@@ -319,7 +353,7 @@ def svg_bugun(ctx: dict, normal: float | None, W: int, cls: str) -> str:
     o = [f'<svg class="grafik {cls}" viewBox="0 0 {W} {H}" role="img" aria-label="Son {CUBUK_GUN} gün ve bugün, günlük odak">']
     for v in range(0, ymax + 1, 60 if ymax <= 300 else 120):
         o.append(f'<line class="izgara" x1="{SOL}" x2="{W}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/>'
-                 f'<text class="eksen" x="{SOL - 6}" y="{Y(v) + 4:.1f}" text-anchor="end">{v // 60}s</text>')
+                 f'<text class="eksen" x="{SOL - 6}" y="{Y(v) + 4:.1f}" text-anchor="end">{v // 60} sa</text>')
     for i, (g, v) in enumerate(zip(gunler, deg)):
         x = SOL + adim * i + (adim - bw) / 2
         son = i == n - 1
@@ -365,6 +399,7 @@ def svg_hedefler(hd: list[dict], W: int, cls: str) -> str:
             return x0 + (v / vmax) * (x1 - x0)
 
         sinif = DURUM_SINIF.get(x["durum"], "yok")
+        dad = durum_ad(x["durum"])
         ty = y0 + 13 if dar else yb + 4
         o.append(f'<text class="h-ad" x="0" y="{ty:.1f}">{_e(x["ad"])}</text>')
         if x.get("aralik"):
@@ -380,13 +415,13 @@ def svg_hedefler(hd: list[dict], W: int, cls: str) -> str:
                 o.append(f'<line class="h-yol {sinif}" x1="{X(x["taban"]):.1f}" x2="{X(x["deger"]):.1f}" '
                          f'y1="{yb:.1f}" y2="{yb:.1f}"/>')
             o.append(f'<circle class="h-nokta {sinif}" cx="{X(x["deger"]):.1f}" cy="{yb:.1f}" r="6">'
-                     f'<title>{_e(x["ad"])}: {_e(x["metin"])} ({_e(x["durum"])})</title></circle>')
+                     f'<title>{_e(x["ad"])}: {_e(x["metin"])} ({_e(dad)})</title></circle>')
         if dar:
             o.append(f'<text class="h-deger" x="{W}" y="{ty:.1f}" text-anchor="end">{_e(x["metin"])}</text>'
-                     f'<text class="h-alt {sinif}" x="{W}" y="{yb + 4:.1f}" text-anchor="end">{_e(x["durum"])}</text>')
+                     f'<text class="h-alt {sinif}" x="{W}" y="{yb + 4:.1f}" text-anchor="end">{_e(dad)}</text>')
         else:
             o.append(f'<text class="h-deger" x="{W}" y="{yb - 1:.1f}" text-anchor="end">{_e(x["metin"])}</text>'
-                     f'<text class="h-alt {sinif}" x="{W}" y="{yb + 13:.1f}" text-anchor="end">{_e(x["durum"])} · '
+                     f'<text class="h-alt {sinif}" x="{W}" y="{yb + 13:.1f}" text-anchor="end">{_e(dad)} · '
                      f'hedef {_e(x["hedef_metin"])}</text>')
     o.append("</svg>")
     return "".join(o)
@@ -415,7 +450,7 @@ def svg_zaman(ctx: dict, W: int, cls: str) -> str:
             o.append(f'<rect class="k{j + 1}" x="{x:.1f}" y="{y}" width="{ww:.1f}" height="{bh}">'
                      f'<title>{_e(gad)}: %{p[key] * 100:.0f} ({sa_dk(k[key] / max(1, n))}/gün)</title></rect>')
             if ww >= 34:
-                o.append(f'<text class="z-etk{" koyu" if j in (2, 3) else ""}" x="{x + ww / 2:.1f}" y="{y + bh / 2 + 4:.1f}" '
+                o.append(f'<text class="z-etk{" koyu" if j in (3, 4) else ""}" x="{x + ww / 2:.1f}" y="{y + bh / 2 + 4:.1f}" '
                          f'text-anchor="middle">%{p[key] * 100:.0f}</text>')
             x += w
     o.append("</svg>")
@@ -495,6 +530,7 @@ def sayfa(ctx: dict, v: dict | None = None) -> str:
     return f"""<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>CFV Özet</title>
+<link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/ozet.css">
 {gomulu}</head><body>
 <header class="ust"><a class="marka" href="/">CFV</a>{tag}

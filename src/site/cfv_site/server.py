@@ -9,7 +9,10 @@ Oturumsuz açılabilen yalnız: GET /login, POST /login, GET /robots.txt. Geri k
 Gerçek veri (CFV_SITE_REQUIRE_SYNTHETIC kapalı, Tuna kararı 2026-12-04) YALNIZ şifre dosyası varken açılır:
 şifre yoksa giriş 503, oturum geçersiz, Store.model() NotSynthetic (503) — hiçbir uç gerçek veri dönmez.
 
-Sayfalar: /  Özet (4 görsel) · /saglik  sağlık · /zaman  zaman çizgisi + eşleşmeler (eski ana sayfa) ·
+Oturumsuz ayrıca: /static/{tokens.css,temel.css,favicon.svg,font/*} (giriş sayfası stili; veri yok).
+
+Sayfalar (Faz 1 kabuğu: 4 sekme): /  Bugün (kokpit) · /gun/<tarih>  geçmiş gün · /?eski=1  eski Özet (3 hafta) ·
+/hafta  Hedefler + Günler · /kesif  giriş karoları · /saglik  sağlık · /zaman  zaman çizgisi + eşleşmeler ·
 /ayrinti/bugun-model-vs-ben.html, /ayrinti/boyle-devam-edersen.html  gelecek paneli (gerçek veri modunda) ·
 /veri  veri haritası (cfv-main üretir: CFV_SITE_VERI tek dosya; sağlık sayıları içerir → yalnız gerçek modda, girişle).
 """
@@ -34,19 +37,46 @@ from urllib.parse import parse_qs, urlsplit
 
 from cfv import db
 from cfv_site import auth as authmod
-from cfv_site import ozet, ozet_veri, saglik
+from cfv_site import kabuk, kokpit, ozet, ozet_veri, saglik
 from cfv_site.data import NotSynthetic, Store
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css", "saglik.css": "text/css", "ozet.css": "text/css",
-                "ozet.js": "text/javascript",
-                "d3-force.bundle.min.js": "text/javascript"}
+                "ozet.js": "text/javascript", "d3-force.bundle.min.js": "text/javascript",
+                "tokens.css": "text/css", "temel.css": "text/css", "kokpit.css": "text/css", "hafta.css": "text/css",
+                "kokpit.js": "text/javascript", "bicim.js": "text/javascript", "favicon.svg": "image/svg+xml",
+                "vendor/number-flow-0.6.2.min.js": "text/javascript",
+                "font/hanken-grotesk-latin.woff2": "font/woff2", "font/hanken-grotesk-latin-ext.woff2": "font/woff2"}
+# oturumsuz da sunulur: giriş sayfasının stili (veri içermez)
+STATIC_ACIK = {"tokens.css", "temel.css", "favicon.svg", "font/hanken-grotesk-latin.woff2",
+               "font/hanken-grotesk-latin-ext.woff2"}
+GUN_YOL = re.compile(r"^/gun/(\d{4}-\d{2}-\d{2})$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 THUMB_SIZES = (240, 720)
 _thumb_sem = threading.Semaphore(2)  # /mnt/depo1 SMR: aynı anda en çok 2 dönüştürme
 
 CSP_APP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# kabuk sayfaları: SSR konumlar style="left:…" taşır → yalnız öznitelik stili serbest (öğe stili 'self')
+CSP_KABUK = ("default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; "
+             "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def csp_kokpit(nonce: str) -> str:
+    """Bugün: NumberFlow gölge DOM'una <style nonce> ekler; SSR konumlar style özniteliğinde."""
+    return (f"default-src 'self'; img-src 'self' data:; style-src 'self' 'nonce-{nonce}'; "
+            f"style-src-elem 'self' 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; script-src 'self'; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def simdi_al():
+    """Şimdiki an (önizleme/test bunu değiştirir)."""
+    import datetime as _dt
+
+    from cfv.timeutil import DEFAULT_TZ
+    return _dt.datetime.now(DEFAULT_TZ)
+
+
 # gelecek paneli sayfaları tek dosya (gömülü stil + font); script yok
 CSP_PANEL = ("default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; "
              "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -68,15 +98,13 @@ def allowed_origins() -> set[str]:
 
 LOGIN_HTML = """<!doctype html><html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>CFV — giriş</title><style nonce="{nonce}">
-:root{{color-scheme:dark}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#17181c;
-color:#d8d8dc;font:15px/1.4 system-ui,sans-serif}}form{{width:min(320px,calc(100vw - 32px));display:grid;gap:12px}}
-h1{{font-size:18px;font-weight:600;margin:0}}.slogan{{color:#8b8d96;font-style:italic;font-size:13px;margin:-8px 0 4px}}input{{font:inherit;padding:10px 12px;border-radius:8px;
-border:1px solid #3a3c44;background:#202228;color:inherit}}button{{font:inherit;padding:10px;border-radius:8px;
-border:0;background:#6d8cff;color:#0d0f14;font-weight:600;cursor:pointer}}p{{margin:0;color:#ff8f8f;font-size:13px}}
-</style></head><body><form method="post" action="/login"><h1>CFV</h1><div class="slogan">put yourself in a flash disk</div>{msg}
-<input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Şifre"
-placeholder="Şifre"><button>Giriş</button></form></body></html>"""
+<title>CFV · giriş</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/tokens.css"><link rel="stylesheet" href="/static/temel.css"></head>
+<body><main class="giris"><form method="post" action="/login" class="{sinif}"><h1><svg class="logo" viewBox="0 0 24 24"
+aria-hidden="true"><circle cx="12" cy="12" r="8.5" class="logo-iz"/><path d="M12 3.5a8.5 8.5 0 1 1-8.1 11" class="logo-dolu"/>
+</svg>CFV</h1><label for="sifre" class="etiket">Şifre</label>
+<input id="sifre" type="password" name="password" autocomplete="current-password" autofocus required>{msg}
+<button class="dugme birincil">Giriş</button></form></main></body></html>"""
 
 NOT_CONFIGURED = """<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">
 <title>CFV</title><p>Şifre ayarlanmamış.</p>"""
@@ -200,6 +228,8 @@ def make_handler(app: App):
                     return self.send(200, b"User-agent: *\nDisallow: /\n", cache="public, max-age=86400")
                 if path == "/login":
                     return self.login_page(q)
+                if path.startswith("/static/") and path[len("/static/"):] in STATIC_ACIK:
+                    return self.static(path[len("/static/"):])
                 if not app.auth.valid(self.token()):
                     return self.deny(path)
                 return self.authed_get(path, q)
@@ -241,11 +271,11 @@ def make_handler(app: App):
                 return self.send(503, NOT_CONFIGURED.encode(), "text/html; charset=utf-8")
             if app.auth.valid(self.token()):
                 return self.redirect("/")
-            nonce = secrets.token_urlsafe(16)
-            msg = {"1": "<p>Şifre yanlış.</p>", "2": "<p>Çok fazla deneme. Biraz sonra tekrar dene.</p>"}.get(q.get("e"), "")
-            page = LOGIN_HTML.format(nonce=nonce, msg=msg).encode()
-            csp = (f"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self'; "
-                   f"frame-ancestors 'none'; base-uri 'none'")
+            msg = {"1": '<p class="hata-metni">Şifre yanlış.</p>',
+                   "2": '<p class="hata-metni">Çok fazla deneme. Biraz sonra tekrar dene.</p>'}.get(q.get("e"), "")
+            page = LOGIN_HTML.format(msg=msg, sinif="hata" if msg else "").encode()
+            csp = ("default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; "
+                   "frame-ancestors 'none'; base-uri 'none'")
             self.send(200, page, "text/html; charset=utf-8", csp=csp)
 
         def login_post(self):
@@ -267,6 +297,11 @@ def make_handler(app: App):
         # ---------------------------------------------------------- oturumlu
         def authed_get(self, path: str, q: dict):
             s = app.store
+            gm = GUN_YOL.match(path)
+            if (path == "/" and q.get("eski") != "1") or gm or path in ("/api/kokpit", "/api/simdi"):
+                return self.kokpit(path, q, gm)
+            if path in ("/hafta", "/kesif"):
+                return self.kabuk_sayfa(path)
             if path == "/" or path.startswith("/api/ozet"):
                 sent = s.require_synthetic
                 if not sent and not app.gercek_acik():
@@ -286,30 +321,30 @@ def make_handler(app: App):
                     return self.json(onbellek(("gun", sent, g), 60, lambda: ozet_veri.gun_detay(g, sent)))
                 return self.json({"error": "yok"}, 404)
             if path in ("/zaman", "/index.html"):
-                return self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8",
-                                 cache="private, no-cache")
+                metin = kabuk.enjekte((STATIC / "index.html").read_text(encoding="utf-8"), "kesif", css_ekle=True)
+                return self.send(200, metin.encode(), "text/html; charset=utf-8", cache="private, no-cache",
+                                 csp=CSP_KABUK)
             if path.startswith("/ayrinti/") and path[len("/ayrinti/"):] in PANEL_SAYFA:
                 if not app.gercek_acik():
-                    return self.send(200, KAPALI_HTML.encode(), "text/html; charset=utf-8", cache="private, no-store")
-                return self.send(200, panel_sayfa(PANEL_SAYFA[path[len("/ayrinti/"):]]).encode(),
-                                 "text/html; charset=utf-8", cache="private, no-store", csp=CSP_PANEL)
+                    return self.kapali()
+                metin = kabuk.enjekte(panel_sayfa(PANEL_SAYFA[path[len("/ayrinti/"):]]), "kesif", css_ekle=False)
+                return self.send(200, metin.encode(), "text/html; charset=utf-8", cache="private, no-store",
+                                 csp=CSP_PANEL)
             if path.startswith("/static/"):
-                name = path[len("/static/"):]
-                if name not in STATIC_FILES:
-                    return self.send(404, b"yok")
-                return self.send(200, (STATIC / name).read_bytes(), STATIC_FILES[name] + "; charset=utf-8",
-                                 cache="private, no-cache")
+                return self.static(path[len("/static/"):])
             if path == "/saglik":   # sağlık paneli: yalnız burada, giriş arkasında (statik sayfalarda yok)
                 gun = int(q.get("gun", 90)) if q.get("gun", "90").isdigit() else 90
-                return self.send(200, saglik.sayfa(saglik.topla(gun=gun, sentetik_sart=s.require_synthetic)).encode(),
-                                 "text/html; charset=utf-8", cache="private, no-store")
+                metin = saglik.sayfa(saglik.topla(gun=gun, sentetik_sart=s.require_synthetic))
+                return self.send(200, kabuk.enjekte(metin, "saglik").encode(), "text/html; charset=utf-8",
+                                 cache="private, no-store", csp=CSP_KABUK)
             if path == "/veri":     # veri haritası: sayı/tarih/kaynak adı + sağlık sayıları → yalnız gerçek modda
                 if not app.gercek_acik():
-                    return self.send(200, KAPALI_HTML.encode(), "text/html; charset=utf-8", cache="private, no-store")
+                    return self.kapali()
                 vp = Path(os.environ.get("CFV_SITE_VERI", VERI_VARSAYILAN))
                 if not vp.is_file():
                     return self.send(404, "veri haritası henüz üretilmedi".encode())
-                return self.send(200, vp.read_bytes(), "text/html; charset=utf-8", cache="private, no-store",
+                metin = kabuk.enjekte(vp.read_text(encoding="utf-8"), "kesif", css_ekle=False)
+                return self.send(200, metin.encode(), "text/html; charset=utf-8", cache="private, no-store",
                                  csp=CSP_PANEL)    # her istekte diskten: yenileme anında görünür
             if path == "/api/meta":
                 return self.json(s.meta())
@@ -338,6 +373,69 @@ def make_handler(app: App):
             if m:
                 return self.thumb(int(m.group(1)), int(q.get("s", 240)))
             return self.json({"error": "yok"}, 404)
+
+        def static(self, name: str):
+            if name not in STATIC_FILES:
+                return self.send(404, b"yok")
+            ct = STATIC_FILES[name]
+            if ct.startswith("text/") or ct.endswith("+xml"):
+                ct += "; charset=utf-8"
+            # sürümlü vendor ve font değişmez; diğerleri her açılışta doğrulanır
+            cache = "public, max-age=31536000, immutable" if name.startswith(("vendor/", "font/")) else "private, no-cache"
+            return self.send(200, (STATIC / name).read_bytes(), ct, cache=cache)
+
+        def kapali(self):
+            sayfa_ = kabuk.sayfa("CFV", '<main class="sutun"><div class="sayfa-bas"><h1>Bu sayfa örnek veri modunda '
+                                 'kapalı</h1><p>Gerçek veri gerektirir.</p></div></main>', "kesif")
+            return self.send(200, sayfa_.encode(), "text/html; charset=utf-8", cache="private, no-store", csp=CSP_KABUK)
+
+        def kokpit(self, path: str, q: dict, gm):
+            """Bugün (/), geçmiş gün (/gun/<tarih>), /api/kokpit (ETag), /api/simdi. Sağlık alanı yok."""
+            import datetime as _dt
+            s = app.store
+            sent = s.require_synthetic
+            if not sent and not app.gercek_acik():
+                raise NotSynthetic("şifre yok")
+            simdi = simdi_al()
+            if path == "/api/simdi":
+                v = onbellek(("simdi", sent), 20, lambda: kokpit.simdi(simdi, sent))
+                return self.json(v)
+            gun = simdi.date()
+            if gm:
+                gun = _dt.date.fromisoformat(gm.group(1))
+            elif q.get("g"):
+                gun = _dt.date.fromisoformat(q["g"])
+            if gun > simdi.date():
+                return self.json({"error": "gelecek"}, 404) if path.startswith("/api/") else self.redirect("/")
+            if gm and gun == simdi.date():
+                return self.redirect("/")
+            cn = None
+            if gun == simdi.date():
+                cn = onbellek(("canli", sent), 50, lambda: ozet_veri.canli(simdi, sentetik=sent))
+            K = onbellek(("kokpit", sent, gun, simdi.strftime("%H%M")), 55,
+                         lambda: kokpit.topla(simdi, sent, store=s, canli_d=cn, gun=gun))
+            govde = json.dumps(kokpit.api(K), ensure_ascii=False, separators=(",", ":")).encode()
+            etag = '"' + hashlib.sha1(govde).hexdigest()[:20] + '"'
+            if path == "/api/kokpit":
+                if self.headers.get("If-None-Match") == etag:
+                    return self.send(304, b"", "application/json", headers={"ETag": etag})
+                return self.send(200, govde, "application/json; charset=utf-8", headers={"ETag": etag})
+            nonce = secrets.token_urlsafe(16)
+            return self.send(200, kokpit.sayfa(K, nonce, etag).encode(), "text/html; charset=utf-8",
+                             cache="private, no-store", csp=csp_kokpit(nonce))
+
+        def kabuk_sayfa(self, path: str):
+            from cfv_site import hafta
+            s = app.store
+            sent = s.require_synthetic
+            if path == "/kesif":
+                return self.send(200, hafta.kesif(sent, app.gercek_acik()).encode(), "text/html; charset=utf-8",
+                                 cache="private, no-store", csp=CSP_KABUK)
+            if not sent and not app.gercek_acik():
+                raise NotSynthetic("şifre yok")
+            ctx = onbellek(("ctx", sent), 60, lambda: ozet.topla(sentetik=sent))
+            return self.send(200, hafta.sayfa(ctx).encode(), "text/html; charset=utf-8", cache="private, no-store",
+                             csp=CSP_KABUK)
 
         def authed_post(self, path: str, d: dict):
             s = app.store
@@ -476,6 +574,15 @@ def panel_sayfa(ad: str) -> str:
     return text
 
 
+def isit(app: App):
+    """/api/meta'yı açılışta ısıt (zaman çizgisinin ilk açılışı soğuk model yüklemesini beklemesin)."""
+    try:
+        if app.store.require_synthetic or app.gercek_acik():
+            app.store.meta()
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write(f"ısıtma atlandı: {type(e).__name__}\n")
+
+
 def serve(host: str, port: int):
     if host not in ("127.0.0.1", "::1", "localhost"):
         sys.exit("cfv-site yalnız loopback dinler (dışa açma nginx ile, Tuna kararıyla).")
@@ -488,6 +595,7 @@ def serve(host: str, port: int):
                      "gerçek veri Tuna onayı ister)")
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     httpd.daemon_threads = True
+    threading.Thread(target=isit, args=(app,), daemon=True).start()
     if not app.auth.configured():
         sys.stderr.write("UYARI: şifre ayarlanmamış; site hiçbir veri dönmez. `src/site/cfv-site set-password`\n")
     if not app.store.require_synthetic:
