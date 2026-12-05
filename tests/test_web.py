@@ -205,7 +205,7 @@ def req(port, method, path, body=None, headers=None):
 PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static/d3-force.bundle.min.js",
              "/api/meta", "/api/window?from=2024-01-01&to=2024-02-01", "/api/density?from=2024-01-01&to=2024-02-01",
              "/api/lanes?from=2024-01-01&to=2024-02-01&step=week", "/api/saat?from=2024-01-01&to=2024-01-02",
-             "/api/iz?tur=kisi&id=1&from=2024-01-01&to=2024-02-01",
+             "/api/iz?tur=kisi&id=1&from=2024-01-01&to=2024-02-01", "/api/donemler",
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
              "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
              "/zaman", "/static/ozet.css", "/static/ozet.js", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",

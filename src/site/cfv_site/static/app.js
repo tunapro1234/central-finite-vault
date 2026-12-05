@@ -55,6 +55,7 @@ const S = {
   hidden: new Set(), hover: null, selected: null, seq: 0, colors: {}, thumbs: new Map(),
   saat: null, saatKey: '', zincir: null, zincirSabit: null,   // saat düzeyi olayları; üzerindeki / sabitlenen zincir
   pins: [], pinIds: new Set(), izVeri: new Map(), izLab: [],    // iz şeritleri: iğnelenen kişi/grup (en çok 3)
+  donemler: [], hoverBand: null, ov: null,                      // dönem bantları (üstte) · kapsam şeridi (altta, aylık)
 };
 const cv = $('#cv'), ctx = cv.getContext('2d');
 const axisY = () => Math.round(S.H * 0.5);
@@ -68,6 +69,16 @@ function laneGeo() {  // izTop: iz şeritleri (eksenin hemen altı) · top: nab�
   const np = S.pins.length, top = izTop + np * (h + gap) + (np ? 4 : 0);
   const bottom = top + LANES.length * (h + gap) - gap;
   return { h, gap, izTop, top, bottom, tickY: bottom + 8 };
+}
+// üst/alt bağlam: dönem bantları (span etiketinin altı, 2 sıra) · kapsam şeridi (en alt, ipucu satırının üstü)
+function bandGeo() {
+  const m = S.W < 600, row = m ? 14 : 16, top = m ? 44 : 42;
+  return { row, top, bottom: S.donemler.length ? top + 2 * row + 2 : 0 };
+}
+function ovGeo() {
+  const m = S.W < 600, h = m ? 18 : 20, x0 = 12, x1 = S.W - 12;
+  const a = toT(S.meta.first), b = Math.max(toT(S.meta.last), Date.now()) + 30 * DAY;
+  return { h, y: S.H - h - (m ? 8 : 30), x0, x1, a, b, X: t => x0 + (t - a) / (b - a) * (x1 - x0), T: x => a + (x - x0) / (x1 - x0) * (b - a) };
 }
 function bucketStep() {  // kova genişliği ≥ 2,5 px olacak en ince adım (saat düzeyinde gün: "kayıt yok" ve kart için)
   if (saatModu()) return 'day';
@@ -96,8 +107,9 @@ const sim = d3.forceSimulation([])
       const ty = ay + d.band * g;
       d.vy += (ty - d.y) * 0.18 * alpha;
       // ekran içinde kal
-      if (d.y < d.r + 6) d.vy += (d.r + 6 - d.y) * 0.5;
-      if (d.y > S.H - d.r - 24) d.vy -= (d.y - (S.H - d.r - 24)) * 0.5;
+      const ust = bandGeo().bottom + d.r + 6, alt0 = (S.ov ? ovGeo().y - 6 : S.H - 24) - d.r;   // bantlar ve kapsam boş kalsın
+      if (d.y < ust) d.vy += (ust - d.y) * 0.5;
+      if (d.y > alt0) d.vy -= (d.y - alt0) * 0.5;
       // çizginin kendi tarafında kal
       const gap = 44 + d.r, alt = laneGeo().tickY + 24 + d.r;  // eksen, şeritler ve tarih etiketleri boş kalsın
       if (d.band < 0 && d.y > ay - gap) d.vy -= (d.y - (ay - gap)) * 0.5;
@@ -302,6 +314,61 @@ function paintIz(G) {  // iğnelenen kişi/grup şeritleri: gün/hafta/ay ısı 
     }
   });
 }
+
+function paintBands() {  // dönem bantları: hap biçimi, sıra 0 koyu zemin; ad sığarsa
+  const C = S.colors, G = bandGeo(), m = S.W < 600;
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  for (const p of S.donemler) {
+    const x0 = Math.max(-2, xOf(toT(p.a) - DAY / 2)), x1 = Math.min(S.W + 2, xOf(toT(p.b) + DAY / 2));
+    if (x1 < 0 || x0 > S.W) continue;
+    const y = G.top + p.sira * G.row, h = G.row - 3, hov = S.hoverBand === p;
+    ctx.fillStyle = hov ? C.accentSoft : p.sira === 0 ? C.bg3 : C.bg2;
+    roundRect(x0, y, Math.max(2, x1 - x0), h, h / 2); ctx.fill();
+    if (hov) { ctx.strokeStyle = C.accent; ctx.lineWidth = 1; ctx.stroke(); }
+    ctx.font = `${p.sira === 0 ? 500 : 400} ${m ? 9.5 : 10.5}px ${C.font}`;
+    const lx = Math.max(x0, 0) + 7, room = Math.min(x1, S.W) - lx - 6;
+    if (room > 18) {
+      let t = p.ad;
+      while (t.length > 2 && ctx.measureText(t).width > room) t = t.slice(0, -2) + '…';
+      if (ctx.measureText(t).width <= room) { ctx.fillStyle = hov ? C.accentInk : C.text2; ctx.fillText(t, lx, y + h / 2 + 0.5); }
+    }
+  }
+}
+function paintOverview() {  // kapsam: ilk kayıttan bugüne aylık yoğunluk + şimdiki pencere
+  if (!S.ov) return;
+  const C = S.colors, G = ovGeo(), m = S.W < 600;
+  ctx.fillStyle = C.bg2; roundRect(G.x0, G.y, G.x1 - G.x0, G.h, 6); ctx.fill();
+  const mx = Math.max(1, ...S.ov.map(b => b.v));
+  ctx.fillStyle = C.mutedA;
+  for (const b of S.ov) {
+    if (!b.v) continue;
+    const x0 = G.X(Date.parse(b.d + 'T00:00:00Z')), x1 = G.X(bucketEnd(b.d, 'month'));
+    const bh = Math.max(1, Math.sqrt(b.v / mx) * (G.h - 6));
+    ctx.fillRect(x0, G.y + G.h - 3 - bh, Math.max(1, x1 - x0 - 0.6), bh);
+  }
+  ctx.font = `500 ${m ? 8.5 : 9.5}px ${C.font}`; ctx.textBaseline = 'top'; ctx.textAlign = 'left'; ctx.fillStyle = C.muted;
+  const y0 = new Date(G.a).getUTCFullYear(), y1 = new Date(G.b).getUTCFullYear(), her = m ? (y1 - y0 > 6 ? 3 : 2) : 1;
+  for (let y = y0 + 1; y <= y1; y++) {
+    const x = G.X(Date.UTC(y, 0, 1));
+    ctx.fillStyle = C.line2; ctx.fillRect(x, G.y + 3, 1, G.h - 6);
+    if ((y - y0) % her === 0 && x + 30 < G.x1) { ctx.fillStyle = C.muted; ctx.fillText(String(y), x + 3, G.y + 3); }
+  }
+  const wx0 = Math.max(G.x0, G.X(S.t0)), wx1 = Math.min(G.x1, Math.max(G.X(S.t1), wx0 + 3));
+  ctx.fillStyle = C.accentSoft; ctx.fillRect(wx0, G.y, wx1 - wx0, G.h);
+  ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5; roundRect(wx0, G.y + 0.75, wx1 - wx0, G.h - 1.5, 3); ctx.stroke();
+}
+const onOverview = (x, y) => { if (!S.ov) return false; const G = ovGeo(); return y >= G.y - 4 && y <= G.y + G.h + 4 && x >= G.x0 - 4 && x <= G.x1 + 4; };
+function ovGit(x) {  // kapsam şeridinde tık/sürükle: pencere oraya kayar (genişlik aynı)
+  const G = ovGeo(), tc = G.T(Math.min(G.x1, Math.max(G.x0, x))), span = S.t1 - S.t0;
+  setView(tc - span / 2, tc + span / 2);
+}
+function hitBand(x, y) {
+  const G = bandGeo();
+  if (!S.donemler.length || y < G.top - 1 || y > G.bottom) return null;
+  const sira = y < G.top + G.row ? 0 : 1, t = tOf(x);
+  return S.donemler.find(p => p.sira === sira && t >= toT(p.a) - DAY / 2 && t <= toT(p.b) + DAY / 2) || null;
+}
+const donemGit = p => zoomTo(p.a, p.b, Math.max(3, (toT(p.b) - toT(p.a)) / DAY * 0.04));
 
 function paintLanes() {
   paintIz(laneGeo());
@@ -534,6 +601,7 @@ function paint() {
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
 
+  paintBands();
   paintLanes();
 
   // eksen + işaretler
@@ -639,6 +707,7 @@ function paint() {
     ctx.fillStyle = lit(d) ? C.text : C.muted; ctx.fillText(label, d.x, y);
   }
   paintLaneLabels();
+  paintOverview();
 }
 
 function roundRect(x, y, w, h, r) {
@@ -665,6 +734,7 @@ function loadColors() {  // canvas renkleri tokens.css değişkenlerinden okunur
   for (const [k, v] of Object.entries(YER)) C['yer_' + k] = css(v);
   for (const k of ['bg', 'line', 'text', 'muted']) C[k] = css('--' + k);
   C.line2 = css('--line-2'); C.accent = css('--accent'); C.accentA = alpha(C.accent, 0.45);
+  C.bg3 = css('--bg-3'); C.mutedA = alpha(C.muted, 0.4); C.accentSoft = css('--accent-soft'); C.accentInk = css('--accent-ink');
   C.font = css('--font') || 'system-ui, sans-serif';
   for (const [k, t] of Object.entries(TYPES)) { C[k] = css(t.color); C[k + 'A'] = alpha(C[k], 0.5); }
   C.link = alpha(C.muted, 0.2); C.linkOn = alpha(C.text, 0.6);
@@ -698,6 +768,9 @@ cv.addEventListener('pointerdown', e => {
     pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), t0: S.t0, t1: S.t1, cx: (a.x + b.x) / 2 };
     drag = null; return;
   }
+  if (onOverview(e.offsetX, e.offsetY)) {   // kapsam şeridi: pencereyi oraya taşı, sürükledikçe izlesin
+    drag = { ov: true, moved: true }; ovGit(e.offsetX); cv.classList.add('dragging'); return;
+  }
   const n = hit(e.offsetX, e.offsetY);
   drag = { node: n, x: e.offsetX, y: e.offsetY, t0: S.t0, t1: S.t1, moved: false };
   if (n) { n.fx = n.x; n.fy = n.y; sim.alphaTarget(0.25).restart(); }
@@ -712,6 +785,7 @@ cv.addEventListener('pointermove', e => {
     setView(tc - (tc - pinch.t0) * f, tc + (pinch.t1 - tc) * f);
     return;
   }
+  if (drag?.ov) return ovGit(e.offsetX);
   if (drag) {
     const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
@@ -721,6 +795,14 @@ cv.addEventListener('pointermove', e => {
       setView(drag.t0 - dt, drag.t1 - dt);
     }
     return;
+  }
+  const band = hitBand(e.offsetX, e.offsetY), ov = !band && onOverview(e.offsetX, e.offsetY);
+  if (band !== S.hoverBand) { S.hoverBand = band; draw(); }
+  if (band || ov) {
+    if (S.hover || S.hoverLane) { S.hover = null; S.hoverLane = null; draw(); }
+    cv.classList.add('hover');
+    return tipHtml(band ? `<b>${esc(band.ad)}</b>${fmtD(band.a)} – ${fmtD(band.b)}<br><small>tıkla: bu döneme in</small>`
+      : '<b>Kapsam</b>ilk kayıttan bugüne<br><small>tıkla ya da sürükle: pencere oraya kayar</small>', e.offsetX, e.offsetY);
   }
   const iz = hitIz(e.offsetX, e.offsetY);
   if (iz) {
@@ -749,6 +831,8 @@ const endPtr = e => {
   const d = drag; drag = null;
   if (d.node) { d.node.fx = d.node.fy = null; sim.alphaTarget(0); }
   if (!d.moved && e.type === 'pointerup') {
+    const band = d.node ? null : hitBand(e.offsetX, e.offsetY);
+    if (band) { S.hoverBand = null; showTip(null); return donemGit(band); }
     const iz = d.node ? null : hitIz(e.offsetX, e.offsetY);
     const lane = d.node || iz ? null : hitLane(e.offsetX, e.offsetY);   // dokunmatikte hover yok: dokununca gün kartı
     if (iz?.lab === 'x') togglePin(iz.p);
@@ -769,7 +853,7 @@ const endPtr = e => {
 cv.addEventListener('pointerup', endPtr);
 cv.addEventListener('pointercancel', endPtr);
 cv.addEventListener('pointerleave', e => { if (!drag && e.pointerType !== 'touch') {   // dokunuş bitince de leave gelir: kart kalsın
-  S.hover = null; S.hoverLane = null; S.zincir = null; showTip(null); draw(); } });
+  S.hover = null; S.hoverLane = null; S.zincir = null; S.hoverBand = null; showTip(null); draw(); } });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {  // yatay kaydırma
@@ -781,6 +865,7 @@ cv.addEventListener('wheel', e => {
   setView(tc - (tc - S.t0) * f, tc + (S.t1 - tc) * f);
 }, { passive: false });
 cv.addEventListener('dblclick', e => {
+  if (hitBand(e.offsetX, e.offsetY) || onOverview(e.offsetX, e.offsetY)) return;
   const n = hit(e.offsetX, e.offsetY);
   if (n && n.type === 'photos') return zoomTo(n.from, n.to, 2);
   if (n && n.t0) return zoomTo(n.t0, n.t1, 10);
@@ -1109,6 +1194,9 @@ qi.addEventListener('input', debounce(async () => {
     srItems.push({ label: `Tarihe git: ${d ? fmtD(a) : mo != null ? MONTHS[mo] + ' ' + y : y}`, go: () => zoomTo(a, b, d ? 3 : 0) });
   }
   if (q.length >= 2 && !m) {
+    const ql = q.toLocaleLowerCase('tr');
+    for (const p of S.donemler.filter(p => p.ad.toLocaleLowerCase('tr').includes(ql)).slice(0, 3))
+      srItems.push({ label: p.ad, sub: `dönem · ${fmtD(p.a)} – ${fmtD(p.b)}`, go: () => { setTab('tl'); donemGit(p); } });
     for (const r of await api(`/api/search?q=${encodeURIComponent(q)}`)) {
       srItems.push({ label: r.name, sub: `çizgide izle · ${fmtN(r.total)} kayıt`, go: () => { setTab('tl'); togglePin({ tur: 'kisi', id: r.id, ad: r.name }); } });
     }
@@ -1157,6 +1245,9 @@ async function refreshMeta() {
     if (m) S.pins.push({ tur: m[1], id: m[2], ad: '…' });
   }
   izGuncel();
+  api('/api/donemler').then(r => { S.donemler = r.donemler || []; draw(); }).catch(() => {});
+  api(`/api/lanes?from=${S.meta.first}&to=${toD(Date.now())}&step=month`)
+    .then(r => { S.ov = r.buckets.map(b => ({ d: b.d, v: (b.mesaj || 0) + (b.foto || 0) + (b.takvim || 0) })); draw(); }).catch(() => {});
   const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\.\.(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)$/);
   const hT = x => x.includes('T') ? parseL(x) : toT(x);
   if (h) setView(hT(h[1]), hT(h[2]), false);

@@ -371,6 +371,9 @@ def make_handler(app: App):
                 from cfv_site import seritler
                 st = q.get("step") if q.get("step") in ("day", "week", "month") else "day"
                 return self.json(seritler.lanes(s, *self.range(q), st, s.require_synthetic))
+            if path == "/api/donemler":    # dönem bantları: [{ad, a, b, sira}] (albümler + düzeltme dosyası)
+                from cfv_site import donemler
+                return self.json({"donemler": donemler.donemler(s, s.require_synthetic)})
             if path == "/api/iz":          # iz şeridi: tek kişi/grup × kova sayısı (iğnelenen şerit)
                 from cfv_site import seritler
                 st = q.get("step") if q.get("step") in ("day", "week", "month") else "day"
