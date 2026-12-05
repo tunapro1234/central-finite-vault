@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+
+import pytest
 import sys
 from pathlib import Path
 
@@ -60,3 +62,59 @@ def test_sira_cakisan_kisa_donem_obur_siraya():
 def test_sentetik():
     D = donemler.donemler(_Store(), True)
     assert D and all(p["a"] <= p["b"] for p in D) and {p["sira"] for p in D} == {0, 1}
+
+
+def test_ders_serisi_ve_okul_donemleri():
+    from cfv_site import donemler as dn
+    olay = []
+    for i in range(12):                                   # Güz: Pzt 10:00 ders, 12 hafta
+        g = dt.date(2026, 9, 28) + dt.timedelta(weeks=i)
+        olay += [("Örnek Ders 101", g.isoformat(), "10"), ("Örnek Ders 101", (g + dt.timedelta(days=2)).isoformat(), "10")]
+    for i in range(80):                                   # süresiz tekrar (spor) elenir
+        olay.append(("Spor", (dt.date(2026, 1, 6) + dt.timedelta(weeks=i)).isoformat(), "10"))
+    olay.append(("Hafta sonu", "2026-10-03", "10"))
+    olay.append(("[wt] Kod", "2026-10-05", "10"))
+    ders = dn.ders_gunleri(olay)
+    assert len(ders) == 24 and all(g.weekday() < 5 for g in ders)
+    okul = {dt.date(2026, 7, 1) + dt.timedelta(days=d) for d in range(0, 60) if (dt.date(2026, 7, 1) + dt.timedelta(days=d)).weekday() < 3}
+    okul |= {dt.date(2026, 3, 2), dt.date(2026, 3, 3)}    # tek hafta: dönem olmaz
+    D = dn.okul_tespit(ders, okul)
+    assert [p["ad"] for p in D] == ["2026 Yaz", "2026 Güz"]
+    assert D[1]["a"] == "2026-09-28" and D[1]["b"] == "2026-12-16" and all(p["sira"] == 0 for p in D)
+    assert dn.sezon(dt.date(2027, 1, 10)) == "2026 Güz" and dn.sezon(dt.date(2027, 2, 1)) == "2027 Bahar"
+    assert dn._album_ayni("2026 Güz", ["03 · Güz 2026 · şu an"]) and not dn._album_ayni("2025 Güz", ["03 · Güz 2026"])
+
+
+def test_ekle_yaz_elle_eklenenleri_korur_gizleneni_yazmaz(tmp_path, monkeypatch):
+    from cfv_site import donemler as dn
+    p = tmp_path / "donemler.json"
+    monkeypatch.setenv("CFV_SITE_DONEMLER", str(p))
+    p.write_text(json.dumps({"ekle": [{"ad": "Elle", "a": "2026-01-01", "b": "2026-01-20"},
+                                      {"ad": "2025 Güz", "a": "2025-09-01", "b": "2025-10-01", "kaynak": "okul-tespit"}],
+                             "gizle": ["2026 Yaz"], "ad": {"y-x": "X"}}), encoding="utf-8")
+    yeni = dn.ekle_yaz([{"ad": "2026 Güz", "a": "2026-09-28", "b": "2026-12-20", "sira": 0},
+                        {"ad": "2026 Yaz", "a": "2026-07-01", "b": "2026-08-18", "sira": 0}])
+    d = json.loads(p.read_text(encoding="utf-8"))
+    assert [x["ad"] for x in yeni] == ["2026 Güz"]
+    assert [x["ad"] for x in d["ekle"]] == ["Elle", "2026 Güz"] and d["ad"] == {"y-x": "X"} and d["gizle"] == ["2026 Yaz"]
+    assert oct(p.stat().st_mode & 0o777) == "0o600"
+    p.write_text("{bozuk", encoding="utf-8")
+    with pytest.raises(ValueError):
+        dn.ekle_yaz([])
+    assert p.read_text(encoding="utf-8") == "{bozuk"                                  # bozuk dosyanın üzerine yazılmaz
+
+
+def test_gizle_ekle_adini_da_gizler(tmp_path, monkeypatch):
+    from cfv_site import donemler as dn
+    p = tmp_path / "donemler.json"
+    monkeypatch.setenv("CFV_SITE_DONEMLER", str(p))
+    p.write_text(json.dumps({"ekle": [{"ad": "2026 Yaz", "a": "2026-07-01", "b": "2026-08-18", "kaynak": "okul-tespit"},
+                                      {"ad": "2026 Güz", "a": "2026-09-28", "b": "2026-12-20", "sira": 0}],
+                             "gizle": ["2026 Yaz"]}), encoding="utf-8")
+    monkeypatch.setenv("CFV_DATA", str(tmp_path))
+    dn._onb.clear()
+
+    class St:
+        def meta(self):
+            return {"first": "2026-01-01", "last": "2026-12-31"}
+    assert [x["ad"] for x in dn.donemler(St(), False)] == ["2026 Güz"]

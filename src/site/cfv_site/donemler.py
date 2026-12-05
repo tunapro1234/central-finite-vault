@@ -7,6 +7,11 @@ Kaynak (gerçek kip):
   2. Düzeltme dosyası (isteğe bağlı) /var/lib/cfv-site/donemler.json (CFV_SITE_DONEMLER):
        {"ekle": [{"ad": "...", "a": "YYYY-MM-DD", "b": "YYYY-MM-DD", "sira": 0}],
         "gizle": ["y-albüm-anahtarı", ...], "ad": {"y-albüm-anahtarı": "Görünen ad"}}
+  3. Okul dönemi önerisi: `python -m cfv_site.donemler oner [--kuru]` takvimdeki ders serilerinden (haftalık tekrar
+     eden, 4–18 hafta süren, hafta içi gündüz etkinlik) ve konum/gunler.tsv OKUL günlerinden "2026 Güz" gibi
+     dönemler çıkarır, düzeltme dosyasının "ekle" listesine "kaynak": "okul-tespit" ile yazar (önceki tespitlerin
+     yerine; elle eklenenlere dokunmaz). Tuna yanlışını "gizle" listesine adını yazarak gizler. Takvim başlıkları
+     yalnız bellekte gruplanır, hiçbir yere yazılmaz; DB salt okunur.
 Sağlık sözcüğü geçen başlık gösterilmez. Sentetik kipte uydurma dönemler döner (repo herkese açık).
 """
 
@@ -103,16 +108,152 @@ def donemler(store, sentetik_mi: bool) -> list[dict]:
             duz = {}
     except (OSError, ValueError):
         duz = {}
-    gizle, adlar = set(duz.get("gizle") or []), duz.get("ad") or {}
+    gizle, adlar = set(map(str, duz.get("gizle") or [])), duz.get("ad") or {}
     D = []
     for p in albumlerden(yapi):
         if p["anahtar"] in gizle:
             continue
         D.append({"ad": str(adlar.get(p["anahtar"], p["ad"])), "a": p["a"], "b": p["b"]})
     for p in duz.get("ekle") or []:
-        if isinstance(p, dict) and _TARIH.match(str(p.get("a", ""))) and _TARIH.match(str(p.get("b", ""))) and p.get("ad"):
+        if (isinstance(p, dict) and _TARIH.match(str(p.get("a", ""))) and _TARIH.match(str(p.get("b", "")))
+                and p.get("ad") and str(p["ad"]) not in gizle):
             D.append({"ad": str(p["ad"]), "a": p["a"], "b": max(p["a"], p["b"]),
                       **({"sira": p["sira"]} if p.get("sira") in (0, 1) else {})})
     D = _sirala([{**p, "ad": p["ad"][:40]} for p in D if not saglik_basligi(p["ad"])])
     _onb.update(imza=imza, veri=D)
     return D
+
+
+# ------------------------------------------------------------------------------- okul dönemi tespiti
+SERI_EN_AZ, SERI_HAFTA = 4, (4, 18)        # ders serisi: ≥ 4 tekrar, 4–18 hafta (süresiz tekrarlar elenir)
+SERI_YOGUNLUK = 0.6                         # tekrar / hafta
+DERS_SAAT = (8, 19)                         # yerel başlangıç saati
+HAFTA_GUN, BOSLUK_HAFTA, DONEM_HAFTA = 2, 2, 5   # etkin hafta ≥ 2 okul günü; ≤ 2 haftalık boşluk birleşir; ≥ 5 hafta
+
+
+def ders_gunleri(olaylar: list[tuple[str, str, str]]) -> set[dt.date]:
+    """[(başlık, yerel tarih, yerel saat 'HH')] → ders serilerinin gerçekleştiği günler. Başlık yalnız gruplamada."""
+    seri: dict[tuple, list[dt.date]] = {}
+    for t, d, hh in olaylar:
+        if not t or not _TARIH.match(d or "") or str(t).lstrip().startswith("[wt]"):
+            continue
+        g = dt.date.fromisoformat(d)
+        if g.weekday() >= 5 or not (DERS_SAAT[0] <= int(hh) <= DERS_SAAT[1]):
+            continue
+        seri.setdefault((str(t).strip().lower(), g.weekday(), hh), []).append(g)
+    out: set[dt.date] = set()
+    for ds in seri.values():
+        ds = sorted(set(ds))
+        hafta = (ds[-1] - ds[0]).days // 7 + 1
+        if len(ds) >= SERI_EN_AZ and SERI_HAFTA[0] <= hafta <= SERI_HAFTA[1] and len(ds) / hafta >= SERI_YOGUNLUK:
+            out.update(ds)
+    return out
+
+
+def sezon(g: dt.date) -> str:
+    """Akademik dilim: Eylül–Ocak Güz (Ocak bir önceki yılın Güzü), Şubat–Haziran Bahar, Temmuz–Ağustos Yaz."""
+    if g.month >= 9:
+        return f"{g.year} Güz"
+    if g.month == 1:
+        return f"{g.year - 1} Güz"
+    return f"{g.year} Bahar" if g.month <= 6 else f"{g.year} Yaz"
+
+
+def okul_tespit(ders: set[dt.date], okul: set[dt.date]) -> list[dict]:
+    """Okul günleri (ders ∪ OKUL konumu) → etkin haftalar (≥ 2 gün) → ≤ 2 hafta boşlukla kümeler → akademik dilim
+    sınırında bölünür → ≥ 5 hafta süren parçalar [{ad, a, b, sira: 0}]."""
+    gun = ders | okul
+    hafta: dict[dt.date, set[dt.date]] = {}
+    for g in gun:
+        hafta.setdefault(g - dt.timedelta(days=g.weekday()), set()).add(g)
+    etkin = sorted(h for h, gs in hafta.items() if len(gs) >= HAFTA_GUN)
+    kume: list[list[dt.date]] = []
+    for h in etkin:
+        if kume and (h - kume[-1][-1]).days // 7 - 1 <= BOSLUK_HAFTA:
+            kume[-1].append(h)
+        else:
+            kume.append([h])
+    out = []
+    for k in kume:
+        parca: dict[str, list[dt.date]] = {}
+        for g in sorted(g for h in k for g in hafta[h]):
+            parca.setdefault(sezon(g), []).append(g)
+        for ad, gs in parca.items():
+            if (gs[-1] - gs[0]).days // 7 + 1 < DONEM_HAFTA:
+                continue
+            if any(p["ad"] == ad for p in out):
+                ad += " (2)"
+            out.append({"ad": ad, "a": gs[0].isoformat(), "b": gs[-1].isoformat(), "sira": 0})
+    return out
+
+
+def _album_ayni(ad: str, basliklar: list[str]) -> bool:
+    """'2026 Güz' için başlığında hem 'güz' hem '2026' geçen albüm varsa öneri gereksiz."""
+    yil, mev = ad.split()[0], ad.split()[1].lower()
+    return any(mev in b.lower() and yil in b for b in basliklar)
+
+
+def oner(kuru: bool = False) -> list[dict]:
+    """Gerçek veriden okul dönemlerini çıkar, düzeltme dosyasına yaz (kuru: yazma). Dönen liste = yazılanlar."""
+    import sqlite3
+    from cfv import db
+    from cfv_site import seritler
+    yol = db.data_dir() / "processed" / "cfv.sqlite"
+    c = sqlite3.connect(f"file:{yol}?mode=ro", uri=True)
+    try:
+        olaylar = []
+        for t, s in c.execute("SELECT title, start_utc FROM event WHERE kind = 'calendar' AND start_utc IS NOT NULL"):
+            try:
+                y = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")) + dt.timedelta(hours=3)
+            except ValueError:
+                continue
+            olaylar.append((t, y.date().isoformat(), f"{y.hour:02d}"))
+    finally:
+        c.close()
+    okul = {dt.date.fromisoformat(r["tarih"]) for r in seritler._tsv(seritler._yollar()[3], ("tarih", "karar"))
+            if _TARIH.match(r["tarih"] or "") and seritler.YER.get((r["karar"] or "").strip()) == "okul"}
+    try:
+        yapi = json.loads((db.data_dir() / "processed" / "instagram-v4" / "_yapi.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        yapi = {}
+    basliklar = [p["ad"] for p in albumlerden(yapi)]
+    D = [p for p in okul_tespit(ders_gunleri(olaylar), okul) if not _album_ayni(p["ad"], basliklar)]
+    return D if kuru else ekle_yaz(D)
+
+
+def ekle_yaz(D: list[dict]) -> list[dict]:
+    """Önerileri düzeltme dosyasının "ekle" listesine yaz: önceki okul-tespit girdilerinin yerine, elle eklenenler ve
+    diğer anahtarlar korunur, "gizle"deki adlar yazılmaz. Atomik, 600. Bozuk dosyada hata (üzerine yazılmaz)."""
+    p = duzeltme_yolu()
+    try:
+        duz = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(duz, dict):
+            raise ValueError("düzeltme dosyası nesne değil")
+    except FileNotFoundError:
+        duz = {}
+    gizle = set(map(str, duz.get("gizle") or []))
+    eski = [x for x in duz.get("ekle") or [] if not (isinstance(x, dict) and x.get("kaynak") == "okul-tespit")]
+    yeni = [{**x, "kaynak": "okul-tespit"} for x in D if x["ad"] not in gizle]
+    duz["ekle"] = eski + yeni
+    duz.setdefault("gizle", sorted(gizle))
+    gecici = p.with_name(p.name + ".yeni")
+    gecici.write_text(json.dumps(duz, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.chmod(gecici, 0o600)
+    os.replace(gecici, p)
+    return yeni
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="okul dönemi önerisi → donemler.json ekle")
+    ap.add_argument("komut", choices=["oner"])
+    ap.add_argument("--kuru", action="store_true", help="dosyaya yazma, yalnız say")
+    a = ap.parse_args(argv)
+    D = oner(a.kuru)
+    print(json.dumps({"donem": len(D), "kuru": a.kuru}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
