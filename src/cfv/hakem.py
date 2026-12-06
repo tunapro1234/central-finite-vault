@@ -360,6 +360,14 @@ def not_tikleri(db_path: Path) -> tuple[dict[str, int], str | None]:
     return {f"{int(y)}-W{int(w):02d}": int(n or 0) for y, w, n in rows if y and w}, snap
 
 
+def yer_tamamla(yer: dict[str, str], Z: dict[str, dict]) -> dict[str, str]:
+    """Verimde yeri olmayan günler zihin günlüğünün yer kategorisinden tamamlanır (site de aynısını kullanır)."""
+    for g, z in Z.items():
+        if g not in yer and z.get("yer"):
+            yer[g] = z["yer"]
+    return yer
+
+
 def yukle(hafta: str, bugun: dt.date, git: bool = True) -> dict:
     gunler = hafta_gunleri(hafta)
     bas = gunler[0] - dt.timedelta(days=28)
@@ -368,9 +376,7 @@ def yukle(hafta: str, bugun: dt.date, git: bool = True) -> dict:
     wt = db.data_dir() / "processed" / "worktrack"
     Z = zihin_oku(zdir / "gunluk.tsv")
     odak, yer = odak_oku(_p("CFV_VERIM", "/srv/cfv/verim") / "gunluk-verim.tsv", wt / "gunluk.tsv")
-    for g, z in Z.items():
-        if g not in yer and z.get("yer"):
-            yer[g] = z["yer"]
+    yer_tamamla(yer, Z)
     uyku, uyku_son = uyku_oku(_p("CFV_UYKU", "/srv/cfv/uyku") / "uyku.tsv")
     tik, tik_snap = not_tikleri(db.default_db_path())
     from cfv import ogrenme as og
@@ -484,6 +490,28 @@ def tazelik(V: dict, gunler: list[dt.date], bugun: dt.date) -> dict[str, dict]:
 
 
 # ------------------------------------------------------------------------------------------- hüküm
+# Hedef sayımı sitenin Hafta/Bugün başlığıyla AYNI gruplar (cfv-main, 6 Ara): "tabanda" yalnız artır hedefinde; tavanlı
+# (azalt / sınır) hedefte aşım "tavanı aştı"; "veri yok" ayrı ve en sonda. Site (cfv_site.ozet) bunları buradan alır.
+TAVANLI = ("azalt", "sinir")
+DURUM_GRUP = (("hedefte", ("hedefte", "sınırda")), ("ilerliyor", ("ilerliyor",)), ("tabanda", ("geride",)),
+              ("tavanı aştı", ("sınır aşıldı",)))
+
+
+def tavan_asti(durum: str, yon: str | None = None) -> bool:
+    return durum == "sınır aşıldı" or (durum == "geride" and yon in TAVANLI)
+
+
+def hedef_sayimi(hd: list[dict]) -> list[tuple[str, int]]:
+    """[(görünen ad, sayı)] — her hedef tam bir kez sayılır (toplam = len(hd)); "veri yok" en sonda."""
+    grup = {d: ad for ad, ds in DURUM_GRUP for d in ds}
+    say: dict[str, int] = {}
+    for x in hd:
+        ad = "tavanı aştı" if tavan_asti(x["durum"], x.get("yon")) else grup.get(x["durum"], x["durum"])
+        say[ad] = say.get(ad, 0) + 1
+    sira = [ad for ad, _ in DURUM_GRUP] + sorted(k for k in say if k not in {a for a, _ in DURUM_GRUP} and k != "veri yok")
+    return [(ad, say[ad]) for ad in sira + ["veri yok"] if say.get(ad)]
+
+
 def hedef_durumu(h: dict, v) -> dict:
     taban, hedef, yon = h.get("taban"), h.get("hedef"), h.get("yon", "artir")
     r = {"ad": h["ad"], "olcu": h["olcu"], "deger": v, "taban": taban, "hedef": hedef, "yon": yon,
@@ -611,12 +639,9 @@ def uc_satir(hafta: str, b: dict, o: dict, taz: dict, hd: list[dict], hile: list
         if b["hizali_dk_gun"] is not None:
             s1 += (f" Hedefe hizalı odak {bicim('hizali_dk_gun', b['hizali_dk_gun'])} (önceki "
                    f"{bicim('hizali_dk_gun', o['hizali_dk_gun'])}).")
-    say = defaultdict(int)
-    for x in hd_s:
-        say[x["durum"]] += 1
-    s1 += (f" Hedef: {say['hedefte'] + say['sınırda']} hedefte, {say['ilerliyor']} ilerliyor, "
-           f"{say['geride'] + say['sınır aşıldı']} geride/aşıldı" + (f", {say['veri yok']} veri yok." if say['veri yok']
-                                                                      else "."))
+    say = hedef_sayimi(hd_s)
+    if say:
+        s1 += " Hedef: " + ", ".join(f"{n} {ad}" for ad, n in say) + "."
     # 2) çelişki
     tetik = [h for h in hile if h["tetik"]]
     if tetik:

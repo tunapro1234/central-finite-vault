@@ -403,18 +403,26 @@ def topla(simdi: dt.datetime | None = None, sentetik: bool = True, store=None, h
             "gunler": gunler, "odak_top": odak_top}
 
 
-HAKEM_SATIR = re.compile(r"^1\.\s+\*\*[^*\n]*\*\*\s*(.+)$", re.M)   # "1. **Zaman nereye gitti?** …"
+HAKEM_SATIR = re.compile(r"^([123])\.\s+\*\*[^*\n]*\*\*\s*(.+)$", re.M)
+HAKEM_SIRA = ("3", "2", "1")   # önce öneri (iş verir), yoksa çelişki, o da yoksa zaman (cfv-main, 6 Ara)   # "1. **Zaman nereye gitti?** …"
+HAKEM_ONERI = "Haftada 2 akşam 19:00–20:00 öğreten bir agentla soru-cevap bloğu ayır."
 HAKEM_SENT = "Agent dikkati 31,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %41, operasyon %22, ders+öğrenme %12, meta %9."
 
 
 def hakem_cumlesi(metin: str) -> str | None:
-    """Hakem md'sinin ilk hüküm satırının ilk cümlesi (markdown işaretsiz, ≤ 240 harf). Sağlık sözcüğü varsa None."""
+    """Hakem md'sinden tek cümle: 3. madde (öneri), yoksa 2., o da yoksa 1. maddenin ilk cümlesi (markdown işaretsiz,
+    ≤ 240 harf). Sağlık sözcüğü geçen madde atlanır; hiçbiri uygun değilse None."""
     from cfv_site.data import saglik_basligi
-    m = HAKEM_SATIR.search(metin or "")
-    s = re.sub(r"[*_`#]", "", m.group(1)).strip() if m else ""
-    c = re.match(r"(.+?[.!?])(?=\s|$)", s)
-    s = re.sub(r"^\[\d+/\d+ gün\]\s*", "", (c.group(1) if c else s)[:240].strip())   # kapsam etiketi başlıkta zaten var
-    return None if not s or saglik_basligi(s) else s
+    maddeler: dict[str, str] = {}
+    for m in HAKEM_SATIR.finditer(metin or ""):
+        maddeler.setdefault(m.group(1), m.group(2))                       # ilk 1./2./3. hüküm satırları
+    for no in HAKEM_SIRA:
+        s = re.sub(r"[*_`#]", "", maddeler.get(no, "")).strip()
+        c = re.match(r"(.+?[.!?])(?=\s|$)", s)
+        s = re.sub(r"^\[\d+/\d+ gün\]\s*", "", (c.group(1) if c else s)[:240].strip())   # kapsam etiketi başlıkta var
+        if s and not saglik_basligi(s):
+            return s
+    return None
 
 
 PAY_LISTESI = re.compile(r"(.+?):\s*([^,:]+?%\s?[\d,]+)(?:,\s*[^,:]+?%\s?[\d,]+)+(?:\s*\([^)]*\))?\.$")
@@ -435,7 +443,8 @@ def hakem_satiri(pzt: dt.date, bugun: dt.date, sentetik: bool) -> dict | None:
         adaylar.append((pzt - dt.timedelta(days=7), True))
     for p, gecen in adaylar:
         if sentetik:
-            metin = f"1. **Zaman nereye gitti?** {HAKEM_SENT}" if p + dt.timedelta(days=6) < bugun else ""
+            metin = (f"1. **Zaman nereye gitti?** {HAKEM_SENT}\n3. **Gelecek hafta tek öneri:** {HAKEM_ONERI}\n"
+                     if p + dt.timedelta(days=6) < bugun else "")
         else:
             from cfv import db
             try:

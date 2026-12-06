@@ -53,7 +53,7 @@
 @media (max-width:599px){
   .hafta .tablo{margin-top:var(--s7)}
   .h-baslik{font-size:22px}
-  .h-hakem{-webkit-line-clamp:2}
+  .h-hakem{-webkit-line-clamp:3}
   .m-cift{grid-template-columns:minmax(0,1fr) 52px;gap:8px}
   .m-kiv{width:52px}
   .hafta .t-dg{min-width:84px}

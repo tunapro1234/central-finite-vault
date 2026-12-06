@@ -202,8 +202,27 @@ def test_saglik_bp_metnine_sizmaz():
 
 def test_saglik_hedefi_hedef_sayimina_girmez():
     H = hukum(veri(uyku_bu=UYKU_IZ))
-    toplam = sum(int(x) for x in __import__("re").findall(r"(\d+) (?:hedefte|ilerliyor|geride)", H["satirlar"][0]))
+    toplam = sum(int(x) for x in __import__("re").findall(r"(\d+) (?:hedefte|ilerliyor|tabanda|tavanı aştı|veri yok)",
+                                                           H["satirlar"][0]))
     assert toplam == len([h for h in HEDEFLER if not h.get("saglik")])
+
+
+def test_hedef_sayimi_site_gruplari_veri_yok_ayri():
+    """Rapor sayımı sitenin başlığıyla aynı: tabanda / tavanı aştı ayrı, veri yok ayrı ve sonda (cfv-main, 6 Ara)."""
+    hd = [{"durum": "hedefte", "yon": "artir"}, {"durum": "sınırda", "yon": "sinir"}, {"durum": "ilerliyor", "yon": "artir"},
+          {"durum": "geride", "yon": "artir"}, {"durum": "geride", "yon": "azalt"}, {"durum": "sınır aşıldı", "yon": "sinir"},
+          {"durum": "veri yok", "yon": "artir"}]
+    assert hk.hedef_sayimi(hd) == [("hedefte", 2), ("ilerliyor", 1), ("tabanda", 1), ("tavanı aştı", 2), ("veri yok", 1)]
+    H = hukum(veri(uyku_bu=UYKU_IZ))
+    s1 = H["satirlar"][0]
+    beklenen = ", ".join(f"{n} {ad}" for ad, n in hk.hedef_sayimi([x for x in H["hedefler"] if not x["saglik"]]))
+    assert f" Hedef: {beklenen}." in s1 and "geride/aşıldı" not in s1
+
+
+def test_yer_zihinden_tamamlanir():
+    yer = {"2030-03-04": "EV"}
+    Z = {"2030-03-04": {"yer": "OKUL"}, "2030-03-05": {"yer": "OKUL"}, "2030-03-06": {"yer": ""}}
+    assert hk.yer_tamamla(yer, Z) == {"2030-03-04": "EV", "2030-03-05": "OKUL"}   # verim önce gelir; boş yer eklenmez
 
 
 # ------------------------------------------------------------------------------------------- eksik / bayat veri

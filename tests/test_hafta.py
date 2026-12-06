@@ -181,8 +181,7 @@ def test_slayt_dakikalari_yalniz_gercek_ziyaretci(tmp_path):
 
 def test_hakem_cumlesi_ilk_satirin_ilk_cumlesi():
     md = ("# Hakem 2026-W49\n\nÜretildi: 2026-12-06 · karşılaştırma\n\n"
-          "1. **Zaman nereye gitti?** Agent dikkati 30,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %40. Hedef: 2 hedefte.\n"
-          "2. **Hangi metrik hangi hedefle çelişiyor?** Yok.\n")
+          "1. **Zaman nereye gitti?** Agent dikkati 30,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %40. Hedef: 2 hedefte.\n")
     assert hafta.hakem_cumlesi(md) == "Agent dikkati 30,5 sa/hf (önceki 4 hf 28,0 sa/hf): üretim %40."
     bayat = "1. **Zaman nereye gitti?** VERİ BAYAT: zihin son gün 2026-12-03 (3 gün eksik). [4/7 gün] Agent…\n"
     assert hafta.hakem_cumlesi(bayat).startswith("VERİ BAYAT") and "[4/7" not in hafta.hakem_cumlesi(bayat)
@@ -194,6 +193,19 @@ def test_hakem_cumlesi_ilk_satirin_ilk_cumlesi():
     assert c.startswith("Agent dikkati") and c.endswith("(1,4 sa/hf).")                    # kapsam etiketi atılır
     assert hafta.hakem_kisa(c) == "Agent dikkati 20,0 sa/hf (önceki 4 hf 19,5 sa/hf); en büyük pay review %24."
     assert hafta.hakem_kisa("VERİ BAYAT: zihin son gün 2026-12-03.") == "VERİ BAYAT: zihin son gün 2026-12-03."
+
+
+def test_hakem_once_oneri_sonra_celiski_sonra_zaman():
+    z = "1. **Zaman nereye gitti?** Agent dikkati 20,0 sa/hf (önceki 4 hf 19,5 sa/hf): review %24, üretim %20.\n"
+    c = "2. **Hangi metrik hangi hedefle çelişiyor?** En büyük açık: öğrenme 0,1 sa/hf.\n"
+    o = "3. **Gelecek hafta tek öneri:** Haftada 2 akşam 19:00–20:00 soru-cevap bloğu: sor, anla. İkinci cümle.\n"
+    assert hafta.hakem_cumlesi(z + c + o) == "Haftada 2 akşam 19:00–20:00 soru-cevap bloğu: sor, anla."
+    assert hafta.hakem_cumlesi(z + c) == "En büyük açık: öğrenme 0,1 sa/hf."
+    assert hafta.hakem_cumlesi(z).startswith("Agent dikkati")
+    saglikli = "3. **Gelecek hafta tek öneri:** Uyku saatini 23:00'e çek.\n"
+    assert hafta.hakem_cumlesi(z + c + saglikli) == "En büyük açık: öğrenme 0,1 sa/hf."    # sağlık önerisi atlanır
+    tablo = "\n## Notlar\n\n3. **Başka bir liste:** Bu seçilmez.\n"
+    assert hafta.hakem_cumlesi(z + c + o + tablo).startswith("Haftada 2 akşam")             # ilk 3. madde
 
 
 def test_hakem_satiri_dosyadan_yoksa_hicbir_sey(tmp_path, monkeypatch):

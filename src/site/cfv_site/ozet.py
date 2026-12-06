@@ -47,11 +47,8 @@ DURUM_SINIF = {"hedefte": "iyi", "sınırda": "iyi", "ilerliyor": "orta", "gerid
                "veri yok": "yok"}
 # hakem.hedef_durumu'nun durum adları → ekranda görünen ad (PLAN ilke 7: "geride" denmez)
 DURUM_AD = {"geride": "tabanda", "sınırda": "sınır içinde"}
-# başlık sayımı: (görünen ad, hangi durumlar) — sıralı; listede olmayan durum kendi adıyla sona eklenir
-# "tabanda" yalnız alt sınırlı (artır) hedefte; tavanlı hedefte (azalt / sınır) aşım "tavanı aştı" (cfv-main, 5 Ara)
-DURUM_GRUP = (("hedefte", ("hedefte", "sınırda")), ("ilerliyor", ("ilerliyor",)), ("tabanda", ("geride",)),
-              ("tavanı aştı", ("sınır aşıldı",)))
-TAVANLI = ("azalt", "sinir")
+# başlık sayımı (DURUM_GRUP / hedef_sayimi) hakem'de: haftalık rapor ile site aynı sayıyı söyler (cfv-main, 5–6 Ara)
+from cfv.hakem import DURUM_GRUP, TAVANLI, hedef_sayimi, tavan_asti  # noqa: E402,F401  hakem ile tek sınıflama
 
 
 def _e(s) -> str:
@@ -63,10 +60,6 @@ def sa_dk(dk: float) -> str:
     if dk < 60:
         return f"{dk} dk"
     return f"{dk // 60} sa {dk % 60:02d} dk" if dk % 60 else f"{dk // 60} sa"
-
-
-def tavan_asti(durum: str, yon: str | None = None) -> bool:
-    return durum == "sınır aşıldı" or (durum == "geride" and yon in TAVANLI)
 
 
 def durum_ad(durum: str, yon: str | None = None) -> str:
@@ -103,6 +96,7 @@ def gercek_V(bugun: dt.date) -> dict:
     zdir = Path(os.environ.get("CFV_ZIHIN", "/srv/cfv/zihin"))
     etiket = Path(os.environ.get("CFV_ZIHIN_ETIKET", str(zdir / ".ara" / "etiketli.jsonl")))
     Z = hakem.zihin_oku(zdir / "gunluk.tsv")
+    hakem.yer_tamamla(yer, Z)                  # hakem.yukle ile aynı: verimde yeri olmayan gün zihinden (okul hedefi)
     return {"zihin": Z, "zihin_son": max(Z) if Z else None, "etiket": hakem.etiket_oku(etiket),
             "odak": odak, "odak_son": max(odak) if odak else None, "yer": yer,
             "hizali": hakem.hizali_oku(zdir / "gunluk.tsv", etiket, wt_dir / "odak_bloklari.tsv"),
@@ -285,17 +279,6 @@ def iyelik(n: int) -> str:
     """'2'si', '3'ü', '10'u' — sayının okunuşuna göre iyelik eki."""
     ek = _EK[n % 10] if n % 10 or n == 0 else _EK_ON.get(n % 100, "ü")
     return f"{n}'{ek}"
-
-
-def hedef_sayimi(hd: list[dict]) -> list[tuple[str, int]]:
-    """[(görünen ad, sayı)] — her hedef tam bir kez sayılır (toplam = len(hd)); "veri yok" en sonda."""
-    grup = {d: ad for ad, ds in DURUM_GRUP for d in ds}
-    say: dict[str, int] = {}
-    for x in hd:
-        ad = "tavanı aştı" if tavan_asti(x["durum"], x.get("yon")) else grup.get(x["durum"]) or durum_ad(x["durum"])
-        say[ad] = say.get(ad, 0) + 1
-    sira = [ad for ad, _ in DURUM_GRUP] + sorted(k for k in say if k not in {a for a, _ in DURUM_GRUP} and k != "veri yok")
-    return [(ad, say[ad]) for ad in sira + ["veri yok"] if say.get(ad)]
 
 
 def baslik_hedef(hd: list[dict]) -> str:

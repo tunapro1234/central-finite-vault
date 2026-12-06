@@ -273,3 +273,16 @@ def test_ozet_css_hex_yok_ve_js_sahte_animasyon_yok():
     for k in ("IntersectionObserver", "sayarakYaz", "'bekle'", "'geride'", "gerisinde"):
         assert k not in js, k
     assert "prefers-reduced-motion" in js
+
+
+def test_gercek_V_yer_zihinden_tamamlanir(tmp_path, monkeypatch):
+    """Site, hakem.yukle gibi verimde yeri olmayan günü zihin yerinden tamamlar (okul hedefi 'veri yok' kalmasın)."""
+    z = tmp_path / "zihin"
+    z.mkdir()
+    (z / "gunluk.tsv").write_text("tarih\tyer\tders_dk\n2030-03-04\tOKUL\t10\n2030-03-05\tEV\t5\n", encoding="utf-8")
+    for k, v in (("CFV_DATA", tmp_path / "data"), ("CFV_VERIM", tmp_path / "verim"), ("CFV_ZIHIN", z),
+                 ("CFV_OGRENME", tmp_path / "og"), ("CFV_ZIHIN_ETIKET", tmp_path / "yok.jsonl")):
+        monkeypatch.setenv(k, str(v))
+    from cfv import hakem
+    assert ozet.hedef_sayimi is hakem.hedef_sayimi                       # tek sınıflama
+    assert ozet.gercek_V(dt.date(2030, 3, 6))["yer"] == {"2030-03-04": "OKUL", "2030-03-05": "EV"}
