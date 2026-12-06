@@ -188,6 +188,12 @@ def test_hakem_cumlesi_ilk_satirin_ilk_cumlesi():
     assert hafta.hakem_cumlesi(bayat).startswith("VERİ BAYAT") and "[4/7" not in hafta.hakem_cumlesi(bayat)
     assert hafta.hakem_cumlesi("") is None and hafta.hakem_cumlesi("# Hakem\n\nbozuk") is None
     assert hafta.hakem_cumlesi("1. **Zaman nereye gitti?** Diyet günlerinde uyku 6 sa.\n") is None   # sağlık sızmaz
+    uzun = ("1. **Zaman nereye gitti?** [6/7 gün] Agent dikkati 20,0 sa/hf (önceki 4 hf 19,5 sa/hf): review %24, üretim %20, "
+            "meta %17, bürokrasi %7,5, ders+öğrenme %7,0 (1,4 sa/hf). Hedef: 1 hedefte.\n")
+    c = hafta.hakem_cumlesi(uzun)
+    assert c.startswith("Agent dikkati") and c.endswith("(1,4 sa/hf).")                    # kapsam etiketi atılır
+    assert hafta.hakem_kisa(c) == "Agent dikkati 20,0 sa/hf (önceki 4 hf 19,5 sa/hf); en büyük pay review %24."
+    assert hafta.hakem_kisa("VERİ BAYAT: zihin son gün 2026-12-03.") == "VERİ BAYAT: zihin son gün 2026-12-03."
 
 
 def test_hakem_satiri_dosyadan_yoksa_hicbir_sey(tmp_path, monkeypatch):
@@ -197,9 +203,11 @@ def test_hakem_satiri_dosyadan_yoksa_hicbir_sey(tmp_path, monkeypatch):
     d = tmp_path / "processed" / "hakem"
     d.mkdir(parents=True)
     (d / "2026-W48.md").write_text("1. **Zaman nereye gitti?** Geçen haftanın cümlesi. İkinci.\n", encoding="utf-8")
-    assert hafta.hakem_satiri(pzt, bugun, False) == {"metin": "Geçen haftanın cümlesi.", "gecen": True}
+    assert hafta.hakem_satiri(pzt, bugun, False) == {"metin": "Geçen haftanın cümlesi.", "tam": "Geçen haftanın cümlesi.",
+                                                     "gecen": True}
     (d / "2026-W49.md").write_text("1. **Zaman nereye gitti?** Bu haftanın cümlesi.\n", encoding="utf-8")
-    assert hafta.hakem_satiri(pzt, dt.date(2026, 12, 6), False) == {"metin": "Bu haftanın cümlesi.", "gecen": False}
+    assert hafta.hakem_satiri(pzt, dt.date(2026, 12, 6), False) == {"metin": "Bu haftanın cümlesi.",
+                                                                    "tam": "Bu haftanın cümlesi.", "gecen": False}
     assert hafta.hakem_satiri(dt.date(2026, 11, 16), bugun, False) is None  # kapalı hafta, dosyası yok: geriye bakmaz
     W = hafta.topla(dt.datetime(2026, 12, 2, 12, tzinfo=DEFAULT_TZ), sentetik=True)
     assert W["hakem"] and W["hakem"]["gecen"]

@@ -413,8 +413,18 @@ def hakem_cumlesi(metin: str) -> str | None:
     m = HAKEM_SATIR.search(metin or "")
     s = re.sub(r"[*_`#]", "", m.group(1)).strip() if m else ""
     c = re.match(r"(.+?[.!?])(?=\s|$)", s)
-    s = (c.group(1) if c else s)[:240].strip()
+    s = re.sub(r"^\[\d+/\d+ gün\]\s*", "", (c.group(1) if c else s)[:240].strip())   # kapsam etiketi başlıkta zaten var
     return None if not s or saglik_basligi(s) else s
+
+
+PAY_LISTESI = re.compile(r"(.+?):\s*([^,:]+?%\s?[\d,]+)(?:,\s*[^,:]+?%\s?[\d,]+)+(?:\s*\([^)]*\))?\.$")
+
+
+def hakem_kisa(s: str) -> str:
+    """Tek satırlık gösterim: "X (önceki …): a %23, b %21, …" pay listesini en büyük paya indirir (hakem listeyi büyükten
+    küçüğe yazar). Liste değilse cümle olduğu gibi kalır; tam cümle ipucunda durur."""
+    m = PAY_LISTESI.match(s)
+    return f"{m.group(1)}; en büyük pay {m.group(2).strip()}." if m else s
 
 
 def hakem_satiri(pzt: dt.date, bugun: dt.date, sentetik: bool) -> dict | None:
@@ -434,7 +444,7 @@ def hakem_satiri(pzt: dt.date, bugun: dt.date, sentetik: bool) -> dict | None:
                 metin = ""
         c = hakem_cumlesi(metin)
         if c:
-            return {"metin": c, "gecen": gecen}
+            return {"metin": hakem_kisa(c), "tam": c, "gecen": gecen}
     return None
 
 
@@ -571,7 +581,7 @@ def sayfa(W: dict) -> str:
     gun_ = (f'<section class="tablo h-gun"><p class="etiket">7 gün · toplam {_e(bicim.sure(W["odak_top"]))} odak</p>'
             + "".join(gun_satir(x, gun_olcek(W["gunler"])) for x in W["gunler"]) + '</section>')
     hk = W.get("hakem")
-    hakem_ = (f'<p class="h-hakem" title="{_e(hk["metin"])}"><span class="h-hakem-et">Hakem'
+    hakem_ = (f'<p class="h-hakem" title="{_e(hk.get("tam", hk["metin"]))}"><span class="h-hakem-et">Hakem'
               f'{" · geçen hafta" if hk["gecen"] else ""}</span> {_e(hk["metin"])}</p>' if hk else "")
     govde = (f'<main class="sutun hafta"><div class="h-bas"><p class="h-ust">Hafta {W["no"]} · {_e(W["aralik"])}'
              f' · {_e(W["gun_metin"])}</p>{nav}</div><h1 class="h-baslik">{_e(W["baslik"])}</h1>'
