@@ -227,11 +227,11 @@ def test_gece_isi_bozuk_istek_reddedilir_cikis_sifir(tmp_path, kdir, capsys):
 
 def test_etiketler_ogle_molasi_ve_tavan(kdir):
     m = ayarlar_sayfa.sayfa(True, PER)
-    assert "Öğle molası bu kadar sürünce" in m and "Aralıksız odak" not in m
+    assert "öğle molası" in m and "Aralıksız odak" not in m
     for h in ayarlar_sayfa.hedef_tanim(True, PER):
         if h.get("yon") in ("azalt", "sinir"):
             blok = m.rsplit(f">{h['ad']}<", 1)[1][:200]           # Hedefler satırı (çip listesi önce gelir)
-            assert "haftalık tavan" in blok, h["ad"]
+            assert ">tavan<" in blok, h["ad"]
 
 
 # ------------------------------------------------------------------------------------------- sayfa + HTTP

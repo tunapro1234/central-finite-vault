@@ -128,45 +128,45 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
         _satir("yogunluk", "Yoğunluk", _secim("yogunluk", A["yogunluk"]), A, ("yogunluk",)),
         _satir("bugun_satir", "Bugün'deki satırlar",
                _cipler("bugun_satir", A["bugun_satir"], [(x, ETIKET[x]) for x in ayarlar.SEMA["bugun_satir"][1]]),
-               A, ("bugun_satir",), "Büyük sayı, öneri ve gün şeridi hep açık", " cok"),
+               A, ("bugun_satir",), "", " cok"),
         _satir("tahmin_oyunu", "Sabah tahmin oyunu", _secim("tahmin_oyunu", A["tahmin_oyunu"]), A, ("tahmin_oyunu",)),
         _satir("aksam_soru", "Akşam soruları", _anahtar("aksam_soru", A["aksam_soru"], "Akşam soruları"), A,
-               ("aksam_soru",), "Gün kapanışındaki kısa evet/hayır soruları"),
+               ("aksam_soru",)),
         _satir("gunu_anlat", "Günü anlat", _anahtar("gunu_anlat", A["gunu_anlat"], "Günü anlat"), A,
-               ("gunu_anlat",), "Akşamki düğme ve beş adımlık gün özeti"),
+               ("gunu_anlat",)),
     ]
     if tanim:
         gorunum.append(_satir("hafta_hedef", "Hafta'da görünen hedefler",
                               _cipler("hafta_hedef", A["hafta_hedef"], [(h["olcu"], h["ad"]) for h in tanim], 5),
-                              A, ("hafta_hedef",), "En çok 5, seçtiğin sırayla. Boşsa listedeki ilk 5.", " cok"))
+                              A, ("hafta_hedef",), "en çok 5", " cok"))
     ritim = [
         _satir("gun_kapanis", "Gün kapanışı", _kutu("gun_kapanis", A["gun_kapanis"], ad="Gün kapanışı"), A,
-               ("gun_kapanis",), "Sabah ekranı bu saatte başlar. Verinin gün sınırı değişmez."),
+               ("gun_kapanis",)),
         _satir("ogle", "Öğle penceresi",
                _kutu("ogle_bas", A["ogle_bas"], ad="Öğle başı") + '<span class="ara">–</span>'
                + _kutu("ogle_bit", A["ogle_bit"], ad="Öğle sonu"), A, ("ogle_bas", "ogle_bit"),
-               "Mola önerisi ve gün sonu tahmini bu aralığa bakar", " cift"),
+               "", " cift"),
         _satir("mola_hedef", "Mola hedefi", _kutu("mola_hedef", A["mola_hedef"], ad="Mola hedefi"), A, ("mola_hedef",)),
         _satir("plan_gecikme", "Plan hatırlatması", _kutu("plan_gecikme", A["plan_gecikme"], ad="Plan gecikmesi"), A,
-               ("plan_gecikme",), "Plan bloğu başlayalı bu kadar geçti ve o iş hiç yapılmadıysa öneri çıkar"),
+               ("plan_gecikme",), "başlamayan plan"),
     ]
     odak = [_satir("odak_isler", "Odak sayılan işler",
                    _cipler("odak_isler", A["odak_isler"], [(x, ETIKET[x]) for x in ayarlar.SEMA["odak_isler"][1]]),
-                   A, ("odak_isler",), "Bugünden sonrasına uygulanır; normal bandı 8 haftada yeni tanıma oturur", " cok"),
+                   A, ("odak_isler",), "", " cok"),
             _satir("daginik_esik", "Dağınıklık eşiği", _kutu("daginik_esik", A["daginik_esik"], ad="Dağınıklık eşiği"),
-                   A, ("daginik_esik",), "Son 20 dakikanın bu kadarı dağınıksa öneri çıkar")]
+                   A, ("daginik_esik",), "son 20 dk")]
     bild = [
         _satir("mola_bildirim", "Mola bildirimi", _anahtar("mola_bildirim", A["mola_bildirim"], "Mola bildirimi"), A,
-               ("mola_bildirim",), "Laptopa sessiz bildirim"),
+               ("mola_bildirim",), "laptopa"),
         _satir("mola_bildirim_dk", "Kaçıncı dakikada", _kutu("mola_bildirim_dk", A["mola_bildirim_dk"],
                                                               ad="Bildirim dakikası"), A, ("mola_bildirim_dk",),
-               "Öğle molası bu kadar sürünce", "" if A["mola_bildirim"] else " kapali"),
+               "öğle molası", "" if A["mola_bildirim"] else " kapali"),
         _satir("sessiz", "Sessiz saatler",
                _kutu("sessiz_bas", A["sessiz_bas"], ad="Sessiz başı") + '<span class="ara">–</span>'
                + _kutu("sessiz_bit", A["sessiz_bit"], ad="Sessiz sonu"), A, ("sessiz_bas", "sessiz_bit"),
-               "Bu aralıkta bildirim gitmez", " cift"),
+               "", " cift"),
         _satir("bildirim_gunluk", "Günde en çok", _kutu("bildirim_gunluk", A["bildirim_gunluk"], ad="Günlük bildirim"),
-               A, ("bildirim_gunluk",), "Bir günde gidebilecek bildirim sayısı", "" if A["mola_bildirim"] else " kapali"),
+               A, ("bildirim_gunluk",), "", "" if A["mola_bildirim"] else " kapali"),
     ]
     hed = []
     for h in tanim:
@@ -177,8 +177,8 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
         b = bekleyen.get(h["olcu"])
         v = b["deger"] if b else h["hedef"]
         tavan = "tavan" if h.get("yon") in ozet.TAVANLI else "hedef"
-        not_ = (f'yarın sabah {_hedef_metin(tur, v)} olur (şimdi {_hedef_metin(tur, h["hedef"])})' if b
-                else f'haftalık {tavan}')
+        not_ = (f'yarın {_hedef_metin(tur, v)} (şimdi {_hedef_metin(tur, h["hedef"])})' if b
+                else ("tavan" if tavan == "tavan" else ""))
         hed.append(f'<div class="ay-satir" id="h-{_e(h["olcu"])}"><div class="ay-ad">{_e(h["ad"])}'
                    f'<small data-hedef-not data-simdi="{_e(_hedef_metin(tur, h["hedef"]))}">{_e(not_)}</small></div>'
                    f'<div class="ay-kontrol">{_kutu(h["olcu"], v, tur, alt, ust, adim, _hedef_metin(tur, v), True, h["ad"])}'
@@ -187,7 +187,7 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
         hed = ['<p class="not">Hedef dosyası yok.</p>']
     veri = [
         _satir("saglik_sekme", "Sağlık sekmesi", _anahtar("saglik_sekme", A["saglik_sekme"], "Sağlık sekmesi"), A,
-               ("saglik_sekme",), "Kapalıyken sayfa yine /saglik adresinde açılır"),
+               ("saglik_sekme",)),
         '<form class="ay-satir ay-cikis" method="post" action="/logout"><div class="ay-ad">Oturum</div>'
         '<div class="ay-kontrol"><button type="submit" class="metin-dugme">Çıkış yap</button></div></form>',
     ]
@@ -195,10 +195,10 @@ def govde(sentetik: bool, simdi: dt.datetime) -> str:
     uyari = ('<p class="ay-uyari">Ayar dosyasının son satırı okunamadı; bir önceki geçerli sürüm kullanılıyor.</p>'
              if bozuk else "")
     return (f'<main class="sutun ayarlar"><h1>Ayarlar</h1>'
-            f'<p class="ay-durum" id="ay-durum" aria-live="polite">Değişiklik anında kaydolur.</p>{uyari}'
+            f'<p class="ay-durum" id="ay-durum" aria-live="polite">Anında kaydolur.</p>{uyari}'
             + _grup("Görünüm", gorunum) + _grup("Gün ritmi", ritim) + _grup("Odak", odak)
             + _grup("Bildirim", bild)
-            + _grup("Hedefler", hed, "Değişiklik yarın sabah geçerli olur; Hafta ve hakem aynı hedefi görür.")
+            + _grup("Hedefler", hed, "yarın sabah geçerli")
             + _grup("Veri ve oturum", veri)
             + f'<p class="ay-son" id="ay-son">{_e(son)}</p>'
             f'<script type="application/json" id="ay-vars">{json.dumps(ayarlar.VARSAYILAN).replace('<', chr(92) + 'u003c')}</script></main>')

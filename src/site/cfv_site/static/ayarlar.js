@@ -144,7 +144,7 @@ async function hedefKaydet(el, once, satir) {
   try {
     const r = await post({ hedef: el.dataset.hedef, deger: +el.dataset.v });
     yaz(el, r.istek.deger);
-    not.textContent = `yarın sabah ${BICIM[el.dataset.tur](r.istek.deger)} olur (şimdi ${not.dataset.simdi})`;
+    not.textContent = `yarın ${BICIM[el.dataset.tur](r.istek.deger)} (şimdi ${not.dataset.simdi})`;
     bildir(satir, false);
   } catch (err) {
     if (err.message !== "giris") { yaz(el, once); bildir(satir, true); }
