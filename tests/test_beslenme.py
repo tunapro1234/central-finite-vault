@@ -201,7 +201,7 @@ def test_zaman_kodu_beslenme_okumaz():
     site = KOK / "src" / "site" / "cfv_site"
     for ad in ("seritler.py", "saat.py", "donemler.py", "data.py", "gelecek.py", "gidis.py", "static/app.js"):
         kod = (site / ad).read_text(encoding="utf-8")
-        for yasak in ("CFV_SITE_DIET", "diet.jsonl", "import beslenme", "cfv.beslenme", "diet_oku", "CFV_BEDEN", '"takviye"', "'takviye'"):
+        for yasak in ("CFV_SITE_DIET", "diet.jsonl", "import beslenme", "cfv.beslenme", "diet_oku", "takviye_etki", "takviye-etki", "CFV_BEDEN", '"takviye"', "'takviye'"):
             assert yasak not in kod, (ad, yasak)
 
 

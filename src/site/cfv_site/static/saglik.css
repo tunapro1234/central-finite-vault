@@ -44,6 +44,17 @@ h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 22px 0 4px;
 
 .grafik { display: block; width: 100%; height: auto; overflow: visible; }
 .grafik.dar { display: none; }
+/* takviyeden sonra */
+.te-kart { padding: 12px 0 14px; border-top: 1px solid var(--line2); }
+.te-ad { font-size: 14px; margin-bottom: 8px; }
+.te-ad small { font-size: 12px; }
+.te-izgara { display: grid; grid-template-columns: 90px repeat(3, 72px); gap: 8px; font-size: 13px; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.te-izgara > span:first-child { color: var(--muted); }
+.te-bas { font-size: 12px; color: var(--muted); }
+.te-gun { display: grid; grid-template-columns: repeat(4, 110px); gap: 8px; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.te-gun span { display: block; font-size: 12px; color: var(--muted); }
+.te-kart b[title] { font-weight: 600; }
+
 @media (max-width: 640px) {
   .grafik.genis { display: none; }
   .grafik.dar { display: block; }
@@ -113,3 +124,8 @@ th { color: var(--muted); font-weight: 500; }
 .saatsiz { fill: var(--bg); stroke: var(--muted); stroke-dasharray: 2 2; opacity: 1; }
 .gosterge i.i-ogun { background: var(--accent); opacity: .55; }
 .gosterge i.i-takviye { background: var(--saglik); border-radius: 1px; transform: rotate(45deg) scale(.8); }
+
+@media (max-width: 640px) {
+  .te-izgara { grid-template-columns: 70px repeat(3, 1fr); }
+  .te-gun { grid-template-columns: repeat(2, 1fr); }
+}

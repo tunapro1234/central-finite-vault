@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 PAL_TABAN = 1.2                 # hareketsiz katsayı
@@ -31,6 +32,109 @@ def _sayi(v) -> float | None:
     except (TypeError, ValueError):
         return None
     return f if math.isfinite(f) else None
+
+
+class SentetikDegil(Exception):
+    """CFV_SITE_REQUIRE_SYNTHETIC=1 iken dosyada sentetik işareti yok (site bunu NotSynthetic'e çevirir)."""
+
+
+KOSULLAR = ("standart", "kahve_oncesi", "bozuk_giyinik", "tahmin", "bilinmiyor")
+
+
+def _tarih(v) -> str | None:
+    try:
+        return dt.date.fromisoformat(str(v)[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _saat(v) -> str | None:
+    """'8:05' / '08.05' / '08:05' → '08:05'; geçersizse None."""
+    m = re.fullmatch(r"\s*(\d{1,2})[:.](\d{2})\s*", str(v or ""))
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return None
+    return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
+def _kisa(v, n: int) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def diet_oku(p: Path, sentetik_sart: bool | None = None) -> dict:
+    """→ {"kilo": [{tarih, kg, kosul}], "gun": [{tarih, kcal, bakim_kcal, net_kcal, protein_g, adim, aktif_kcal,
+    kayit, ogun_n, kafein_mg}], "ogun": [{tarih, saat, kcal, protein_g, karb_g, yag_g, kafein_mg}],
+    "takviye": [{tarih, saat, ad, doz, birim}]}. Öğünde yiyecek/ogun/not ve takviyede not OKUNMAZ; takviye adı
+    yalnız /saglik'te gösterilir. Günlük satırı olmayan günün kcal/protein'i öğün toplamından gelir."""
+    out = {"kilo": [], "gun": [], "ogun": [], "takviye": [], "sentetik": False}
+    if sentetik_sart is None:
+        sentetik_sart = os.environ.get("CFV_SITE_REQUIRE_SYNTHETIC") == "1"
+    if not p.is_file():
+        return out
+    sentetik, kilo, gun, ogun, takviye = False, {}, {}, [], []
+    for satir in p.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(satir)
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        tip = r.get("tip")
+        if tip == "meta":
+            sentetik = sentetik or r.get("synthetic") is True
+            continue
+        t = _tarih(r.get("tarih"))
+        if not t:
+            continue
+        if tip == "ogun":
+            ogun.append({"tarih": t, "saat": _saat(r.get("saat")),
+                         **{k: _sayi(r.get(k)) for k in ("kcal", "protein_g", "karb_g", "yag_g", "kafein_mg")}})
+            continue
+        if tip == "takviye":
+            ad = _kisa(r.get("ad"), 40)
+            if ad:
+                takviye.append({"tarih": t, "saat": _saat(r.get("saat")), "ad": ad, "doz": _sayi(r.get("doz")),
+                                "birim": _kisa(r.get("birim"), 12)})
+            continue
+        if tip == "tarti":
+            kg, kosul = _sayi(r.get("kg")), r.get("kosul")
+        elif tip == "gun":
+            kg, kosul = _sayi(r.get("kilo_kg")), r.get("kilo_kosul")
+            g = {k: _sayi(r.get(k)) for k in ("kcal", "bakim_kcal", "net_kcal", "protein_g", "adim", "aktif_kcal")}
+            if g["net_kcal"] is None and g["kcal"] is not None and g["bakim_kcal"] is not None:
+                g["net_kcal"] = g["kcal"] - g["bakim_kcal"]
+            k = r.get("kayit") if r.get("kayit") in ("tam", "eksik") else (
+                {True: "tam", False: "eksik"}.get(r.get("kayit_tam")) if isinstance(r.get("kayit_tam"), bool) else None)
+            if any(v is not None for v in g.values()) or k:
+                gun[t] = {"tarih": t, **g, "kayit": k}
+        else:
+            continue
+        if kg is not None and 20 <= kg <= 300:
+            kosul = kosul if kosul in KOSULLAR else "bilinmiyor"
+            anahtar = (t, round(kg, 1))
+            if anahtar not in kilo or tip == "tarti":    # aynı tartım iki yerde: tarti kaydının koşulu esas
+                kilo[anahtar] = {"tarih": t, "kg": round(kg, 2), "kosul": kosul}
+    out["sentetik"] = sentetik
+    if sentetik_sart and not sentetik:
+        raise SentetikDegil(str(p))
+    og_gun: dict[str, list[dict]] = {}
+    for o in ogun:
+        og_gun.setdefault(o["tarih"], []).append(o)
+    for t, L in og_gun.items():
+        g = gun.setdefault(t, {"tarih": t, "kcal": None, "bakim_kcal": None, "net_kcal": None, "protein_g": None,
+                               "adim": None, "aktif_kcal": None, "kayit": None})
+        for k in ("kcal", "protein_g"):
+            if g[k] is None and any(o[k] is not None for o in L):
+                g[k] = sum(o[k] or 0 for o in L)
+        kaf = [o["kafein_mg"] for o in L if o["kafein_mg"] is not None]
+        g["kafein_mg"] = sum(kaf) if kaf else None
+    for t, g in gun.items():
+        g["ogun_n"] = len(og_gun.get(t, []))
+        g.setdefault("kafein_mg", None)
+    out["kilo"] = sorted(kilo.values(), key=lambda r: (r["tarih"], r["kg"]))
+    out["gun"] = sorted(gun.values(), key=lambda r: r["tarih"])
+    out["ogun"] = sorted(ogun, key=lambda r: (r["tarih"], r["saat"] or "99"))
+    out["takviye"] = sorted(takviye, key=lambda r: (r["tarih"], r["saat"] or "99"))
+    return out
 
 
 def beden_yolu() -> Path:

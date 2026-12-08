@@ -29,10 +29,11 @@ import json
 import math
 import os
 import random
-import re
 from pathlib import Path
 
+from cfv import beslenme as bs
 from cfv import db
+from cfv import takviye_etki as te
 from cfv.timeutil import DEFAULT_TZ
 from cfv_site.data import NotSynthetic
 
@@ -55,107 +56,15 @@ def kaynak(env: str, ad: str) -> Path:
     return Path(os.environ.get(env) or db.data_dir() / "processed" / "saglik" / ad)
 
 
-def _sayi(v) -> float | None:
-    if isinstance(v, bool) or v is None:
-        return None
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if math.isfinite(f) else None
-
-
-def _tarih(v) -> str | None:
-    try:
-        return dt.date.fromisoformat(str(v)[:10]).isoformat()
-    except ValueError:
-        return None
-
-
-def _saat(v) -> str | None:
-    """'8:05' / '08.05' / '08:05' → '08:05'; geçersizse None."""
-    m = re.fullmatch(r"\s*(\d{1,2})[:.](\d{2})\s*", str(v or ""))
-    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
-        return None
-    return f"{int(m.group(1)):02d}:{m.group(2)}"
-
-
-def _kisa(v, n: int) -> str:
-    return " ".join(str(v or "").split())[:n]
+_sayi, _tarih, _saat, _kisa = bs._sayi, bs._tarih, bs._saat, bs._kisa
 
 
 def diet_oku(p: Path, sentetik_sart: bool) -> dict:
-    """→ {"kilo": [{tarih, kg, kosul}], "gun": [{tarih, kcal, bakim_kcal, net_kcal, protein_g, adim, aktif_kcal,
-    kayit, ogun_n, kafein_mg}], "ogun": [{tarih, saat, kcal, protein_g, karb_g, yag_g, kafein_mg}],
-    "takviye": [{tarih, saat, ad, doz, birim}]}. Öğünde yiyecek/ogun/not ve takviyede not OKUNMAZ; takviye adı
-    yalnız /saglik'te gösterilir. Günlük satırı olmayan günün kcal/protein'i öğün toplamından gelir."""
-    out = {"kilo": [], "gun": [], "ogun": [], "takviye": []}
-    if not p.is_file():
-        return out
-    sentetik, kilo, gun, ogun, takviye = False, {}, {}, [], []
-    for satir in p.read_text(encoding="utf-8").splitlines():
-        try:
-            r = json.loads(satir)
-        except ValueError:
-            continue
-        if not isinstance(r, dict):
-            continue
-        tip = r.get("tip")
-        if tip == "meta":
-            sentetik = sentetik or r.get("synthetic") is True
-            continue
-        t = _tarih(r.get("tarih"))
-        if not t:
-            continue
-        if tip == "ogun":
-            ogun.append({"tarih": t, "saat": _saat(r.get("saat")),
-                         **{k: _sayi(r.get(k)) for k in ("kcal", "protein_g", "karb_g", "yag_g", "kafein_mg")}})
-            continue
-        if tip == "takviye":
-            ad = _kisa(r.get("ad"), 40)
-            if ad:
-                takviye.append({"tarih": t, "saat": _saat(r.get("saat")), "ad": ad, "doz": _sayi(r.get("doz")),
-                                "birim": _kisa(r.get("birim"), 12)})
-            continue
-        if tip == "tarti":
-            kg, kosul = _sayi(r.get("kg")), r.get("kosul")
-        elif tip == "gun":
-            kg, kosul = _sayi(r.get("kilo_kg")), r.get("kilo_kosul")
-            g = {k: _sayi(r.get(k)) for k in ("kcal", "bakim_kcal", "net_kcal", "protein_g", "adim", "aktif_kcal")}
-            if g["net_kcal"] is None and g["kcal"] is not None and g["bakim_kcal"] is not None:
-                g["net_kcal"] = g["kcal"] - g["bakim_kcal"]
-            k = r.get("kayit") if r.get("kayit") in ("tam", "eksik") else (
-                {True: "tam", False: "eksik"}.get(r.get("kayit_tam")) if isinstance(r.get("kayit_tam"), bool) else None)
-            if any(v is not None for v in g.values()) or k:
-                gun[t] = {"tarih": t, **g, "kayit": k}
-        else:
-            continue
-        if kg is not None and 20 <= kg <= 300:
-            kosul = kosul if kosul in KOSULLAR else "bilinmiyor"
-            anahtar = (t, round(kg, 1))
-            if anahtar not in kilo or tip == "tarti":    # aynı tartım iki yerde: tarti kaydının koşulu esas
-                kilo[anahtar] = {"tarih": t, "kg": round(kg, 2), "kosul": kosul}
-    if sentetik_sart and not sentetik:
-        raise NotSynthetic(str(p))
-    og_gun: dict[str, list[dict]] = {}
-    for o in ogun:
-        og_gun.setdefault(o["tarih"], []).append(o)
-    for t, L in og_gun.items():
-        g = gun.setdefault(t, {"tarih": t, "kcal": None, "bakim_kcal": None, "net_kcal": None, "protein_g": None,
-                               "adim": None, "aktif_kcal": None, "kayit": None})
-        for k in ("kcal", "protein_g"):
-            if g[k] is None and any(o[k] is not None for o in L):
-                g[k] = sum(o[k] or 0 for o in L)
-        kaf = [o["kafein_mg"] for o in L if o["kafein_mg"] is not None]
-        g["kafein_mg"] = sum(kaf) if kaf else None
-    for t, g in gun.items():
-        g["ogun_n"] = len(og_gun.get(t, []))
-        g.setdefault("kafein_mg", None)
-    out["kilo"] = sorted(kilo.values(), key=lambda r: (r["tarih"], r["kg"]))
-    out["gun"] = sorted(gun.values(), key=lambda r: r["tarih"])
-    out["ogun"] = sorted(ogun, key=lambda r: (r["tarih"], r["saat"] or "99"))
-    out["takviye"] = sorted(takviye, key=lambda r: (r["tarih"], r["saat"] or "99"))
-    return out
+    """cfv.beslenme.diet_oku; sentetik işareti yoksa NotSynthetic (503)."""
+    try:
+        return bs.diet_oku(p, sentetik_sart)
+    except bs.SentetikDegil as e:
+        raise NotSynthetic(str(e)) from None
 
 
 def son_standart(kilo: list[dict], gun: str) -> float | None:
@@ -170,7 +79,6 @@ def son_standart(kilo: list[dict], gun: str) -> float | None:
 def gunluk(diet: dict, bugun: dt.date, n: int = 14, beden: dict | None = None) -> list[dict]:
     """Son n gün (bugün dahil, yeniden eskiye): kcal, protein, adım (eksikse None — sıfır DEĞİL), kafein, bakım,
     denge (= kcal − bakım; − açık, + fazla), yaklaşık, kayıt ("tam" | "eksik" | "sürüyor" | "yok")."""
-    from cfv import beslenme as bs
     G = {r["tarih"]: r for r in diet["gun"]}
     out = []
     for i in range(n):
@@ -389,7 +297,6 @@ def topla(bugun: dt.date | None = None, gun: int = 90, sentetik_sart: bool | Non
     if r7:
         kpi["sinir"] = {"ag": _ort(r["ag"] for r in r7), "in": _ort(r["in"] for r in r7), "n": len(r7)}
     tahmin = uyku_tahmini(uyku, bugun)
-    from cfv import beslenme as bs
     gunler = gunluk(diet, bugun, GUNLUK_GUN, bs.beden_oku(sentetik_sart=sentetik_sart))
     m0 = (bugun - dt.timedelta(days=MINI_GUN - 1)).isoformat()
     mini = {"ogun": [r for r in diet["ogun"] if r["tarih"] >= m0],
@@ -400,7 +307,7 @@ def topla(bugun: dt.date | None = None, gun: int = 90, sentetik_sart: bool | Non
     d1 = max(bugun, dt.date.fromisoformat(tahmin["gece"])) if tahmin else bugun
     return {"bugun": bugun, "gun": gun, "d0": eksen0, "d1": d1, "kilo": kilo, "kalori": kal,
             "uyku": uy, "ruh": rh, "tahmin": tahmin, "kpi": kpi, "sentetik": sentetik_sart,
-            "gunluk": gunler, "mini": mini}
+            "gunluk": gunler, "mini": mini, "etki": te.oku(sentetik_sart=sentetik_sart)}
 
 
 # ------------------------------------------------------------------ çizim
@@ -676,6 +583,50 @@ def mini_bolum(ctx: dict) -> str:
             + (f'<p class="not">Takviye, {MINI_GUN} gün: {liste}</p>' if liste else "") + "</section>")
 
 
+ETKI_EN_COK = 3
+YON_AD = {"↑": "arttı", "↓": "azaldı", "=": "değişmedi"}
+
+
+def _etki_hucre(o: dict | None, birim: str, ondalik: int = 0) -> str:
+    if not o or not o.get("yon"):
+        return '<span class="g-yok">—</span>'
+    y = f'<b title="{YON_AD[o["yon"]]} · n={o["n"]}">{o["yon"]}</b>'
+    if o["yon"] == "=":
+        return y
+    if o.get("fark") is not None:
+        return f'{y} {_isaret(o["fark"], ondalik)}{birim}'
+    return y                                       # eşik dolmadı: yalnız yön (n ipucunda ve başlıkta)
+
+
+def etki_kart(t: dict) -> str:
+    O = t["olcu"]
+    saatli = ""
+    if t["n_saatli"]:
+        bas = "".join(f"<span>+{h} sa</span>" for h in te.SAATLER)
+        satir = lambda ad, k, b, n: (f'<span>{ad}</span>' + "".join(  # noqa: E731
+            f'<span>{_etki_hucre(O.get(f"{k}_{h}"), b, n)}</span>' for h in te.SAATLER))
+        saatli = (f'<div class="te-izgara te-bas"><span></span>{bas}</div>'
+                  f'<div class="te-izgara">{satir("Odak", "odak", " dk", 0)}</div>'
+                  f'<div class="te-izgara">{satir("Telefon", "tel", " sa", 1)}</div>')
+    gun = "".join(f'<div><span>{a}</span>{_etki_hucre(O.get(k), b, n)}</div>' for a, k, b, n in (
+        ("Yatış", "yatis", " dk", 0), ("Uyku", "uyku", " sa", 1), ("Ertesi kcal", "ertesi_kcal", "", 0),
+        ("Uyarı", "uyari", "", 0)))
+    return (f'<div class="te-kart"><div class="te-ad"><b>{_e(t["ad"])}</b>'
+            f'<small> · {t["n"]} olay · {t["hafta"]} hafta</small></div>{saatli}<div class="te-gun">{gun}</div></div>')
+
+
+def etki_bolum(ctx: dict) -> str:
+    S = ctx.get("etki")
+    if not S or not S.get("takviye"):
+        return ""
+    E = S.get("esik") or [te.ESIK_OLAY, te.ESIK_HAFTA]
+    kartlar = "".join(etki_kart(t) for t in S["takviye"][:ETKI_EN_COK])
+    return ('<section class="etki"><h2>Takviyeden sonra</h2><p class="not">n-of-1 · düşük güven</p>' + kartlar
+            + f'<details><summary>Kıyas</summary><p class="not">Fark = olay − baz. Baz: önceki {S.get("pencere_gun", 28)} '
+            f'günün takviyesiz, aynı yer, aynı saat medyanı. {E[0]} olay ve {E[1]} hafta dolana dek yalnız yön '
+            '(↑ ↓ =) ve n.</p></details></section>')
+
+
 def _gosterge(*parcalar: tuple[str, str]) -> str:
     return '<div class="gosterge">' + "".join(
         f'<span><i class="{s}"></i>{_e(a)}</span>' for s, a in parcalar) + "</div>"
@@ -705,7 +656,7 @@ def sayfa(ctx: dict) -> str:
     araliklar = " ".join(
         f'<a href="/saglik?gun={g}"{" class=on aria-current=page" if g == ctx["gun"] else ""}>{g} gün</a>'
         for g in ARALIKLAR)
-    bolum = [b for b in (gunluk_bolum(ctx), mini_bolum(ctx)) if b]
+    bolum = [b for b in (gunluk_bolum(ctx), mini_bolum(ctx), etki_bolum(ctx)) if b]
     kilo = iki(svg_kilo, ctx)
     if kilo:
         satir = "".join(
@@ -812,6 +763,8 @@ def sentetik_uret(dizin: Path, seed: int = 7, bugun: dt.date | None = None, gun:
     (dizin / "uyku.tsv").write_text("\n".join(uyku) + "\n", encoding="utf-8")
     (dizin / "beden.json").write_text(json.dumps({"synthetic": True, "boy_cm": 178, "dogum_yili": 2000,
                                                   "cinsiyet": "e"}) + "\n", encoding="utf-8")
+    Y = te.sentetik_girdi(dizin / "takviye-girdi", dizin / "diet.jsonl", dizin / "uyku.tsv", bugun, gun)
+    te.yaz(te.hesapla(Y, bugun), dizin / "takviye-etki.json")      # CFV_TAKVIYE_ETKI buraya
 
 
 SENTETIK_TAKVIYE = (("Takviye A", 5, "g", "08:30", 0.75), ("Takviye B", 200, "mg", "22:30", 0.4),
