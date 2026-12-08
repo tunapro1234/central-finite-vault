@@ -183,4 +183,4 @@ def test_sayfada_uyku_tahmini(tmp_path, monkeypatch):
     ctx = sg.topla(BUGUN, 30, sentetik_sart=True)
     html = sg.sayfa(ctx)
     assert ctx["tahmin"] and ctx["tahmin"]["gece"] == BUGUN.isoformat()     # seed 4: son gece dün
-    assert "gecesi tahmini" in html and 'class="tahmin"' in html and ctx["d1"] == BUGUN
+    assert "gecesi ≈" in html and 'class="tahmin"' in html and ctx["d1"] == BUGUN

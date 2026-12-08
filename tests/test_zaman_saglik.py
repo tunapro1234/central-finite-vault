@@ -22,7 +22,8 @@ GUN = "2025-03-10"
 
 @pytest.mark.parametrize("b", ["Uyku", "uyku saati", "Kilo ölçümü", "TARTI", "Kalori takibi", "Diyet planı",
                                "diet grubu", "Öğün 2", "Sinir krizi", "öfke günlüğü", "İLAÇ", "Doktor randevusu",
-                               "Yatış 23:30", "Sleep", "uyudum", "DIET", "SINIR"])
+                               "Yatış 23:30", "Sleep", "uyudum", "DIET", "SINIR", "Takviye", "D vitamini",
+                               "kreatin al", "Magnezyum", "protein tozu", "Beslenme"])
 def test_saglik_basligi_yakalar(b):
     assert data.saglik_basligi(b)
 

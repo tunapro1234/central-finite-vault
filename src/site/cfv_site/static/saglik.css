@@ -78,3 +78,38 @@ th { color: var(--muted); font-weight: 500; }
 .sinir-ag-cizgi { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; opacity: .55; }
 .sinir-in-cizgi { fill: none; stroke: var(--kahve); stroke-width: 2; stroke-linejoin: round; opacity: .55; }
 .not b { color: var(--text); font-weight: 600; }
+
+/* gün gün satırları (kcal · protein · adım · denge · kayıt); eksik değer "—", sıfır değil */
+.g-satir { display: grid; grid-template-columns: 56px 64px 64px 64px 1fr 14px; gap: 8px; align-items: center;
+  padding: 6px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; font-size: 14px; }
+.g-satir > span:nth-child(n+2):nth-child(-n+4) { text-align: right; }
+.g-bas { color: var(--muted); font-size: 12px; border-bottom-color: var(--line2); }
+.g-gun { color: var(--text-2); }
+.g-yok { color: var(--muted); }
+.g-denge { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.g-denge b { font-weight: 500; white-space: nowrap; }
+.g-cubuk { flex: none; }
+.g-sifir { stroke: var(--line2); stroke-width: 1; }
+.g-acik { fill: var(--accent); }
+.g-fazla { fill: var(--saglik); }
+.g-kayit { width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; justify-self: center; }
+.g-kayit.tam { background: var(--accent); }
+.g-kayit.eksik { border: 1.5px solid var(--muted); }
+.g-kayit.sürüyor { border: 1.5px dashed var(--muted); }
+.gosterge i.i-acik { background: var(--accent); border-radius: 2px; }
+.gosterge i.i-fazla { background: var(--saglik); border-radius: 2px; }
+.gosterge i.i-tam { background: var(--accent); }
+.gosterge i.i-eksik { box-sizing: border-box; border: 1.5px solid var(--muted); }
+.gunluk details .g-satir:first-of-type { border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .g-satir { grid-template-columns: 40px 1fr 1fr 1fr 96px 12px; gap: 8px; font-size: 13px; }
+  .g-denge { justify-content: flex-end; }
+  .g-bas > span:nth-child(5) { text-align: right; }
+  .g-cubuk { display: none; }
+}
+/* mini zaman çizgisi: öğün daire, takviye eşkenar dörtgen (takviye YALNIZ burada) */
+.m-ogun { fill: var(--accent); opacity: .55; }
+.m-takviye { fill: var(--saglik); stroke: var(--bg); stroke-width: 1.5; }
+.saatsiz { fill: var(--bg); stroke: var(--muted); stroke-dasharray: 2 2; opacity: 1; }
+.gosterge i.i-ogun { background: var(--accent); opacity: .55; }
+.gosterge i.i-takviye { background: var(--saglik); border-radius: 1px; transform: rotate(45deg) scale(.8); }
