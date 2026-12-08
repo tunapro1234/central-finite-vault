@@ -75,6 +75,22 @@ def test_saatsiz_olayda_saat_penceresi_yok(tmp_path):
     assert t["olcu"]["uyku"]["n"] == 3
 
 
+def test_eski_kayit_yalniz_gun_sonrasi_olculer(tmp_path):
+    """kaynak 'eski' (saat yazılmış olsa bile) ve saatsiz olay: pencereler ve aynı gün uyarısı yok; gece + ertesi gün var."""
+    Y = _elle(tmp_path, [1, 3, 5])
+    Y["uyari"] = tmp_path / "u.json"
+    Y["uyari"].write_text(json.dumps({"gonderilen": [{"zaman": f"{_gun(k)}T12:00:00"} for k in range(0, 40)]}))
+    assert te.hesapla(Y, BUGUN)["takviye"][0]["olcu"]["uyari"]["n"] == 3      # saatliyken uyarı ölçülür
+    rs = [json.loads(x) for x in Y["diet"].read_text().splitlines()]
+    for r in rs:
+        if r.get("tip") == "takviye":
+            r["kaynak"] = "eski"                       # saat "09:00" duruyor ama gün düzeyinde sayılmalı
+    Y["diet"].write_text("".join(json.dumps(r) + "\n" for r in rs))
+    t = te.hesapla(Y, BUGUN)["takviye"][0]
+    assert t["n_saatli"] == 0 and all(t["olcu"][f"tel_{h}"]["n"] == 0 for h in te.SAATLER)
+    assert t["olcu"]["uyari"]["n"] == 0 and t["olcu"]["uyku"]["n"] == 3
+
+
 def test_uyari_gecmisi_birikir(tmp_path):
     p = tmp_path / "u.json"
     p.write_text(json.dumps({"gonderilen": [{"zaman": "2030-03-20T11:00:00"}, {"zaman": "2030-03-20T15:00:00"}]}))

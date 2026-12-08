@@ -137,10 +137,20 @@ def test_saatsiz_kayitta_cizelge_yok_takviye_satiri_var(tmp_path, monkeypatch):
     assert '<b><span class="g-yok">—</span></b>' in dun
     assert 'class="g-kayit yok"' in html          # veri olmayan gün "eksik" gibi çizilmez
 
+
 def test_sentetik_uretici_takviye(tmp_path, monkeypatch):
     sg.sentetik_uret(tmp_path / "s", seed=3, bugun=BUGUN)
+    ham = [json.loads(x) for x in (tmp_path / "s" / "diet.jsonl").read_text().splitlines()]
+    yeni = (BUGUN - dt.timedelta(days=sg.SENTETIK_YENI_GUN)).isoformat()
+    tk = [r for r in ham if r["tip"] == "takviye"]
+    assert {r["kaynak"] for r in tk} == {"wa", "eski"} and all("not" in r for r in tk)
+    assert all(r["saat"] is None and r["doz"] is None for r in tk if r["kaynak"] == "eski")
+    assert all(r["tarih"] >= yeni for r in tk if r["kaynak"] == "wa")
+    og = [r for r in ham if r["tip"] == "ogun"]
+    assert all(r[k] is None for r in og if r["tarih"] < yeni for k in ("saat", "karb_g", "yag_g", "kafein_mg"))
     D = sg.diet_oku(tmp_path / "s" / "diet.jsonl", True)
-    assert D["takviye"] and D["ogun"] and all(o["saat"] for o in D["ogun"])
+    assert D["takviye"] and all(o["saat"] for o in D["ogun"] if o["tarih"] >= yeni)
+    assert all("not" not in k for k in D["takviye"])
     assert any(g["adim"] is None for g in D["gun"]) and any(g["adim"] for g in D["gun"])
     assert bs.beden_oku(tmp_path / "s" / "beden.json", sentetik_sart=True)
 

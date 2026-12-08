@@ -584,6 +584,7 @@ def _etki_hucre(o: dict | None, birim: str, ondalik: int = 0) -> str:
 
 def etki_kart(t: dict) -> str:
     O = t["olcu"]
+    saatsiz = f' ({t["n"] - t["n_saatli"]} saatsiz)' if t["n_saatli"] < t["n"] else ""
     saatli = ""
     if t["n_saatli"]:
         bas = "".join(f"<span>+{h} sa</span>" for h in te.SAATLER)
@@ -596,7 +597,7 @@ def etki_kart(t: dict) -> str:
         ("Yatış", "yatis", " dk", 0), ("Uyku", "uyku", " sa", 1), ("Ertesi kcal", "ertesi_kcal", "", 0),
         ("Uyarı", "uyari", "", 0)))
     return (f'<div class="te-kart"><div class="te-ad"><b>{_e(t["ad"])}</b>'
-            f'<small> · {t["n"]} olay · {t["hafta"]} hafta</small></div>{saatli}<div class="te-gun">{gun}</div></div>')
+            f'<small> · {t["n"]} olay{saatsiz} · {t["hafta"]} hafta</small></div>{saatli}<div class="te-gun">{gun}</div></div>')
 
 
 def etki_bolum(ctx: dict) -> str:
@@ -743,6 +744,12 @@ def sentetik_uret(dizin: Path, seed: int = 7, bugun: dt.date | None = None, gun:
             ins = "" if rng.random() < 0.3 else f"{min(10.0, max(0.0, rng.gauss(1.0, 1.0))):.1f}"
             zihin.append(f"{d.isoformat()}\t\t{ag:.1f}\t\t{ins}\t")
     (dizin / "zihin.tsv").write_text("\n".join(zihin) + "\n", encoding="utf-8")
+    yeni = (bugun - dt.timedelta(days=SENTETIK_YENI_GUN)).isoformat()
+    for r in diet:                     # cfv-diet şeması: yeni alanlardan önceki kayıtlar gün düzeyinde
+        if r.get("tarih", "9999") < yeni and r["tip"] == "ogun":
+            r.update(saat=None, karb_g=None, yag_g=None, kafein_mg=None)
+        elif r.get("tarih", "9999") < yeni and r["tip"] == "takviye":
+            r.update(saat=None, doz=None, kaynak="eski")
     (dizin / "diet.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in diet), encoding="utf-8")
     (dizin / "uyku.tsv").write_text("\n".join(uyku) + "\n", encoding="utf-8")
     (dizin / "beden.json").write_text(json.dumps({"synthetic": True, "boy_cm": 178, "dogum_yili": 2000,
@@ -770,6 +777,9 @@ def _sentetik_ogunler(rng: random.Random, d: dt.date, kcal: float, prot: float, 
     return out
 
 
+SENTETIK_YENI_GUN = 30          # son 30 gün: saatli öğün + WA takviye; öncesi 'eski' (saat/doz/karb/yağ/kafein null)
+
+
 def _sentetik_takviye(rng: random.Random, d: dt.date) -> list[dict]:
     out = []
     for ad, doz, birim, saat, p in SENTETIK_TAKVIYE:
@@ -777,7 +787,7 @@ def _sentetik_takviye(rng: random.Random, d: dt.date) -> list[dict]:
             s = (dt.datetime.strptime(saat, "%H:%M") + dt.timedelta(minutes=rng.randint(-50, 50))).strftime("%H:%M") \
                 if saat else None
             out.append({"tip": "takviye", "tarih": d.isoformat(), "saat": s, "ad": ad, "doz": doz, "birim": birim,
-                        "not": ""})
+                        "not": "sentetik-not", "kaynak": "wa"})
     return out
 
 

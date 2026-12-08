@@ -9,7 +9,8 @@ Her takviye olayı (diet.jsonl tip=takviye, saatli ya da saatsiz) için ölçül
     ertesi_kcal    ertesi gün kcal (diet.jsonl)
     uyari          o gün gelen odak uyarısı sayısı (odak-uyari.json; durum dosyası 30 gün tuttuğu için sayılar
                    bu dosyanın uyari_gun alanında birikir)
-Saatsiz olayda saat pencereli ölçüler yok sayılır.
+Saatsiz olay (saat yok ya da kaynak "eski", cfv-main 8 Ara) yalnız gün SONRASI sonuçlarda kullanılır: o gecenin
+yatış/uyku ve ertesi gün kcal. Saat pencereleri ve aynı günün uyarı sayısı (uyarı takviyeden önce gelmiş olabilir) dışarıda.
 
 Baz çizgi (cfv-main, 8 Ara): olaydan önceki 28 günün HİÇ takviye olmayan, aynı yer tipindeki (konum/gunler.tsv
 karar: EV/OKUL; olay günü başka/bilinmiyorsa yer şartı yok) günlerinde, AYNI saat penceresindeki değerlerin medyanı.
@@ -210,6 +211,8 @@ def hesapla(Y: dict[str, Path], bugun: dt.date, onceki: dict | None = None) -> d
         for k in L:
             gun = dt.date.fromisoformat(k["tarih"])
             v = olc(K, gun, k["saat"])
+            if not k["saat"]:
+                v["uyari"] = None          # saatsiz: aynı gün ölçüsü olaydan önce olabilir
             bazlar, tur = _baz_gunleri(K, gun, ad)
             gevsek += tur == "gevsek"
             B = [olc(K, d, k["saat"]) for d in bazlar]

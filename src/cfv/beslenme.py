@@ -63,7 +63,7 @@ def _kisa(v, n: int) -> str:
 def diet_oku(p: Path, sentetik_sart: bool | None = None) -> dict:
     """→ {"kilo": [{tarih, kg, kosul}], "gun": [{tarih, kcal, bakim_kcal, net_kcal, protein_g, adim, aktif_kcal,
     kayit, ogun_n, kafein_mg}], "ogun": [{tarih, saat, kcal, protein_g, karb_g, yag_g, kafein_mg}],
-    "takviye": [{tarih, saat, ad, doz, birim}]}. Öğünde yiyecek/ogun/not ve takviyede not OKUNMAZ; takviye adı
+    "takviye": [{tarih, saat, ad, doz, birim, kaynak}]}. kaynak "eski" (gün düzeyinde geriye dönük kayıt) → saat None. Öğünde yiyecek/ogun/not ve takviyede not OKUNMAZ; takviye adı
     yalnız /saglik'te gösterilir. Günlük satırı olmayan günün kcal/protein'i öğün toplamından gelir."""
     out = {"kilo": [], "gun": [], "ogun": [], "takviye": [], "sentetik": False}
     if sentetik_sart is None:
@@ -92,8 +92,9 @@ def diet_oku(p: Path, sentetik_sart: bool | None = None) -> dict:
         if tip == "takviye":
             ad = _kisa(r.get("ad"), 40)
             if ad:
-                takviye.append({"tarih": t, "saat": _saat(r.get("saat")), "ad": ad, "doz": _sayi(r.get("doz")),
-                                "birim": _kisa(r.get("birim"), 12)})
+                kaynak = r.get("kaynak") if r.get("kaynak") in ("wa", "eski") else None
+                takviye.append({"tarih": t, "saat": None if kaynak == "eski" else _saat(r.get("saat")), "ad": ad,
+                                "doz": _sayi(r.get("doz")), "birim": _kisa(r.get("birim"), 12), "kaynak": kaynak})
             continue
         if tip == "tarti":
             kg, kosul = _sayi(r.get("kg")), r.get("kosul")
