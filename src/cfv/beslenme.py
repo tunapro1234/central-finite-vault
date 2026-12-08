@@ -180,3 +180,67 @@ def bakim_kcal(kg: float | None, beden: dict | None, gun: dt.date, aktif_kcal: f
     if adim is not None:
         return taban + adim * ADIM_KCAL, False
     return taban, True
+
+
+# ------------------------------------------------------------------ gün özeti (site satırı + gölge model ortak)
+KAHVE_FARK = 1.4                 # kahve_oncesi − standart, kg (cfv-main); saglik.KAHVE_FARK ile aynı
+CIZGI_DISI = ("bozuk_giyinik", "tahmin")
+
+
+def son_standart(kilo: list[dict], gun: str) -> float | None:
+    """O güne kadarki son standart tartı (yoksa son ana-çizgi değeri, kahve öncesi düzeltilmiş)."""
+    st = [r for r in kilo if r["tarih"] <= gun and r["kosul"] == "standart"]
+    if st:
+        return st[-1]["kg"]
+    an = [r for r in kilo if r["tarih"] <= gun and r["kosul"] not in CIZGI_DISI]
+    if not an:
+        return None
+    return an[-1]["kg"] - KAHVE_FARK if an[-1]["kosul"] == "kahve_oncesi" else an[-1]["kg"]
+
+
+def gun_bakim(diet: dict, g: dict, d: dt.date, beden: dict | None) -> tuple[float | None, bool]:
+    """Formül önce (beden.json + son standart tartı); yoksa cfv-diet'in yazdığı bakim_kcal."""
+    bakim, yaklasik = bakim_kcal(son_standart(diet["kilo"], d.isoformat()), beden, d, g.get("aktif_kcal"), g.get("adim"))
+    if bakim is None:
+        return g.get("bakim_kcal"), False
+    return bakim, yaklasik
+
+
+def takviye_anahtar(ad: str) -> str:
+    """Takviye adı → özellik soneki (ascii, küçük harf, alt çizgi)."""
+    tr = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+    s = re.sub(r"[^a-z0-9]+", "_", ad.translate(tr).lower()).strip("_")
+    return s[:24] or "x"
+
+
+def gunluk_ozellik(diet: dict, beden: dict | None) -> tuple[dict[str, dict], list[str]]:
+    """Gün → {kcal, denge, protein, adim, kafein_mg, takviye_<anahtar>: adet}. Kayıt olmayan değer None (sıfır değil).
+    Takviye adetleri yalnız ilk takviye kaydından sonraki günler için 0/n (öncesi bilinmiyor → None).
+    → (gün sözlüğü, takviye anahtarları)."""
+    tk_ilk = min((k["tarih"] for k in diet["takviye"]), default=None)
+    anahtar = sorted({takviye_anahtar(k["ad"]) for k in diet["takviye"]})
+    tk: dict[str, dict[str, int]] = {}
+    for k in diet["takviye"]:
+        a = takviye_anahtar(k["ad"])
+        tk.setdefault(k["tarih"], {}).setdefault(a, 0)
+        tk[k["tarih"]][a] += 1
+    G = {g["tarih"]: g for g in diet["gun"]}
+    gunler = set(G) | set(tk)
+    son = max(gunler, default=None)
+    if tk_ilk:                     # takviye kaydı başladıktan sonra kaydı olmayan gün de 0 adet
+        d = dt.date.fromisoformat(tk_ilk)
+        while d.isoformat() <= son:
+            gunler.add(d.isoformat())
+            d += dt.timedelta(days=1)
+    out = {}
+    for t in sorted(gunler):
+        g = G.get(t, {})
+        d = dt.date.fromisoformat(t)
+        kcal = g.get("kcal")
+        bakim, _ = gun_bakim(diet, g, d, beden) if g else (None, False)
+        r = {"kcal": kcal, "denge": kcal - bakim if kcal is not None and bakim is not None else None,
+             "protein": g.get("protein_g"), "adim": g.get("adim"), "kafein_mg": g.get("kafein_mg")}
+        for a in anahtar:
+            r[f"takviye_{a}"] = tk.get(t, {}).get(a, 0) if tk_ilk and t >= tk_ilk else None
+        out[t] = r
+    return out, anahtar

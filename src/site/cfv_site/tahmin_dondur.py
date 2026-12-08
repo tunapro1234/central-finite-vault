@@ -19,6 +19,10 @@ Sıra (hiçbir paylaşılan dosyanın üstüne yazılmaz; ara çıktılar --cali
      gerçekle karşılaştırılır; TAZE_GUN gün VE fark aralığı üst sınırı < 0 → o hedefte birincil o yöntem (ikisi
      birden geçerse farkı küçük olan). Her değerlendirme ortak LOOKS-canli.jsonl'a bir bakış satırı yazar (kume,
      yöntem, hedef, n, toplam bakış); küme aşınırsa görünür. TabPFN düşerse dondurma sürer ("golge_uyarilar", çıkış 2).
+  3c. (8 Ara, cfv-main) Sağlık gölgesi: model.py üçüncü kez CFV_TAHMIN_SAGLIK=1 ile (<calisma>/tahmin-saglik): dünün
+     kcal/denge/protein/adım/kafein/takviye özellikleri eklenir. "golge"."saglik"e yalnız nokta + CV MAE + sağlık SHAP
+     payı yazılır; geçişe GİRMEZ, gelecek/gidis okumaz, TabPFN birincil koşunun ozellikler.tsv'sini okur. Düşerse
+     dondurma sürer ("saglik_uyari", çıkış kodu değişmez).
   4. sonuc + panel ekleri → donmus/<gün>.json, O_EXCL ile (dosya varsa DOKUNMAZ), salt okunur (0400).
 Panel ekleri, donmuş dosyayı kendi kendine yeter kılar: birincilin CV hataları, geçmiş günlerin odak toplamı,
 saat profili.
@@ -55,10 +59,11 @@ def ortam(ad: str, varsayilan: str) -> Path:
 
 
 def calistir(python: Path, betik: Path, yamalar: dict[str, Path], argv: list[str], zaman_asimi: int,
-              yari_omur: float = 0.0) -> None:
+              yari_omur: float = 0.0, ek_ortam: dict[str, str] | None = None) -> None:
     yam = json.dumps({k: str(v) for k, v in yamalar.items()})
     r = subprocess.run([str(python), str(KOSUCU), str(betik), yam, str(yari_omur), *argv],
-                       capture_output=True, text=True, timeout=zaman_asimi)
+                       capture_output=True, text=True, timeout=zaman_asimi,
+                       env={**os.environ, **ek_ortam} if ek_ortam else None)
     if r.stderr.strip():
         print(f"[{betik.name}] {r.stderr.strip()[-1500:]}", file=sys.stderr)
     if r.returncode != 0:
@@ -373,6 +378,37 @@ def dondur(d: dict, ek: dict, hedef: str, donmus: Path, simdi: dt.datetime) -> P
     return hedef_p
 
 
+SAGLIK_OZ = ("dun_kcal", "dun_denge", "dun_protein", "dun_adim", "dun_kafein_mg", "dun_takviye_")
+
+
+def saglik_ozeti(s: dict) -> dict:
+    """model.py (CFV_TAHMIN_SAGLIK=1) sonucu → yalnız kıyas için gereken: nokta, CV MAE (model/son7), sağlık özelliklerinin
+    SHAP payı. Özellik değerleri (yarin_ozellik) kopyalanmaz."""
+    oz = [o for o in s.get("ozellikler", []) if o.startswith(SAGLIK_OZ)]
+    H = {}
+    for h, x in (s.get("hedefler") or {}).items():
+        H[h] = {"nokta": x.get("nokta"), "cv_aralik_10_90": x.get("cv_aralik_10_90"), "cv_gun": x.get("cv_gun"),
+                "mae": {k: (x.get("mae") or {}).get(k) for k in ("model", "son7")},
+                "mae_son15": {k: (x.get("mae_son15") or {}).get(k) for k in ("model", "son7")},
+                "saglik_shap": [[k, v] for k, v in (x.get("shap_ort_abs") or []) if k in oz]}
+    return {"aciklama": "LightGBM + dünün sağlık özellikleri; yalnız kıyas, birincil olamaz, Bugün okumaz",
+            "ozellikler": oz, "egitim_gun": s.get("egitim_gun"), "hedefler": H}
+
+
+def saglik_golgesi(tpy: Path, tahmin_kok: Path, cs: Path, girdi: dict, hedef: str) -> tuple[dict | None, str | None]:
+    """Üçüncü model.py koşusu (CFV_TAHMIN_SAGLIK=1). Düşerse dondurma sürer, birincil ve diğer gölgeler etkilenmez."""
+    try:
+        if cs.exists():
+            shutil.rmtree(cs)
+        cs.mkdir(parents=True)
+        calistir(tpy, tahmin_kok / "model.py", {"OUT": cs, **girdi}, ["--hedef", hedef], 1800,
+                 ek_ortam={"CFV_TAHMIN_SAGLIK": "1", "CFV_DATA": str(ortam("CFV_DATA", "/mnt/depo1/cfv/data"))})
+        return saglik_ozeti(json.loads((cs / "sonuc.json").read_text())), None
+    except Exception as ex:
+        print(f"sağlık gölgesi koşmadı: {ex}", file=sys.stderr)
+        return None, f"sağlık gölgesi koşmadı ({str(ex)[:200]})"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hedef", default=None, help="varsayılan: bugün (Europe/Istanbul)")
@@ -411,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as ex:                # ağırlıklı koşu düşerse ağırlıksızla devam (uyarı JSON'da)
         print(f"ağırlıklı koşu başarısız: {ex}", file=sys.stderr)
         agir = None
+    saglik, sg_uyari = saglik_golgesi(tpy, tahmin_kok, calisma / "tahmin-saglik", girdi, hedef)
     d, secim = birlestir(duz, agir)
     if agir is None:
         d.setdefault("uyarilar", []).append("ağırlıklı model koşmadı; yalnız ağırlıksız")
@@ -445,6 +482,9 @@ def main(argv: list[str] | None = None) -> int:
         d["golge_uyarilar"] = [tp_uyari]
     d["golge"]["duz"] = duz["hedefler"]
     d["golge"]["agirlikli"] = agir["hedefler"] if agir else None
+    d["golge"]["saglik"] = saglik          # geçişe girmez; gelecek/gidis (Bugün) okumaz
+    if sg_uyari:
+        d["saglik_uyari"] = sg_uyari          # çıkış kodunu etkilemez
     p = dondur(d, ekler(kaynak, cv, d["birincil"]["yontem"]["odak_dk"]), hedef, donmus, simdi)
     if p is None:
         print(f"{hedef}: bu arada biri dondurmuş, dokunulmadı")

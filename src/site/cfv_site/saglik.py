@@ -38,11 +38,11 @@ from cfv.timeutil import DEFAULT_TZ
 from cfv_site.data import NotSynthetic
 
 YARI_OMUR = 21.0                                   # gün; tahmin_dondur ile aynı
-KAHVE_FARK = 1.4                                   # kahve_oncesi − standart, kg (cfv-main)
+KAHVE_FARK = bs.KAHVE_FARK                                  # kahve_oncesi − standart, kg (cfv-main)
 KOSULLAR = ("standart", "kahve_oncesi", "bozuk_giyinik", "tahmin", "bilinmiyor")
 KOSUL_AD = {"standart": "standart", "kahve_oncesi": "kahve öncesi", "bozuk_giyinik": "giyinik (bozuk)",
             "tahmin": "tahmin", "bilinmiyor": "koşul yok"}
-CIZGI_DISI = ("bozuk_giyinik", "tahmin")              # ana çizgiye ve KPI'ya girmez; soluk kesik halka
+CIZGI_DISI = bs.CIZGI_DISI              # ana çizgiye ve KPI'ya girmez; soluk kesik halka
 ARALIKLAR = (30, 90, 365)
 GUNLUK_GUN, GUNLUK_GORUNEN = 14, 7                   # gün gün satırları: 7 açık, 7 "önceki" içinde
 MINI_GUN = 7                                         # mini zaman çizgisi (öğün + takviye saatleri)
@@ -67,13 +67,7 @@ def diet_oku(p: Path, sentetik_sart: bool) -> dict:
         raise NotSynthetic(str(e)) from None
 
 
-def son_standart(kilo: list[dict], gun: str) -> float | None:
-    """O güne kadarki son standart tartı (yoksa son ana-çizgi değeri, kahve öncesi düzeltilmiş)."""
-    st = [r for r in kilo if r["tarih"] <= gun and r["kosul"] == "standart"]
-    if st:
-        return st[-1]["kg"]
-    an = [r for r in kilo if r["tarih"] <= gun and ana(r)]
-    return duzelt(an[-1]) if an else None
+son_standart = bs.son_standart
 
 
 def gunluk(diet: dict, bugun: dt.date, n: int = 14, beden: dict | None = None) -> list[dict]:
@@ -86,9 +80,7 @@ def gunluk(diet: dict, bugun: dt.date, n: int = 14, beden: dict | None = None) -
         t = d.isoformat()
         g = G.get(t, {})
         kcal, prot = g.get("kcal"), g.get("protein_g")
-        bakim, yaklasik = bs.bakim_kcal(son_standart(diet["kilo"], t), beden, d, g.get("aktif_kcal"), g.get("adim"))
-        if bakim is None:
-            bakim, yaklasik = g.get("bakim_kcal"), False
+        bakim, yaklasik = bs.gun_bakim(diet, g, d, beden)
         if g.get("kayit"):
             kayit = g["kayit"]
         elif d == bugun:
