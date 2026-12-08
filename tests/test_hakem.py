@@ -368,6 +368,12 @@ def ortam(tmp_path, monkeypatch):
     (u / "uyku.tsv").write_text("gece\tuyuma\tuyanma\tsüre_sa\tson_sinyal_türü\tilk_sinyal_türü\tgüven\n" + "".join(
         f"{g}\t{g} 23:50\t{g} 07:00\t{UYKU_IZ}\tx\tx\torta\n" for g in BU))
     monkeypatch.setenv("CFV_UYKU", str(u))
+    # beslenme (sentetik): önceki 4 haftanın son 7 günü + bu hafta; protein 111 → md'de "111 g/gün", bp'de yok
+    diet = [{"tip": "meta", "synthetic": True}] + [
+        {"tip": "gun", "tarih": g, "kcal": 2000, "protein_g": 111, "adim": None, "bakim_kcal": 2300}
+        for g in ONCEKI[-7:] + BU]
+    (tmp_path / "diet.jsonl").write_text("".join(json.dumps(r) + "\n" for r in diet))
+    monkeypatch.setenv("CFV_SITE_DIET", str(tmp_path / "diet.jsonl"))
     monkeypatch.setattr(hk, "commit_say", lambda *a, **k: None)
     gonderilen = []
     monkeypatch.setattr(hk, "gonder", lambda t: gonderilen.append(t))
@@ -392,6 +398,29 @@ def test_main_yazar_600_ve_gonderir(ortam, capsys):
     assert len(gonderilen) == 1 and gonderilen[0].startswith(f"[hakem] {HAFTA}\n1) ")
     assert "4,4" not in gonderilen[0] and "uyku" not in gonderilen[0].lower()
     assert "4,4" not in capsys.readouterr().out                # journal'a giden özet de sağlıksız
+    md = p.read_text()
+    sag = md.split("## Sağlık (yalnız bu dosyada)", 1)[1]
+    assert "| Protein | 111 g/gün |" in sag and "| Enerji dengesi | −300 kcal/gün |" in sag
+    assert "| Adım | — |" in sag                                  # adım yok: sıfır değil
+    assert "Kaydı tam gün" in sag and "111" not in md.split("## Sağlık", 1)[0]
+    assert "111" not in gonderilen[0] and "kcal" not in gonderilen[0] and "protein" not in gonderilen[0].lower()
+
+
+def test_beslenme_olcusu_kayit_oncesi_gunleri_saymaz():
+    B = {"2030-03-05": {"denge": -100.0, "protein": 90.0, "adim": None, "kayit": "tam"},
+         "2030-03-06": {"denge": None, "protein": 110.0, "adim": 4000.0, "kayit": "eksik"}}
+    V = {"beslenme": B, "beslenme_ilk": "2030-03-05"}
+    gun = [dt.date(2030, 3, 1) + dt.timedelta(days=k) for k in range(7)]       # 1–7 Mart; bugün 7 Mart
+    o = hk.olc(V, gun, dt.date(2030, 3, 7))
+    assert o["_n"]["beslenme"] == 2                                  # 5 ve 6 Mart (öncesi kayıt yok, bugün bitmedi)
+    assert o["denge_ort"] == -100.0 and o["protein_ort"] == 100.0 and o["adim_ort"] == 4000.0
+    assert o["kayit_tam_gun"] == 3.5                                 # 1/2 gün tam → haftalık eşdeğer
+    assert hk.bicim("adim_ort", 12345.0) == "12.345 adım/gün" and hk.bicim("denge_ort", 150.0) == "+150 kcal/gün"
+
+
+def test_saglik_olcusu_bayraksiz_hedefte_de_saglik():
+    x = hk.hedef_durumu({"ad": "p", "olcu": "protein_ort", "taban": 80, "hedef": 120, "yon": "artir"}, 100.0)
+    assert x["saglik"] is True
 
 
 def test_main_hedefler_yoksa_hata(ortam, capsys):

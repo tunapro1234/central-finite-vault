@@ -19,6 +19,8 @@ Kaynaklar (hepsi SALT OKUNUR; ortamla değiştirilebilir):
   commit  CFV_HAKEM_GIT_KOK altındaki git repoları (derinlik 4; worktree'ler ve klonlar hash ile tekilleşir)
   not     cfv.sqlite (?mode=ro) içindeki Ödevler tikleri; yalnız yedeği haftanın sonunu kapsıyorsa
   uyku    CFV_UYKU/uyku.tsv (yüksek/orta güven). SAĞLIK: yalnız md dosyasına yazılır, bp metnine girmez.
+  beslenme CFV_SITE_DIET (diet.jsonl, cfv.beslenme): denge/protein/adım ortalaması ve kaydı tam gün. SAĞLIK: yalnız md.
+          Yalnız ilk diyet kaydından sonraki, bitmiş günler sayılır; eksik değer ortalamaya girmez (sıfır sayılmaz).
 
 Çıktı: <CFV_DATA>/processed/hakem/<hafta>.md (600): 3 satır hüküm + sayı tablosu. Yalnız sayı ve kategori; mesaj,
 prompt metni, agent ya da kişi adı yok. Ardından bp msg cfv-main "[hakem] …" (3 satır, sağlık yok).
@@ -88,7 +90,12 @@ OLCULER = {
     "uyku_ort_sa": ("Uyku ortalaması", "sagece", True),
     "uyku_kisa_pay": ("6,5 sa altı gece", "pay", True),
     "uyuma_medyan_dk": ("Uyuma saati medyanı", "saat", True),
+    "denge_ort": ("Enerji dengesi", "kcalgun", True),
+    "protein_ort": ("Protein", "ggun", True),
+    "adim_ort": ("Adım", "adimgun", True),
+    "kayit_tam_gun": ("Kaydı tam gün", "gun", True),
 }
+BESLENME_OLCU = ("denge_ort", "protein_ort", "adim_ort", "kayit_tam_gun")
 SAGLIK_OLCU = {k for k, (_, _, s) in OLCULER.items() if s}
 
 ONERI = {
@@ -171,6 +178,12 @@ def bicim(olcu: str, v) -> str:
         return f"{_sayi(v)} gün/hf"
     if tur == "dkgun":
         return f"{v:.0f} dk/gün"
+    if tur == "kcalgun":
+        return ("+" if v > 0 else "−" if v < 0 else "±") + f"{abs(v):.0f} kcal/gün"
+    if tur == "ggun":
+        return f"{v:.0f} g/gün"
+    if tur == "adimgun":
+        return f"{v:,.0f}".replace(",", ".") + " adım/gün"
     if tur == "saat":
         m = int(round(v)) % (24 * 60)
         return f"{m // 60:02d}:{m % 60:02d}"
@@ -360,6 +373,18 @@ def not_tikleri(db_path: Path) -> tuple[dict[str, int], str | None]:
     return {f"{int(y)}-W{int(w):02d}": int(n or 0) for y, w, n in rows if y and w}, snap
 
 
+def beslenme_oku(p: Path) -> tuple[dict[str, dict], str | None]:
+    """diet.jsonl → gün → {denge, protein, adim, kayit} (cfv.beslenme; beden.json varsa formül). Yalnız sayı."""
+    from cfv import beslenme as bs
+    try:
+        diet = bs.diet_oku(p, False)
+    except OSError:
+        return {}, None
+    G, _ = bs.gunluk_ozellik(diet, bs.beden_oku(sentetik_sart=False))
+    kayitli = [t for t, r in G.items() if r.get("kayit")]
+    return G, min(kayitli) if kayitli else None
+
+
 def yer_tamamla(yer: dict[str, str], Z: dict[str, dict]) -> dict[str, str]:
     """Verimde yeri olmayan günler zihin günlüğünün yer kategorisinden tamamlanır (site de aynısını kullanır)."""
     for g, z in Z.items():
@@ -378,6 +403,7 @@ def yukle(hafta: str, bugun: dt.date, git: bool = True) -> dict:
     odak, yer = odak_oku(_p("CFV_VERIM", "/srv/cfv/verim") / "gunluk-verim.tsv", wt / "gunluk.tsv")
     yer_tamamla(yer, Z)
     uyku, uyku_son = uyku_oku(_p("CFV_UYKU", "/srv/cfv/uyku") / "uyku.tsv")
+    besl, besl_ilk = beslenme_oku(_p("CFV_SITE_DIET", "/mnt/depo1/cfv/diet/diet.jsonl"))
     tik, tik_snap = not_tikleri(db.default_db_path())
     from cfv import ogrenme as og
     odir = _p("CFV_OGRENME", str(og.cikti_dir()))
@@ -390,7 +416,7 @@ def yukle(hafta: str, bugun: dt.date, git: bool = True) -> dict:
         "odak": odak, "odak_son": max(odak) if odak else None, "yer": yer,
         "hizali": hizali_oku(zdir / "gunluk.tsv", etiket, wt / "odak_bloklari.tsv"),
         "okul": okul_penceresi(wt / "odak_bloklari.tsv"),
-        "uyku": uyku, "uyku_son": uyku_son,
+        "uyku": uyku, "uyku_son": uyku_son, "beslenme": besl, "beslenme_ilk": besl_ilk,
         "commit": commit_say(_p("CFV_HAKEM_GIT_KOK", "/srv"), bas, min(gunler[-1], bugun - dt.timedelta(days=1)))
         if git else None,
         "tik": tik, "tik_snap": tik_snap,
@@ -467,6 +493,14 @@ def olc(V: dict, gunler: list[dt.date], bugun: dt.date) -> dict:
         o["uyku_ort_sa"] = sum(u["sure"] for u in U) / len(U)
         o["uyku_kisa_pay"] = sum(1 for u in U if u["sure"] < 6.5) / len(U)
         o["uyuma_medyan_dk"] = statistics.median(u["uyuma"] for u in U)
+    B, ilk = V.get("beslenme") or {}, V.get("beslenme_ilk")
+    Bg = [g for g in G if ilk and ilk <= g < bugun.isoformat()]        # bitmemiş bugün ve kayıt öncesi sayılmaz
+    n["beslenme"] = len(Bg)
+    if Bg:
+        for k, a in (("denge_ort", "denge"), ("protein_ort", "protein"), ("adim_ort", "adim")):
+            x = [B[g][a] for g in Bg if (B.get(g) or {}).get(a) is not None]
+            o[k] = sum(x) / len(x) if x else None
+        o["kayit_tam_gun"] = sum(1 for g in Bg if (B.get(g) or {}).get("kayit") == "tam") * 7 / len(Bg)
     o["_n"] = n
     return o
 
@@ -515,7 +549,7 @@ def hedef_sayimi(hd: list[dict]) -> list[tuple[str, int]]:
 def hedef_durumu(h: dict, v) -> dict:
     taban, hedef, yon = h.get("taban"), h.get("hedef"), h.get("yon", "artir")
     r = {"ad": h["ad"], "olcu": h["olcu"], "deger": v, "taban": taban, "hedef": hedef, "yon": yon,
-         "saglik": bool(h.get("saglik")), "ilerleme": None}
+         "saglik": bool(h.get("saglik")) or h["olcu"] in SAGLIK_OLCU, "ilerleme": None}
     if v is None:
         return {**r, "durum": "veri yok"}
     if yon == "sinir":
@@ -705,6 +739,10 @@ def md(H: dict) -> str:
         k = x["olcu"]
         L.append(f"| {x['ad']} | {bicim(k, x['deger'])} | {bicim(k, x['onceki'])} | {bicim(k, x['taban'])} "
                  f"| {bicim(k, x['hedef'])} | {x['durum']} |")
+    L += ["", "| Beslenme | Bu hafta | Önceki 4 hf |", "|---|--:|--:|"]
+    for k in BESLENME_OLCU:
+        L.append(f"| {OLCULER[k][0]} | {bicim(k, b.get(k))} | {bicim(k, o.get(k))} |")
+    L.append(f"| Kayıtlı gün (bu hafta / önceki) | {b['_n'].get('beslenme', 0)} | {o['_n'].get('beslenme', 0)} |")
     sg = H["saglik"]
     L.append("")
     L.append(f"Ödünç kontrolü: {'TETİK: ' + sg['metin'] if sg['tetik'] else ('ölçülemedi' if sg['tetik'] is None else 'yok')}")

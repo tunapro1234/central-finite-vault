@@ -81,15 +81,7 @@ def gunluk(diet: dict, bugun: dt.date, n: int = 14, beden: dict | None = None) -
         g = G.get(t, {})
         kcal, prot = g.get("kcal"), g.get("protein_g")
         bakim, yaklasik = bs.gun_bakim(diet, g, d, beden)
-        if g.get("kayit"):
-            kayit = g["kayit"]
-        elif d == bugun:
-            kayit = "sürüyor"
-        elif not g:
-            kayit = "yok"
-        else:
-            on = g.get("ogun_n", 0)
-            kayit = "tam" if kcal is not None and prot is not None and (on >= bs.KAYIT_OGUN_EN_AZ or on == 0) else "eksik"
+        kayit = g.get("kayit") or ("sürüyor" if d == bugun else bs.kayit_durumu(g) or "yok")
         out.append({"tarih": t, "kcal": kcal, "protein_g": prot, "adim": g.get("adim"), "kafein_mg": g.get("kafein_mg"),
                     "bakim": bakim, "denge": kcal - bakim if kcal is not None and bakim is not None else None,
                     "yaklasik": yaklasik, "kayit": kayit})

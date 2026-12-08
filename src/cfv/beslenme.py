@@ -206,6 +206,18 @@ def gun_bakim(diet: dict, g: dict, d: dt.date, beden: dict | None) -> tuple[floa
     return bakim, yaklasik
 
 
+def kayit_durumu(g: dict | None) -> str | None:
+    """Bitmiş bir günün kaydı: cfv-diet açık yazdıysa o; yoksa kcal + protein var ve (≥3 öğün ya da öğünsüz günlük satır)
+    → "tam", aksi "eksik"; hiç kayıt yoksa None."""
+    if not g:
+        return None
+    if g.get("kayit"):
+        return g["kayit"]
+    on = g.get("ogun_n", 0)
+    return "tam" if g.get("kcal") is not None and g.get("protein_g") is not None and (
+        on >= KAYIT_OGUN_EN_AZ or on == 0) else "eksik"
+
+
 def takviye_anahtar(ad: str) -> str:
     """Takviye adı → özellik soneki (ascii, küçük harf, alt çizgi)."""
     tr = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
@@ -214,7 +226,7 @@ def takviye_anahtar(ad: str) -> str:
 
 
 def gunluk_ozellik(diet: dict, beden: dict | None) -> tuple[dict[str, dict], list[str]]:
-    """Gün → {kcal, denge, protein, adim, kafein_mg, takviye_<anahtar>: adet}. Kayıt olmayan değer None (sıfır değil).
+    """Gün → {kcal, denge, protein, adim, kafein_mg, kayit, takviye_<anahtar>: adet}. Kayıt olmayan değer None (sıfır değil).
     Takviye adetleri yalnız ilk takviye kaydından sonraki günler için 0/n (öncesi bilinmiyor → None).
     → (gün sözlüğü, takviye anahtarları)."""
     tk_ilk = min((k["tarih"] for k in diet["takviye"]), default=None)
@@ -239,7 +251,8 @@ def gunluk_ozellik(diet: dict, beden: dict | None) -> tuple[dict[str, dict], lis
         kcal = g.get("kcal")
         bakim, _ = gun_bakim(diet, g, d, beden) if g else (None, False)
         r = {"kcal": kcal, "denge": kcal - bakim if kcal is not None and bakim is not None else None,
-             "protein": g.get("protein_g"), "adim": g.get("adim"), "kafein_mg": g.get("kafein_mg")}
+             "protein": g.get("protein_g"), "adim": g.get("adim"), "kafein_mg": g.get("kafein_mg"),
+             "kayit": kayit_durumu(g)}
         for a in anahtar:
             r[f"takviye_{a}"] = tk.get(t, {}).get(a, 0) if tk_ilk and t >= tk_ilk else None
         out[t] = r
