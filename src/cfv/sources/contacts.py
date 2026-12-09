@@ -12,6 +12,9 @@ dağılmışsa kişiler BİRLEŞTİRİLMEZ (olay bağları değişmesin); çakı
 başka adımın işi. Birden çok rehber kaydında geçen numara (ev telefonu, ortak hat) ve "eski numara"
 etiketli numaralar belirsiz olduğu için takma ad olmaz.
 Kişiler silinmez (ingest.py kuralı); tekrar koşmak aynı sonucu verir.
+
+Rehber kaydının numaraları, e-postaları ve ExternalUUID'si (Fotoğraflar'ın kişi kartı bağı 'carddav-uuids' bununla
+eşleşir) person_attr'a yazılır; kaynaklar arası eşleştirmeyi (çakışan takma adlar dahil) cfv.kimlik yapar.
 """
 
 from __future__ import annotations
@@ -20,9 +23,9 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from cfv.ingest import Batch, iphone_extract, open_ro, snapshot_of
+from cfv.ingest import Batch, iphone_extract, open_ro, put_attrs, snapshot_of
 
-IMPORTER = "cfv.sources.contacts@1"
+IMPORTER = "cfv.sources.contacts@2"  # @2: person_attr (telefon/e-posta/carddav)
 ABOOK = ("HomeDomain", "Library", "AddressBook", "AddressBook.sqlitedb")  # en yeni extract-<tarih>/ altında
 
 PROP_PHONE, PROP_EMAIL = 3, 4
@@ -98,7 +101,10 @@ def ingest(conn, path: Path | None = None) -> dict:
                            (kind, alias)).fetchone()
         return row[0] if row else None
 
-    for r in src.execute("SELECT ROWID, guid, First, Middle, Last, Organization, Nickname FROM ABPerson"):
+    has_ext = "ExternalUUID" in {c[1] for c in src.execute("PRAGMA table_info(ABPerson)")}
+    ext_sel = "ExternalUUID" if has_ext else "NULL AS ExternalUUID"
+    attrs: list[tuple[str, str, str, str]] = []
+    for r in src.execute(f"SELECT ROWID, guid, First, Middle, Last, Organization, Nickname, {ext_sel} FROM ABPerson"):
         stats["contacts"] += 1
         nums = [n for n in phones.get(r["ROWID"], []) if n not in shared]
         mails = emails.get(r["ROWID"], [])
@@ -126,6 +132,11 @@ def ingest(conn, path: Path | None = None) -> dict:
             if p is None:
                 conn.execute("INSERT INTO person_alias (person_id, source_kind, alias, name) VALUES (?,?,?,?)",
                              (pid, kind, alias, name))
+        attrs += [("contacts", key, "phone", n) for n in nums]
+        attrs += [("contacts", key, "email", e) for e in mails]
+        if r["ExternalUUID"]:
+            attrs.append(("contacts", key, "carddav", r["ExternalUUID"]))
         stats["phones"] += len(nums)
         stats["emails"] += len(mails)
+    stats["attrs"] = put_attrs(conn, "contacts", attrs)
     return stats

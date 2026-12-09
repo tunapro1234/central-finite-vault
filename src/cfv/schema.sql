@@ -75,6 +75,41 @@ CREATE TABLE IF NOT EXISTS person_alias (
     PRIMARY KEY (source_kind, alias)
 );
 
+-- Takma adın kaynakta bilinen kimlik bilgisi (eşleştirme için; olay üretmez). Her kaynak kendi satırlarını
+-- (producer) silip baştan yazar. attr: 'phone' (E.164) | 'email' (küçük harf) | 'carddav' (rehber ExternalUUID)
+-- | 'abguid' (WhatsApp ContactsV2'nin rehber kaydı guid'i). Takma adın kendisinden çıkan bilgi (WhatsApp JID
+-- numarası, 'phone'/'email' takma adı) burada tekrar yazılmaz; cfv.kimlik onu kendisi türetir.
+CREATE TABLE IF NOT EXISTS person_attr (
+    source_kind TEXT NOT NULL,
+    alias       TEXT NOT NULL,
+    attr        TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    producer    TEXT NOT NULL,            -- yazan kaynak (ör. 'contacts', 'whatsapp', 'iphone-photos')
+    PRIMARY KEY (source_kind, alias, attr, value)
+);
+CREATE INDEX IF NOT EXISTS person_attr_value ON person_attr (attr, value);
+
+-- Eşleşme önerileri: iki takma ad aynı insan olabilir (cfv.kimlik her koşuda baştan yazar).
+-- (a, b) sırası sabit: (a_kind, a_alias) < (b_kind, b_alias).
+CREATE TABLE IF NOT EXISTS person_match (
+    a_kind TEXT NOT NULL, a_alias TEXT NOT NULL,
+    b_kind TEXT NOT NULL, b_alias TEXT NOT NULL,
+    method     TEXT NOT NULL,             -- 'ingest' | 'wa_lid_phone' | 'contacts_phone' | 'photo_contact_uuid' | 'name_*' ...
+    confidence REAL NOT NULL,             -- 0..1
+    evidence   TEXT,                      -- JSON
+    PRIMARY KEY (a_kind, a_alias, b_kind, b_alias, method)
+);
+
+-- Kalıcı kimlik (uid) — kaynağı data/config/kimlik.sqlite; burada okuma kolaylığı için kopyası (cfv.kimlik yazar).
+CREATE TABLE IF NOT EXISTS person_uid (
+    source_kind TEXT NOT NULL,
+    alias       TEXT NOT NULL,
+    uid         TEXT NOT NULL,
+    via         TEXT NOT NULL,            -- 'tek' (yalnız) | 'ingest' | 'auto' | 'tuna'
+    PRIMARY KEY (source_kind, alias)
+);
+CREATE INDEX IF NOT EXISTS person_uid_uid ON person_uid (uid);
+
 -- Olay ↔ kişi (fotoda yüz, takvim katılımcısı, snap karşı tarafı, notta bahsedilen ...).
 CREATE TABLE IF NOT EXISTS event_person (
     event_id   INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,

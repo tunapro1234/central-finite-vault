@@ -35,6 +35,11 @@ SOURCES = {
 }
 
 
+# bu kaynaklardan biri içe aktarıldıysa kişi eşleştirmesi (cfv.kimlik) yeniden koşar
+KIMLIK_SOURCES = {"photos", "contacts", "gmail", "whatsapp", "whatsapp-kopru", "callhistory",
+                  "instagram", "instagram-canli"}
+
+
 def cmd_ingest(args):
     names = list(SOURCES) if args.source == ["all"] else args.source
     conn = db.connect(args.db)
@@ -51,6 +56,21 @@ def cmd_ingest(args):
         print(f"[{name}] {time.time() - t:.1f} sn  {json.dumps(stats, ensure_ascii=False)}")
     from cfv import link
     print(f"[link] {json.dumps(link.run_all(conn), ensure_ascii=False)}")
+    if args.source == ["all"] or set(names) & KIMLIK_SOURCES:
+        from cfv import kimlik
+        t = time.time()
+        res = kimlik.run(conn)
+        print(f"[kimlik] {time.time() - t:.1f} sn  {json.dumps(res, ensure_ascii=False)}")
+
+
+def cmd_kimlik(args):
+    import datetime as dt
+    from cfv import kimlik
+    now = dt.datetime.now().strftime("%H:%M")
+    if args.db is None and "03:25" <= now < "04:05":
+        raise SystemExit("cfv kimlik: 03:25–04:05 arası canlı cfv.sqlite'a yazılmaz (yedek penceresi)")
+    conn = db.connect(args.db)
+    print(json.dumps(kimlik.run(conn), ensure_ascii=False))
 
 
 def cmd_tree(args):
@@ -159,6 +179,8 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("status", help="Kaynak sayıları, tazelik, gün kapanışı; --buyume N: son N gün büyüme")
     p.add_argument("--buyume", type=int, nargs="?", const=14, default=None, metavar="N")
 
+    sub.add_parser("kimlik", help="Kişi eşleştirme + kalıcı uid (data/config/kimlik.sqlite); ingest sonunda da koşar")
+
     p = sub.add_parser("ruya", help="Rüya günlüğü: tur | durum | goster | karar | geri | yeniden")
     p.add_argument("rest", nargs=argparse.REMAINDER)
 
@@ -180,6 +202,8 @@ def main(argv: list[str] | None = None) -> None:
         ruya.cli(args.rest)
     elif args.cmd == "status":
         cmd_status(args)
+    elif args.cmd == "kimlik":
+        cmd_kimlik(args)
 
 
 if __name__ == "__main__":

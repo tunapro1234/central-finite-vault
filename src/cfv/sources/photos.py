@@ -16,21 +16,24 @@ snapshot'tan sonra eklenmiş eski tarihli olanlar da. Yeni snapshot gelince dosy
 olay kendiliğinden kalkar. XMP'siz eşleşmeyen dosyalar yalnız 'disk_unused' sayılır.
 Etiketler: çöpteki asset 'deleted' (olay kalır, dosyası eşlenir); 'screenshot' = iOS bayrağı
 ZISDETECTEDSCREENSHOT ya da alt tür 10 (WhatsApp vb. ile kaydedilen ekran görüntüleri de).
+Kişi kartı bağı: ZPERSON.ZCONTACTMATCHINGDICTIONARY (NSKeyedArchiver) → person_attr 'carddav' (rehber
+ExternalUUID), 'phone', 'email'; rehbere bağlamayı cfv.kimlik yapar (photo_contact_uuid / _phone / _email).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import os
+import plistlib
 import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from cfv.ingest import Batch, latest_dir, open_ro, raw
+from cfv.ingest import Batch, latest_dir, open_ro, put_attrs, raw
 from cfv.timeutil import from_coredata
 
-IMPORTER = "cfv.sources.photos@1"
+IMPORTER = "cfv.sources.photos@2"  # @2: kişi kartı bağı (person_attr)
 DEFAULT_DB = ("iphone", "photos-db-2026-11-01", "Photos.sqlite")  # en yeni snapshot yoksa
 # Kütüphane: CFV_PHOTO_LIBRARY > sunucu arşivi (icloudpd günlük çeker) > laptop yolu
 _LIB_CANDIDATES = [Path("/mnt/depo1/foto/icloud-sync"), Path.home() / "Pictures" / "icloud-sync"]
@@ -136,6 +139,49 @@ def scan_library(root: Path) -> dict[str, list[DiskFile]]:
             index[stem].append(DiskFile(p, stem, ext, role, size, taken, lat=lat, lon=lon,
                                         favorite=rating == 5, size=nbytes, hidden=rating == -1))
     return index
+
+
+def unarchive(blob: bytes):
+    """NSKeyedArchiver ikili plist'i → düz Python (dict/list/str/int). Bozuksa None."""
+    try:
+        p = plistlib.loads(blob)
+        objs = p["$objects"]
+    except Exception:
+        return None
+
+    def res(x, depth=0):
+        if depth > 20:
+            return None
+        if isinstance(x, plistlib.UID):
+            x = objs[x.data]
+        if isinstance(x, dict) and "NS.keys" in x:
+            return {res(k, depth + 1): res(v, depth + 1) for k, v in zip(x["NS.keys"], x["NS.objects"])}
+        if isinstance(x, dict) and "NS.objects" in x:
+            return [res(v, depth + 1) for v in x["NS.objects"]]
+        return None if x == "$null" else x
+    try:
+        return res(p.get("$top", {}).get("root"))
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
+def contact_attrs(cmd) -> list[tuple[str, str]]:
+    """Kişi kartı sözlüğü → [(attr, value)]: carddav, phone (E.164), email."""
+    from cfv.sources.contacts import e164
+    if not isinstance(cmd, dict):
+        return []
+    out = []
+    for u in cmd.get("carddav-uuids") or []:
+        if isinstance(u, str) and u:
+            out.append(("carddav", u))
+    for n in cmd.get("phone-numbers") or []:
+        e = e164(n)
+        if e:
+            out.append(("phone", e))
+    for m in cmd.get("email-addresses") or []:
+        if isinstance(m, str) and "@" in m:
+            out.append(("email", m.strip().lower()))
+    return out
 
 
 def latest_snapshot() -> Path:
@@ -257,8 +303,10 @@ def ingest(conn, db_path: Path | None = None, library: Path | None = None) -> di
                  ("iphone-photos", batch.source_id))
 
     # --- kişiler (birleştirilmiş kişileri hedefe çöz) ---
+    pcols = {c[1] for c in src.execute("PRAGMA table_info(ZPERSON)")}
+    cmd_sel = "ZCONTACTMATCHINGDICTIONARY" if "ZCONTACTMATCHINGDICTIONARY" in pcols else "NULL"
     persons = {r["Z_PK"]: r for r in src.execute(
-        "SELECT Z_PK, ZFULLNAME, ZDISPLAYNAME, ZPERSONUUID, ZMERGETARGETPERSON FROM ZPERSON")}
+        f"SELECT Z_PK, ZFULLNAME, ZDISPLAYNAME, ZPERSONUUID, ZMERGETARGETPERSON, {cmd_sel} cmd FROM ZPERSON")}
 
     def resolve(pk):
         seen = set()
@@ -266,6 +314,13 @@ def ingest(conn, db_path: Path | None = None, library: Path | None = None) -> di
             seen.add(pk)
             pk = persons[pk]["ZMERGETARGETPERSON"]
         return pk
+
+    attrs = []
+    for pk, p in persons.items():
+        if p["cmd"]:
+            t = persons.get(resolve(pk))
+            if t is not None and t["ZPERSONUUID"] and (t["ZFULLNAME"] or "").strip():
+                attrs += [("iphone-photos", t["ZPERSONUUID"], a, v) for a, v in contact_attrs(unarchive(p["cmd"]))]
 
     faces: dict[int, set[int]] = defaultdict(set)
     for r in src.execute("SELECT ZASSETFORFACE a, ZPERSONFORFACE p FROM ZDETECTEDFACE "
@@ -407,4 +462,5 @@ def ingest(conn, db_path: Path | None = None, library: Path | None = None) -> di
     stats["people"] = len({pk for s in faces.values() for pk in s})
     stats["disk_files"] = sum(len(v) for v in disk.values())
     stats["disk_unused"] = sum(1 for v in disk.values() for f in v if not f.used)
+    stats["attrs"] = put_attrs(conn, "iphone-photos", attrs)
     return dict(stats)

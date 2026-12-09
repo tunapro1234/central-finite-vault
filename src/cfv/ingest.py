@@ -149,3 +149,14 @@ class Batch:
     def tag(self, event_id: int, *tags: str):
         self.conn.executemany("INSERT OR IGNORE INTO tag VALUES (?,?)",
                               [(event_id, t) for t in tags if t])
+
+
+def put_attrs(conn: sqlite3.Connection, producer: str, rows) -> int:
+    """Bir kaynağın person_attr satırlarını baştan yaz: rows = (source_kind, alias, attr, value)."""
+    conn.execute("DELETE FROM person_attr WHERE producer=?", (producer,))
+    n = 0
+    for sk, alias, attr, value in rows:
+        if alias and value:
+            n += conn.execute("INSERT OR IGNORE INTO person_attr VALUES (?,?,?,?,?)",
+                              (sk, alias, attr, value, producer)).rowcount
+    return n
