@@ -1,4 +1,4 @@
-"""Kişi eşleştirme inceleme kuyruğu: yüz kümesi, Instagram hesabı ve takma ad çifti tek listede, etkiye göre.
+"""Kişi eşleştirme inceleme kuyruğu: yüz kümesi, Instagram hesabı ve takma ad çifti tek listede, olay × güvene göre.
 
 Kaynak (sözleşme /srv/cfv/arayuz/KIMLIK-KUYRUK.md):
   - CFV_KIMLIK (cfv-kimlik'in kimlik.sqlite'ı, salt okunur) varsa `aday` tablosu (yuz/instagram);
@@ -23,6 +23,7 @@ TURLER = ("yuz", "instagram", "alias")
 KUYRUK_KIND = ("yuz", "instagram")
 KIRPIK_YOL = re.compile(r"[A-Za-z0-9_-]{1,40}/\d{1,3}\.jpg")
 SON_KARAR = 8
+KANIT = ("ortak_grup", "ayni_gun", "ortak_kisi")   # ad kartı kanıtı (cfv-kimlik): ortak N grup · aynı gün N kez · N ortak kişi
 
 
 def kimlik_yolu() -> Path | None:
@@ -40,7 +41,7 @@ def _kimlik_adaylar(p: Path) -> list[dict]:
     try:
         with sqlite3.connect(f"file:{p}?mode=ro", uri=True) as c:
             rows = c.execute("SELECT id, tur, a_kind, a_alias, b_kind, b_alias, etki, guven, yontem, ozet FROM aday "
-                             "WHERE tur IN ('yuz','instagram')").fetchall()
+                             "WHERE tur IN ('yuz','instagram','alias')").fetchall()
     except sqlite3.Error:
         return []
     out = []
@@ -79,10 +80,16 @@ def sentetik_adaylar(m) -> list[dict]:
     return out
 
 
-def adaylar(store) -> list[dict]:
+def _kanit(o: dict) -> dict:
+    """Ad kartının kanıt satırı: yalnız bilinen sayısal alanlar (cfv-kimlik üretir). Serbest metin alınmaz."""
+    return {k: int(o[k]) for k in KANIT if isinstance(o.get(k), (int, float)) and o[k] > 0}
+
+
+def adaylar(store, alias_dahil: bool = False) -> list[dict]:
+    """Yüz/Instagram adayları; alias_dahil ise cfv-kimlik'in ad çifti satırları da (kanıt için)."""
     p = kimlik_yolu()
     if p is not None and p.exists():
-        return _kimlik_adaylar(p)
+        return [x for x in _kimlik_adaylar(p) if alias_dahil or x["tur"] != "alias"]
     if store.require_synthetic:
         return sentetik_adaylar(store.model())
     return []
@@ -101,8 +108,11 @@ def kartlar(store, tur: str = "hepsi") -> dict:
         raise ValueError
     m = store.model()
     eff = store.decisions.effective()
-    items, son = [], []
-    for x in adaylar(store):
+    items, son, kanit = [], [], {}
+    for x in adaylar(store, alias_dahil=True):
+        if x["tur"] == "alias":
+            kanit[ordered(x["a"], x["b"])] = _kanit(x["ozet"])
+            continue
         if x["a"] not in m.aliases:          # aday kişi bu veride yok
             continue
         d = eff.get(ordered(x["a"], x["b"]))
@@ -112,11 +122,19 @@ def kartlar(store, tur: str = "hepsi") -> dict:
             son.append({**kart, "karar": d["verdict"], "karar_id": d["id"], "at": d["at"]})
         else:
             items.append(kart)
+    sent_kanit = store.require_synthetic and not (kimlik_yolu() and kimlik_yolu().exists())
     for v in store.matches("pending")["items"]:
         top = sum(v["a"]["totals"].values()) + sum(v["b"]["totals"].values())
+        if sent_kanit:                       # örnek veri: kartların üçte ikisine belirlenimci sahte kanıt
+            h = sum(map(ord, v["a"]["alias"] + v["b"]["alias"]))
+            if h % 3:
+                kanit[ordered((v["a"]["kind"], v["a"]["alias"]), (v["b"]["kind"], v["b"]["alias"]))] = \
+                    {"ortak_grup": h % 5, "ayni_gun": h % 60} if h % 5 else {"ayni_gun": h % 60 + 1}
         items.append({"id": f"a{v['a']['kind']}:{v['a']['alias']}|{v['b']['kind']}:{v['b']['alias']}", "tur": "alias",
                       "etki": top, "guven": round(v["confidence"], 2), "yontem": v["method_label"],
-                      "a": v["a"], "b": v["b"], "ozet": {}})
+                      "a": v["a"], "b": v["b"],
+                      "ozet": {"kanit": kanit.get(ordered((v["a"]["kind"], v["a"]["alias"]),
+                                                          (v["b"]["kind"], v["b"]["alias"])), {})}})
     for d in reversed(store.decisions.all()):
         if len(son) >= SON_KARAR * 3:
             break
@@ -128,7 +146,7 @@ def kartlar(store, tur: str = "hepsi") -> dict:
         son.append({"id": f"d{d['id']}", "tur": "alias", "a": _taraf(store, m, a), "b": _taraf(store, m, b),
                     "karar": d["verdict"], "karar_id": d["id"], "at": d["at"]})
     sayilar = {t: sum(1 for x in items if x["tur"] == t) for t in TURLER}
-    items.sort(key=lambda x: (-x["etki"], x["id"]))
+    items.sort(key=lambda x: (-x["etki"] * x["guven"], -x["etki"], x["id"]))   # olay × güven: zayıf öneri üste çıkmaz
     son.sort(key=lambda x: x["at"], reverse=True)
     if tur != "hepsi":
         items = [x for x in items if x["tur"] == tur]

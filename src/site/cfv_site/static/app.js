@@ -1185,7 +1185,10 @@ function kKart(x) {
   else if (x.tur === 'instagram') gor = `<div class="kig" aria-hidden="true">@</div>`;
   else gor = `<div class="kig" aria-hidden="true">↔</div>`;
   const ay = o.ilk_ay ? ` · ${esc(o.ilk_ay)} → ${esc(o.son_ay || '')}` : '';
-  const alt = x.tur === 'alias' ? `${esc(x.yontem)} · %${Math.round(x.guven * 100)}`
+  const kn = o.kanit || {};
+  const ks = [kn.ortak_grup && `ortak ${fmtN(kn.ortak_grup)} grup`, kn.ayni_gun && `aynı gün ${fmtN(kn.ayni_gun)} kez`,
+    kn.ortak_kisi && `${fmtN(kn.ortak_kisi)} ortak kişi`].filter(Boolean);
+  const alt = x.tur === 'alias' ? `${ks.length ? `<b>${ks.join(' · ')}</b> · ` : ''}${esc(x.yontem)} · %${Math.round(x.guven * 100)}`
     : `aday <b>${esc(x.a.group || x.a.name)}</b>${x.tur === 'instagram' && o.gorunen_ad ? ` · ${esc(o.gorunen_ad)}` : ''}${x.tur === 'instagram' && o.dm ? ` · ${fmtN(o.dm)} DM` : ''}${ay}`;
   const pair = esc(JSON.stringify({ a: { kind: x.a.kind, alias: x.a.alias }, b: { kind: x.b.kind, alias: x.b.alias } }));
   return `<div class="kcard k-${x.tur}"><div class="ketki"><b>${fmtN(x.etki)}</b><small>olay</small></div>${gor}

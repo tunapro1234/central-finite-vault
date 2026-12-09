@@ -558,8 +558,8 @@ def test_kuyruk_etkiye_gore_ve_karar_geri_al(store, monkeypatch):
     K = kuyruk.kartlar(store)
     turler = {x["tur"] for x in K["items"]}
     assert {"yuz", "instagram", "alias"} <= turler
-    etki = [x["etki"] for x in K["items"]]
-    assert etki == sorted(etki, reverse=True)
+    skor = [x["etki"] * x["guven"] for x in K["items"]]
+    assert skor == sorted(skor, reverse=True)
     assert K["sayilar"]["yuz"] == len(kuyruk.kartlar(store, "yuz")["items"])
     y = next(x for x in K["items"] if x["tur"] == "yuz")
     assert y["b"]["kind"] == "yuz" and y["ozet"]["kirpik"] and y["a"]["person"] is not None
@@ -587,8 +587,14 @@ def test_kuyruk_kimlik_sqlite_okur(store, tmp_path, monkeypatch):
         c.execute("INSERT INTO aday VALUES (1,'yuz',?,?,'yuz','Z009',77,0.7,'test',?)",
                   (a[0], a[1], json.dumps({"kume": "Z009", "yuz_sayisi": 5, "kirpik": ["Z009/1.jpg"]})))
         c.execute("INSERT INTO aday VALUES (2,'yuz','whatsapp','yok@s','yuz','Z010',99,0.7,'test','{}')")  # kişi yok → atla
+        al = next(x for x in kuyruk.kartlar(store, "alias")["items"])   # henüz CFV_KIMLIK yok
+        c.execute("INSERT INTO aday VALUES (3,'alias',?,?,?,?,0,0,'',?)",
+                  (al["a"]["kind"], al["a"]["alias"], al["b"]["kind"], al["b"]["alias"],
+                   json.dumps({"ortak_grup": 3, "ayni_gun": 41, "ortak_kisi": -1, "metin": "serbest"})))
     monkeypatch.setenv("CFV_KIMLIK", str(p))
     ys = kuyruk.kartlar(store, "yuz")["items"]
+    k = next(x for x in kuyruk.kartlar(store, "alias")["items"] if x["id"] == al["id"])
+    assert k["ozet"]["kanit"] == {"ortak_grup": 3, "ayni_gun": 41}          # yalnız bilinen pozitif sayılar
     assert [x["b"]["alias"] for x in ys] == ["Z009"] and ys[0]["etki"] == 77
     assert kuyruk.gecerli(store, a, ("yuz", "Z009")) and not kuyruk.gecerli(store, a, ("yuz", "S001"))
 
