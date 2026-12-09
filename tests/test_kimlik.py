@@ -312,3 +312,17 @@ def test_yuz_kumeleri(conn, tmp_path, monkeypatch):
     kimlik.run(conn)
     assert uid(conn, "yuz", "k0002") == u_bora
     assert k.execute("SELECT count(*) FROM aday WHERE tur='yuz'").fetchone()[0] == 0
+
+
+def test_instagram_aday(conn):
+    p1 = person(conn, "Ece Ak", ("contacts", "G1"))
+    p2 = person(conn, "Ece Ak", ("instagram", "ece.ak"))
+    with conn:
+        for d in (3, 4):
+            _ev(conn, p2, f"2026-0{d}-01", "instagram")
+    kimlik.run(conn)
+    k = sqlite3.connect(kimlik.kimlik_path())
+    tur, ak, aa, bk, ba, oz = k.execute("SELECT tur, a_kind, a_alias, b_kind, b_alias, ozet FROM aday").fetchone()
+    assert (tur, ak, aa, bk, ba) == ("instagram", "contacts", "G1", "instagram", "ece.ak")
+    assert json.loads(oz) == {"kullanici": "ece.ak", "gorunen_ad": "Ece Ak", "dm": 2,
+                              "ilk_ay": "2026-03", "son_ay": "2026-04"}

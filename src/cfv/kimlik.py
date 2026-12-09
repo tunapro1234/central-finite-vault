@@ -1008,7 +1008,8 @@ def health(aliases: dict[Key, Alias], r: dict, conn) -> dict:
 # ---------------------------------------------------------------- tek koşu
 
 def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root_of: dict[Key, Key],
-               ev: Evidence, yuz_meta: dict[str, dict] | None = None) -> int:
+               ev: Evidence, yuz_meta: dict[str, dict] | None = None,
+               names: dict[Key, str] | None = None) -> int:
     """Bekleyen öneriler → kimlik.sqlite aday (tur='alias' | 'yuz', b = ('yuz', küme)); id'ler korunur, artık
     beklemeyenler silinir (aday türetilmiş bir liste; kararlar decision'da kalır)."""
     now = _now()
@@ -1024,14 +1025,27 @@ def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root
             rows.append(("yuz", c.a[0], c.a[1], c.b[0], c.b[1], m.get("yuz_sayisi", 0) + ev.events.get(ra, 0),
                          c.confidence, c.method, json.dumps(oz, ensure_ascii=False), now))
             continue
+        etki = ev.events.get(ra, 0) + ev.events.get(rb, 0)
+        if "instagram" in (c.a[0], c.b[0]) and c.a[0] != c.b[0]:
+            # sözleşme: b = Instagram hesabı; ozet kart alanları (kullanıcı, görünen ad, DM sayısı, ilk/son ay)
+            (o, ro), (ig, ri) = ((c.a, ra), (c.b, rb)) if c.b[0] == "instagram" else ((c.b, rb), (c.a, ra))
+            days = sorted(ev.days.get(ri, ()))
+            oz = {"kullanici": None if ig[1].startswith(("t:", "ad:")) else ig[1],
+                  "gorunen_ad": names.get(ig) if names else None, "dm": ev.events.get(ri, 0),
+                  "ilk_ay": days[0][:7] if days else None, "son_ay": days[-1][:7] if days else None,
+                  **ev.ozet(ro, ri)}
+            oz = {x: v for x, v in oz.items() if v not in (None, 0, "")}
+            rows.append(("instagram", o[0], o[1], ig[0], ig[1], etki, c.confidence, c.method,
+                         json.dumps(oz, ensure_ascii=False), now))
+            continue
         oz = ev.ozet(ra, rb)
-        rows.append(("alias", c.a[0], c.a[1], c.b[0], c.b[1], ev.events.get(ra, 0) + ev.events.get(rb, 0),
+        rows.append(("alias", c.a[0], c.a[1], c.b[0], c.b[1], etki,
                      c.confidence, c.method, json.dumps(oz) if oz else None, now))
     with k:
         k.execute("CREATE TEMP TABLE IF NOT EXISTS _yeni (tur, a_kind, a_alias, b_kind, b_alias)")
         k.execute("DELETE FROM _yeni")
         k.executemany("INSERT INTO _yeni VALUES (?,?,?,?,?)", [r[0:5] for r in rows])
-        k.execute("DELETE FROM aday WHERE tur IN ('alias', 'yuz') AND (tur, a_kind, a_alias, b_kind, b_alias) NOT IN "
+        k.execute("DELETE FROM aday WHERE tur IN ('alias', 'yuz', 'instagram') AND (tur, a_kind, a_alias, b_kind, b_alias) NOT IN "
                   "(SELECT tur, a_kind, a_alias, b_kind, b_alias FROM _yeni)")
         k.executemany(
             "INSERT INTO aday (tur, a_kind, a_alias, b_kind, b_alias, etki, guven, yontem, ozet, at) "
@@ -1076,7 +1090,7 @@ def run(conn: sqlite3.Connection, kimlik: Path | None = None, *, write_health: b
         ru = dict(r, groups={root: g for root, g in r["groups"].items() if any(x[0] != YUZ_KIND for x in g)})
         ru["group_of"] = {x: root for x, root in r["group_of"].items() if root in ru["groups"]}
         res = assign_uids(k, allal, ru, is_me)
-        n_aday = write_aday(k, cands, r["status"], root_of, ev, ymeta)
+        n_aday = write_aday(k, cands, r["status"], root_of, ev, ymeta, {x: a.name for x, a in aliases.items()})
     finally:
         k.close()
     with conn:
