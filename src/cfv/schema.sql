@@ -118,26 +118,29 @@ CREATE TABLE IF NOT EXISTS tag (
 -- Tam metin arama (notlar, takvim başlıkları, video başlıkları ...).
 -- unicode61 Türkçe ı/İ'yi i'ye katlamaz → triggerlar metni katlayarak yazar;
 -- sorgular da cfv.db.fold_tr() ile katlanmalı. Contentless: gösterim için event'e JOIN.
--- WhatsApp'ta title = sohbet adı; her mesajı sohbet adıyla eşleştirmesin diye indekslenmez.
+-- WhatsApp/Instagram'da title = sohbet adı; her mesajı sohbet adıyla eşleştirmesin diye indekslenmez.
+-- Tetikler her açılışta yeniden kurulur (tür listesi değişince eski DB de güncellensin).
 CREATE VIRTUAL TABLE IF NOT EXISTS event_fts USING fts5(
     title, body, content='', contentless_delete=1,
     tokenize='unicode61 remove_diacritics 2'
 );
+DROP TRIGGER IF EXISTS event_ai;
 CREATE TRIGGER IF NOT EXISTS event_ai AFTER INSERT ON event BEGIN
     INSERT INTO event_fts(rowid, title, body) VALUES (
         new.id,
-        CASE WHEN new.kind = 'whatsapp' THEN NULL
+        CASE WHEN new.kind IN ('whatsapp', 'instagram') THEN NULL
              ELSE replace(replace(new.title, 'ı', 'i'), 'İ', 'i') END,
         replace(replace(new.body,  'ı', 'i'), 'İ', 'i'));
 END;
 CREATE TRIGGER IF NOT EXISTS event_ad AFTER DELETE ON event BEGIN
     DELETE FROM event_fts WHERE rowid = old.id;
 END;
+DROP TRIGGER IF EXISTS event_au;
 CREATE TRIGGER IF NOT EXISTS event_au AFTER UPDATE OF title, body ON event BEGIN
     DELETE FROM event_fts WHERE rowid = old.id;
     INSERT INTO event_fts(rowid, title, body) VALUES (
         new.id,
-        CASE WHEN new.kind = 'whatsapp' THEN NULL
+        CASE WHEN new.kind IN ('whatsapp', 'instagram') THEN NULL
              ELSE replace(replace(new.title, 'ı', 'i'), 'İ', 'i') END,
         replace(replace(new.body,  'ı', 'i'), 'İ', 'i'));
 END;

@@ -49,7 +49,7 @@ LOCK_WAIT_S = 15 * 60
 DROP_ABS, DROP_RATIO = 10, 0.01
 DROP_RATIO_KIND = {"calendar-google": 0.05}
 # iPhone yedeği gelince köprü mesajları whatsapp-kopru → whatsapp geçer: kopru'nun düşüşünden whatsapp artışı düşülür
-HANDOVER = {"whatsapp-kopru": "whatsapp"}
+HANDOVER = {"whatsapp-kopru": "whatsapp", "instagram-canli": "instagram"}  # yeni IG dışa aktarımı da aynı
 KIND_OF = {"photos": "iphone-photos", "notes": "apple-notes", "reports": "reports"}  # cfv ingest adı → source.kind
 # foto türevleri: tur boyunca değişebilecek dosyalar (değiştiyse önceki hali yedek-gunluk/<tarih>/'e)
 FOTO_FILES = ["signals.json", "scores.tsv", "stickers.json", "hash256.tsv", "mid/yollar.tsv", "vectors.sqlite"]
@@ -342,6 +342,15 @@ def nightly(args) -> int:
     except Exception as e:  # köprü store'u yoksa/okunamazsa tur sürer; ingest eldeki raw ile koşar
         run_problems.append(f"wa-köprü topla: {e}")
         log(f"[wa-köprü] HATA {e}")
+    # 0b) Instagram canlı defterleri (server-instagram, /srv/instagram/veri) → raw/instagram-canli (salt-okur)
+    try:
+        from cfv.sources import instagram
+        ig = instagram.collect(dry_run=args.dry_run)
+        summary["ig_canli"] = ig
+        log(f"[ig-canlı] {json.dumps(ig, ensure_ascii=False)}")
+    except Exception as e:
+        run_problems.append(f"ig-canlı topla: {e}")
+        log(f"[ig-canlı] HATA {e}")
     from akis import hafif
     hafif_fp = hafif.fingerprint()  # `ingest all` sabah/zepp-cloud'u da alır → hafif tur aynı ham veriyi tekrar işlemesin
     before = sayim.counts(live)
