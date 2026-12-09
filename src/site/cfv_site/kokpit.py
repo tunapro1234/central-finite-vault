@@ -604,10 +604,18 @@ _TAKVIM_META: dict = {"anahtar": None, "veri": (frozenset(), frozenset())}
 _ORNEK_SON = re.compile(r"_\d{8}(T\d{6}Z)?$")
 
 
+def _cfv_ic(e: dict) -> bool:
+    """cfv'nin kendi yazdığı etkinlik (extendedProperties.private.cfv, ör. 'uyanis'): şeffaf olmasa da hiç sayılmaz."""
+    ep = e.get("extendedProperties")
+    pr = ep.get("private") if isinstance(ep, dict) else None
+    return bool(pr.get("cfv")) if isinstance(pr, dict) else False
+
+
 def takvim_meta(yol: Path | None = None) -> tuple[frozenset, frozenset]:
     """Ham takvim (salt okunur): (yalnız-okunur takvim kimlikleri, 'müsait' işaretli etkinlik kimlikleri).
 
-    Başkasının takvimi (accessRole=reader) ve transparency=transparent etkinlikler Tuna'yı meşgul etmez. Başlık okunmaz;
+    Başkasının takvimi (accessRole=reader), transparency=transparent ve cfv'nin kendi yazdığı (private.cfv, ör. 'Uyandı')
+    etkinlikler Tuna'yı meşgul etmez. Başlık okunmaz;
     yalnız kimlik/rol/işaret. Dosya mtime'ı değişmedikçe önbellekten döner."""
     if yol is None:
         yol = Path(os.environ.get("CFV_DATA", "data")) / "raw" / "google-calendar" / "events.json"
@@ -621,7 +629,7 @@ def takvim_meta(yol: Path | None = None) -> tuple[frozenset, frozenset]:
         d = json.loads(yol.read_text(encoding="utf-8"))
         okur = frozenset(c.get("id") for c in d.get("calendars") or [] if c.get("accessRole") in ("reader", "freeBusyReader"))
         acik = frozenset((e.get("CalendarID"), e.get("id")) for e in d.get("events") or []
-                         if e.get("transparency") == "transparent")
+                         if e.get("transparency") == "transparent" or _cfv_ic(e))
     except (OSError, ValueError, AttributeError):
         return frozenset(), frozenset()
     _TAKVIM_META.update(anahtar=(str(yol), m), veri=(okur, acik))

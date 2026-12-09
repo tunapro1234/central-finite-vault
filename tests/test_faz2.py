@@ -466,7 +466,9 @@ def test_takvim_tum_gun_baskasinin_musait_sayilmaz(tmp_path, monkeypatch):
     raw.joinpath("events.json").write_text(_j.dumps({
         "calendars": [{"id": "ben@ornek", "accessRole": "owner"}, {"id": "arkadas@ornek", "accessRole": "reader"}],
         "events": [{"CalendarID": "ben@ornek", "id": "musait1", "transparency": "transparent"},
-                   {"CalendarID": "ben@ornek", "id": "tekrar", "transparency": "transparent"}]}), encoding="utf-8")
+                   {"CalendarID": "ben@ornek", "id": "tekrar", "transparency": "transparent"},
+                   {"CalendarID": "ben@ornek", "id": "uyan1", "extendedProperties": {"private": {"cfv": "uyanis"}}}]}),
+        encoding="utf-8")
     monkeypatch.setenv("CFV_DATA", str(tmp_path))
     db = _sq.connect(":memory:")
     db.execute("CREATE TABLE event (kind, local_date, title, start_utc, end_utc, external_id, payload)")
@@ -480,6 +482,7 @@ def test_takvim_tum_gun_baskasinin_musait_sayilmaz(tmp_path, monkeypatch):
     ekle("2026-12-06T16:00:00Z", "2026-12-06T17:00:00Z", "ben@ornek", "musait1")
     ekle("2026-12-06T17:00:00Z", "2026-12-06T18:00:00Z", "ben@ornek", "tekrar_20261206T170000Z")  # tekrarlayanın örneği
     ekle("2026-12-06T18:00:00Z", "2026-12-06T19:00:00Z", "ben@ornek", "ht", event_type="workingLocation")
+    ekle("2026-12-06T19:00:00Z", "2026-12-06T19:15:00Z", "ben@ornek", "uyan1")           # cfv=uyanis, şeffaf değil
 
     class S:
         @contextmanager
@@ -489,7 +492,7 @@ def test_takvim_tum_gun_baskasinin_musait_sayilmaz(tmp_path, monkeypatch):
     neden = []
     E = kokpit.takvim_bugun(S(), dt.date(2026, 12, 6), neden)
     assert [(e["a"], e["b"]) for e in E] == [(6.0, 6.5)]
-    assert sorted(n for *_, n in neden) == ["baskasinin", "hatirlatici", "musait", "musait", "tum_gun"]
+    assert sorted(n for *_, n in neden) == ["baskasinin", "hatirlatici", "musait", "musait", "musait", "tum_gun"]
     assert "X" not in repr(neden)                                    # tanı çıktısında başlık yok
     w = pencere.oner(6.0, E)
     assert w and w[0]["a"] < 10

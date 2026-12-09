@@ -34,7 +34,7 @@ MAX = {"person": 45, "calendar": 45, "photos": 45, "note": 20, "chat": 12}
 # olay zaman çizgisinin HİÇBİR ucunda görünmez ve hiçbir sayıma girmez (yoğunluk, kişi ağırlığı, grup, arşiv toplamı).
 # Başlıklar yalnız bellekte sınanır; hiçbir yere yazılmaz.
 SAGLIK_BASLIK = re.compile(
-    r"\b(uyku|uyu(?:dum|du|ma|yor)|uyan(?:dı|ış|ma)|yatış|kilo(?!metre)|tartı|kalori|kcal|diyet|diet|öğün|ogun|"
+    r"\b(uyku|uyu(?:dum|du|ma|yor)|uyan|yatış|kilo(?!metre)|tartı|kalori|kcal|diyet|diet|öğün|ogun|"
     r"sinir|öfke|ofke|ilaç|ilac|doktor|hastane|terapi|psikolog|nabız|nabiz|zepp|sleep|weight|calorie|meal|"
     r"takviye|vitamin|kreatin|magnezyum|melatonin|supplement|beslenme|protein|kafein)")
 # re.I kullanılmaz: Python'da i/ı/İ büyük-küçük eşdeğer sayılır ("Sınır" → "sinir" yanlış eşleşir). Küçük harfe iki
