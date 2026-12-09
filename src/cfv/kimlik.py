@@ -1066,6 +1066,7 @@ def calibration(cands: list[Candidate], effective: dict) -> dict:
 
 def run(conn: sqlite3.Connection, kimlik: Path | None = None, *, write_health: bool = True) -> dict:
     """Öneri → person_match, karar göçü, birleştirme, uid → kimlik.sqlite + person_uid + aday, sağlık json."""
+    conn.execute("PRAGMA busy_timeout = 120000")   # canlı DB'de başka yazıcı (site/hafif tur) varsa bekle
     conn.executescript(db.schema_sql())
     aliases = load_aliases(conn)
     kendi = kendi_adlari()
