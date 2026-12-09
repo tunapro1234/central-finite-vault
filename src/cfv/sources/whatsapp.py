@@ -7,7 +7,8 @@ ayrıca payload.agent=<ad>, sender=<ad>; DM karşı tarafı 'agent_counterpart' 
 Kimlik bilgisi (person_attr, eşleştirmeyi cfv.kimlik yapar):
   LID.sqlite ZWAZACCOUNT        '…@lid' → telefon ('phone' +E.164)  → kimlik yöntemi wa_lid_phone
   ContactsV2.sqlite             '…@lid' → rehber kaydı guid'i ('abguid') → wa_contact_lid
-  raw/whatsapp-lid/*.jsonl      köprünün (1 Kas sonrası) LID→telefon dışa aktarımı (server-whatsapp), en yenisi
+  processed/whatsapp-lid/lid-telefon.tsv   köprünün (1 Kas sonrası) LID→telefon dışa aktarımı (server-whatsapp,
+                                           her gün 04:17; sütunlar lid, telefon (+E.164), ad; lid '@lid'siz)
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ import json
 import re
 from pathlib import Path
 
-from cfv.ingest import Batch, drop_other_snapshots, iphone_extract, open_ro, put_attrs, raw, snapshot_of
+from cfv import db
+from cfv.ingest import Batch, drop_other_snapshots, iphone_extract, open_ro, put_attrs, snapshot_of
 from cfv.ruya import is_dream_chat
 from cfv.sources import wa_yazan
 from cfv.timeutil import from_coredata
@@ -49,7 +51,7 @@ def _open_opt(p: Path):
         return None
 
 
-def lid_attrs(shared: Path, lid_raw: Path | None = None) -> tuple[list[tuple], dict]:
+def lid_attrs(shared: Path, lid_tsv: Path | None = None) -> tuple[list[tuple], dict]:
     """LID takma adlarının telefon / rehber guid bilgisi → person_attr satırları + sayımlar."""
     rows: list[tuple] = []
     st = {"lid_phone_iphone": 0, "lid_phone_kopru": 0, "lid_abguid": 0}
@@ -76,16 +78,16 @@ def lid_attrs(shared: Path, lid_raw: Path | None = None) -> tuple[list[tuple], d
                     n = _pn(r[2]) or (_pn(r[3]) if (r[3] or "").startswith("+") else None)  # yerel biçim belirsiz
                     if n:
                         rows.append(("whatsapp", lid, "phone", n))
-    lid_raw = lid_raw or raw("whatsapp-lid")
-    files = sorted(lid_raw.glob("*.jsonl")) if lid_raw.is_dir() else []
-    if files:
-        for line in files[-1].read_text(encoding="utf-8").splitlines():
-            try:
-                rec = json.loads(line)
-            except ValueError:
+    lid_tsv = lid_tsv or db.data_dir() / "processed" / "whatsapp-lid" / "lid-telefon.tsv"
+    if lid_tsv.is_file():
+        for line in lid_tsv.read_text(encoding="utf-8").splitlines()[1:]:
+            f = line.split("\t")
+            if len(f) < 2 or not f[0].strip():
                 continue
-            lid, n = rec.get("lid"), _pn(rec.get("pn"))
-            if isinstance(lid, str) and lid.endswith("@lid") and n:
+            lid = f[0].strip()
+            lid = lid if lid.endswith("@lid") else lid + "@lid"
+            n = _pn(f[1])
+            if n and lid[:-4].isdigit():
                 rows.append(("whatsapp", lid, "phone", n))
                 st["lid_phone_kopru"] += 1
     return rows, st

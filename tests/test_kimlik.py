@@ -161,16 +161,14 @@ def test_whatsapp_lid_attrs(tmp_path):
         [("INSERT INTO ZWAADDRESSBOOKCONTACT (ZIDENTIFIER, ZLID, ZWHATSAPPID, ZPHONENUMBER) VALUES (?,?,?,?)",
           [("G1", "4@lid", "900004445566@s.whatsapp.net", "0 (555) 000"), ("G2", None, "5@lid", None),
            (None, "6@lid", None, None)])])
-    kr = tmp_path / "whatsapp-lid"
-    kr.mkdir()
-    (kr / "2026-12-01.jsonl").write_text('{"lid":"9@lid","pn":"900001110000@s.whatsapp.net"}\n')
-    (kr / "2026-12-09.jsonl").write_text('{"lid":"7@lid","pn":"900007778899@s.whatsapp.net"}\nbozuk\n')
+    kr = tmp_path / "lid-telefon.tsv"
+    kr.write_text("lid\ttelefon\tad\n7\t+900007778899\tYedi\n9\t\t\nbozuk\n")
     rows, st = whatsapp.lid_attrs(sh, kr)
     got = {(r[1], r[2], r[3]) for r in rows}
     assert ("1@lid", "phone", "+900001112233") in got
     assert ("4@lid", "abguid", "G1") in got and ("4@lid", "phone", "+900004445566") in got
     assert ("5@lid", "abguid", "G2") in got
-    assert ("7@lid", "phone", "+900007778899") in got   # yalnız en yeni köprü dosyası
+    assert ("7@lid", "phone", "+900007778899") in got   # köprü dışa aktarımı (lid '@lid'siz)
     assert not any(r[1] in ("2@lid", "3@lid", "6@lid", "9@lid") for r in rows)
     assert st == {"lid_phone_iphone": 1, "lid_phone_kopru": 1, "lid_abguid": 2}
     assert whatsapp.lid_attrs(tmp_path / "yok", tmp_path / "yok2") == ([], {
