@@ -84,6 +84,7 @@ uv run cfv search "taşınma" --by-week # "ne zaman?" → haftalara göre
 uv run cfv search "fatura" --kind todo
 uv run cfv sync gcal [--status]       # Google Takvim senkronu (timer bunu 30 dk'da bir çalıştırır)
 uv run cfv sync gmail                 # Gmail senkronu (başlık + snippet)
+uv run cfv sync github [--status]     # GitHub + yerel git commit'leri (timer saatlik)
 uv run cfv chart                      # data/processed/chart.html — değişkenleri aç/kapa grafik
 ./bin/compact jobs | input <düğüm>   # hiyerarşik raporlar (Go; aşağıda)
 ./bin/photos next <k> <N> | signals | score | status   # foto değerlendirme paketleri (Haiku işçileri; src/photos/worker.md)

@@ -1,0 +1,10 @@
+[Unit]
+Description=CFV: GitHub/yerel commit senkronu — saatlik :12 (borg 03:25–04:05 dışında)
+
+[Timer]
+OnCalendar=*-*-* *:12:00 Europe/Istanbul
+RandomizedDelaySec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

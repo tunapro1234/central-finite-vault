@@ -32,6 +32,7 @@ SOURCES = {
     "sabah": "sabah",  # health'ten sonra: haftalık yedeğin kapsadığı gün/gece/tartı kestirmeden tekrar alınmasın
     "dream": "dream",
     "worktrack": "worktrack",  # laptop PC kullanımı (raw/worktrack, cfv.worktrack_cek); bağımsız
+    "github": "github",  # GitHub + yerel git commit'leri (raw/github, cfv.github_sync); bağımsız
 }
 
 
@@ -100,6 +101,17 @@ def cmd_chart(args):
 
 
 def cmd_sync(args):
+    if args.target == "github":
+        from cfv import github_sync
+        if args.status:
+            p = github_sync.root() / "state.json"
+            st = json.loads(p.read_text()) if p.exists() else {}
+            print(json.dumps({k: st.get(k) for k in ("runs", "last_ok", "last_ingest", "ingest_pending")},
+                             ensure_ascii=False, indent=1))
+            return
+        github_sync.run(ingest=not args.no_ingest)
+        print(github_sync.log_path().read_text().rstrip().splitlines()[-1])
+        return
     if args.target == "gmail":
         from cfv import gmail_sync
         gmail_sync.run(ingest=not args.no_ingest)
@@ -168,8 +180,8 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("chart", help="Haftalık değişken grafiği (data/processed/chart.html)")
     p.add_argument("--out", type=Path, default=None)
 
-    p = sub.add_parser("sync", help="Google Takvim / Gmail'i data/raw/'a senkronla (salt-okur)")
-    p.add_argument("target", choices=["gcal", "gmail"])
+    p = sub.add_parser("sync", help="Google Takvim / Gmail / GitHub'ı data/raw/'a senkronla (salt-okur)")
+    p.add_argument("target", choices=["gcal", "gmail", "github"])
     p.add_argument("--full", action="store_true", help="Değişiklik kontrolünü atla, tam çek")
     p.add_argument("--no-ingest", action="store_true", help="cfv.sqlite/timeline'ı güncelleme")
     p.add_argument("--allow-mass-removal", action="store_true",

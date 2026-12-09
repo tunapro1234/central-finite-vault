@@ -24,7 +24,7 @@ from akis import sayim
 DAY = dt.timedelta(days=1)
 HOUR = dt.timedelta(hours=1)
 LIMITS = {"wa-kopru": 1 * DAY, "foto": 5 * DAY, "foto-indirici": 36 * HOUR, "takvim": 1 * DAY, "gmail": 2 * DAY, "iphone": 8 * DAY,
-          "worktrack": 3 * DAY}
+          "worktrack": 3 * DAY, "github": 6 * HOUR}
 WORKTRACK_BOZUK = 0.01
 LAG = 1 * DAY
 REMIND = 3 * DAY
@@ -211,6 +211,20 @@ def evaluate(cfv_db: Path | None = None, now: dt.datetime | None = None) -> dict
         out["worktrack"], wp = _worktrack(data / "raw" / "worktrack", _t(last.get("worktrack")), now)
         problems += wp
 
+    # --- github: saatlik cfv-github-sync; akış başına son başarılı koşu + bekleyen ingest. İlk koşuya kadar denetlenmez.
+    gh_state = data / "raw" / "github" / "state.json"
+    if gh_state.exists():
+        s = _json(gh_state)
+        ok = {k: _t(v) for k, v in (s.get("last_ok") or {}).items()}
+        out["github"] = {"son_cekim": ok, "son_ingest": _t(s.get("last_ingest")), "db_son_olay": _t(last.get("github")),
+                         "bekleyen_ingest": bool(s.get("ingest_pending"))}
+        for k, t in ok.items():
+            if _age(now, t) is None or _age(now, t) > LIMITS["github"]:
+                problems.append((f"github-{k}", f"github ({k}): son başarılı çekim {_fmt_age(_age(now, t))} önce"))
+        si = _t(s.get("last_ingest"))
+        if s.get("ingest_pending") and (si is None or now - si > LIMITS["github"]):
+            problems.append(("github-db", "github: ham veri DB'ye işlenmeyi bekliyor (> 6 saat)"))
+
     # --- konum-ip: sshd/nginx logu → raw/konum-ip/<gün>/ (loglar ~2 haftada döner; kaçan gün geri gelmez)
     out["konum_ip"], kp = _konum_ip(data / "raw" / "konum-ip", now)
     problems += kp
@@ -362,6 +376,8 @@ def report(ev: dict) -> str:
         f"iphone   {k['iphone']['extract']} ({k['iphone']['durum']}, {a(k['iphone']['tarih'])} önce)",
         (f"worktrack ham en yeni {a(k['worktrack']['ham_en_yeni'])} önce · DB son {a(k['worktrack']['db_son_olay'])} önce"
          if "worktrack" in k else "worktrack henüz ham kopya yok"),
+        (f"github   çekim " + ", ".join(f"{h} {a(t)}" for h, t in k["github"]["son_cekim"].items())
+         + f" önce · DB son commit {a(k['github']['db_son_olay'])} önce" if "github" in k else "github henüz çekim yok"),
         (f"konum-ip son gün {k['konum_ip']['son_gun']} ({k['konum_ip']['gun']} gün)" if k.get("konum_ip")
          else "konum-ip henüz kopya yok"),
         f"yer      yedekler {k['yer']['yedek_bayt'] / 2**30:.2f} GB · depo1 boş {k['yer']['bos_bayt'] / 2**30:.0f} GB"

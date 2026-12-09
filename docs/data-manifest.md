@@ -59,6 +59,21 @@ Durum anahtarı: ⬜ bekleniyor · 🟨 kısmi/sürüyor · 🟩 ham veri hazır
 - Sınır: eski mesajlardaki etiket değişiklikleri (çöpe atma vb.) geri yansımaz.
 - Log: `data/logs/gmail-sync.log`.
 
+### GitHub + yerel git (`data/raw/github/`)
+
+- `cfv-github-sync.timer` saatlik (:12, nice 19 / ionice idle) → `cfv sync github` (`cfv.github_sync`). Ayar
+  `data/config/github.json` (git dışı): login, Tuna'nın e-postaları, agent kimlikleri, taranan kökler.
+- `api/commits.jsonl`: GitHub (`gh`, yalnız GET + GraphQL query). Repo kümesi `user/repos` (sahip/collaborator/org,
+  ETag'li sayfalar) ∪ commit aramasıyla bulunan dış public repolar. `pushed_at` değişmeyen repo sorgulanmaz;
+  ucu değişen dalda `history(author:)` sayfalanır, tamamı görülmüş sayfada durur. Kota < 300 → kalanı sonraki saat.
+- `local/commits.jsonl`: `scan_roots` altındaki git repoları (worktree tekil), ref'i değişmeyen atlanır;
+  yalnız Tuna'nın / agentların adresleriyle atılan commit'ler.
+- İkisi de **yalnız ekleme**, sha başına bir satır. `state.json` (ETag, dal uçları, son koşu) + `.lock`.
+- Agent: mesajda `Co-Authored-By: Claude|Codex|Copilot…`, agent kimliği ya da Tuna adresiyle insan dışı ad.
+- Import: `commit` event'leri (sha'ya göre birleşik; başlık `repo: mesaj başlığı`, payload dal/satır/agent),
+  etiket `kod` + `agent`/`insan`. Private repo adları yalnız data altında (DB, ham). 03:25–04:05 arası DB'ye yazmaz.
+- Log: `data/logs/github-sync.log`; tazelik: `cfv status` (`github` satırı, 6 saat sınırı).
+
 ## Kapsam dışı
 
 - Sesli notlar (Tuna, 2026-11-01: "kaldır") — ham veride durur, import edilmez.
