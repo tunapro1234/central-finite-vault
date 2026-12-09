@@ -386,6 +386,13 @@ def make_handler(app: App):
                 return self.json(s.photos(*self.range(q)))
             if path == "/api/search":
                 return self.json(s.search_people(q.get("q", "")[:80]))
+            if path == "/api/kuyruk":        # kişi eşleştirme kuyruğu: yüz / Instagram / takma ad, etkiye göre
+                from cfv_site import kuyruk
+                return self.json(kuyruk.kartlar(s, q.get("tur", "hepsi")))
+            if path.startswith("/api/kirpik/"):   # kırpık yüz: yalnız oturumla, önbelleğe alınmaz
+                from cfv_site import kuyruk
+                r = kuyruk.kirpik(s, path[len("/api/kirpik/"):])
+                return self.send(200, r[0], r[1], cache="private, no-store") if r else self.send(404, b"yok")
             if path == "/api/matches":
                 st = q.get("status", "pending")
                 if st not in ("pending", "auto", "same", "different", "blocked", "all"):
@@ -507,6 +514,11 @@ def make_handler(app: App):
                 b = (str(d["b"]["kind"]), str(d["b"]["alias"]))
                 if d["verdict"] not in ("same", "different"):
                     raise ValueError
+                from cfv_site import kuyruk
+                if a[0] in kuyruk.KUYRUK_KIND or b[0] in kuyruk.KUYRUK_KIND:
+                    if not kuyruk.gecerli(s, a, b):
+                        raise KeyError("aday yok")
+                    return self.json({"id": s.decisions.add(a, b, d["verdict"], (d.get("note") or None))})
                 return self.json({"id": s.decide(a, b, d["verdict"], (d.get("note") or None))})
             m = re.fullmatch(r"/api/decision/(\d+)/undo", path)
             if m:

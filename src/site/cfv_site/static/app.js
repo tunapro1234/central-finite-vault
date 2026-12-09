@@ -1134,16 +1134,21 @@ function openLightbox(mid) {
 $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };
 
 // ------------------------------------------------------------------ eşleşmeler sekmesi
-let mxStatus = 'pending';
-const MX_SEG = [['pending', 'Bekleyen'], ['auto', 'Otomatik'], ['same', 'Onaylanan'], ['different', 'Reddedilen'], ['all', 'Hepsi']];
+let mxStatus = 'kuyruk', kTur = 'hepsi';
+const MX_SEG = [['kuyruk', 'Kuyruk'], ['pending', 'Bekleyen'], ['auto', 'Otomatik'], ['same', 'Onaylanan'], ['different', 'Reddedilen'], ['all', 'Hepsi']];
 const ST_LABEL = { pending: 'bekliyor', auto: 'otomatik', same: 'aynı (Tuna)', different: 'farklı (Tuna)', blocked: 'engellendi' };
 
 async function loadMatches() {
-  const m = await api(`/api/matches?status=${mxStatus}`);
+  const kq = mxStatus === 'kuyruk';
+  const [m, K] = await Promise.all([api(`/api/matches?status=${kq ? 'pending' : mxStatus}`),
+    kq ? api(`/api/kuyruk?tur=${kTur}`) : null]);
+  const kn = K ? Object.values(K.sayilar).reduce((a, b) => a + b, 0) : null;
   $('#mx-seg').innerHTML = MX_SEG.map(([k, l]) => {
-    const n = k === 'all' ? Object.values(m.counts).reduce((a, b) => a + b, 0) : (m.counts[k] || 0);
+    const n = k === 'kuyruk' ? (kn ?? '') : k === 'all' ? Object.values(m.counts).reduce((a, b) => a + b, 0) : (m.counts[k] || 0);
     return `<button data-st="${k}" class="${k === mxStatus ? 'on' : ''}">${l} ${n}</button>`;
   }).join('');
+  $('#mx-hist').hidden = $('.mx-h3').hidden = kq;
+  if (kq) return kuyrukCiz(K);
   $('#mx-list').innerHTML = m.items.length ? m.items.map(matchCard).join('') : '<div class="empty">Burada bir şey yok.</div>';
   for (const el of document.querySelectorAll('#mx-list .conf i')) el.style.width = el.dataset.w + '%';
   $('#mx-hist').innerHTML = m.history.length ? m.history.map(h => `<div class="hist ${h.undone_at ? 'undone' : ''}">
@@ -1152,6 +1157,41 @@ async function loadMatches() {
     <span class="grow">${esc(h.a.name)} <small>${esc(SRC[h.a.kind] || h.a.kind)}</small> ↔ ${esc(h.b.name)} <small>${esc(SRC[h.b.kind] || h.b.kind)}</small></span>
     ${h.undone_at ? '<small>geri alındı</small>' : `<button data-undo="${h.id}">Geri al</button>`}</div>`).join('')
     : '<div class="empty">Henüz karar yok.</div>';
+}
+
+// ---- kuyruk: yüz kümesi / Instagram / takma ad, etkiye göre; tek tık aynı/farklı, geri al
+const K_TUR = [['hepsi', 'Hepsi'], ['yuz', 'Yüz'], ['instagram', 'Instagram'], ['alias', 'Ad']];
+const kSrc = s => SRC[s.kind] || s.kind;
+function kuyrukCiz(K) {
+  const top = Object.values(K.sayilar).reduce((a, b) => a + b, 0);
+  const sec = `<div class="seg kseg">${K_TUR.map(([k, l]) =>
+    `<button data-kt="${k}" class="${k === kTur ? 'on' : ''}">${l} ${k === 'hepsi' ? top : (K.sayilar[k] || 0)}</button>`).join('')}</div>`;
+  const son = K.son.length ? `<div class="kson">${K.son.map(x => `<div class="hist">
+    <span class="st st-${x.karar}">${x.karar === 'same' ? 'aynı' : 'farklı'}</span>
+    <span class="grow">${esc(kBaslik(x))} → ${esc(x.a.group || x.a.name)}</span>
+    <button data-undo="${x.karar_id}">Geri al</button></div>`).join('')}</div>` : '';
+  $('#mx-list').innerHTML = sec + son + (K.items.length ? K.items.map(kKart).join('') : '<div class="empty">Kuyruk boş.</div>');
+}
+function kBaslik(x) {
+  if (x.tur === 'yuz') return `Yüz kümesi · ${fmtN(x.ozet.yuz_sayisi || 0)} yüz`;
+  if (x.tur === 'instagram') return `@${x.ozet.kullanici || x.b.alias}`;
+  return `${kSrc(x.a)} ${x.a.name} ↔ ${kSrc(x.b)} ${x.b.name}`;
+}
+function kKart(x) {
+  const o = x.ozet || {};
+  let gor;
+  if (x.tur === 'yuz') gor = `<div class="kyuz">${(o.kirpik || []).slice(0, 6).map(k =>
+    `<img src="/api/kirpik/${esc(k)}" alt="" loading="lazy" width="48" height="48">`).join('')}</div>`;
+  else if (x.tur === 'instagram') gor = `<div class="kig" aria-hidden="true">@</div>`;
+  else gor = `<div class="kig" aria-hidden="true">↔</div>`;
+  const ay = o.ilk_ay ? ` · ${esc(o.ilk_ay)} → ${esc(o.son_ay || '')}` : '';
+  const alt = x.tur === 'alias' ? `${esc(x.yontem)} · %${Math.round(x.guven * 100)}`
+    : `aday <b>${esc(x.a.group || x.a.name)}</b>${x.tur === 'instagram' && o.gorunen_ad ? ` · ${esc(o.gorunen_ad)}` : ''}${x.tur === 'instagram' && o.dm ? ` · ${fmtN(o.dm)} DM` : ''}${ay}`;
+  const pair = esc(JSON.stringify({ a: { kind: x.a.kind, alias: x.a.alias }, b: { kind: x.b.kind, alias: x.b.alias } }));
+  return `<div class="kcard k-${x.tur}"><div class="ketki"><b>${fmtN(x.etki)}</b><small>olay</small></div>${gor}
+    <div class="kbil"><div class="nm">${esc(kBaslik(x))}</div><div class="meta">${alt}</div></div>
+    <div class="acts"><button class="ok" data-decide="same" data-pair='${pair}'>Aynı</button>
+    <button class="bad" data-decide="different" data-pair='${pair}'>Farklı</button></div></div>`;
 }
 
 function matchCard(c) {
@@ -1176,6 +1216,7 @@ $('#mx').addEventListener('click', async e => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.st) { mxStatus = t.dataset.st; return loadMatches(); }
+  if (t.dataset.kt) { kTur = t.dataset.kt; return loadMatches(); }
   if (t.dataset.person) { return openPerson(+t.dataset.person); }
   if (t.dataset.undo) { await post(`/api/decision/${t.dataset.undo}/undo`, {}); return afterDecision(null); }
   if (t.dataset.decide) {

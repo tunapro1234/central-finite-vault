@@ -207,7 +207,7 @@ PROTECTED = ["/", "/index.html", "/static/app.js", "/static/style.css", "/static
              "/api/lanes?from=2024-01-01&to=2024-02-01&step=week", "/api/saat?from=2024-01-01&to=2024-01-02",
              "/api/iz?tur=kisi&id=1&from=2024-01-01&to=2024-02-01", "/api/donemler",
              "/api/person/1", "/api/thumb/1", "/api/photos?from=2024-01-01&to=2024-02-01",
-             "/api/matches", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
+             "/api/matches", "/api/kuyruk", "/api/kuyruk?tur=yuz", "/api/kirpik/S001/1.jpg", "/api/search?q=a", "/api/event/1", "/saglik", "/saglik?gun=30", "/static/saglik.css",
              "/zaman", "/static/ozet.css", "/static/ozet.js", "/api/ozet/bugun", "/api/ozet/gun?g=2024-01-02", "/ayrinti/bugun-model-vs-ben.html", "/ayrinti/boyle-devam-edersen.html",
              "/veri", "/?eski=1", "/hafta", "/kesif", "/gun/2024-01-02", "/api/kokpit", "/api/simdi",
              "/static/kokpit.js", "/static/kokpit.css", "/static/bicim.js", "/static/vendor/number-flow-0.6.2.min.js",
@@ -549,3 +549,77 @@ def test_veri_haritasi_gercek_mod(dbfile, tmp_path, monkeypatch):
         assert b"sentetik" not in body
     finally:
         httpd.shutdown()
+
+
+# ------------------------------------------------------------------ kişi eşleştirme kuyruğu
+def test_kuyruk_etkiye_gore_ve_karar_geri_al(store, monkeypatch):
+    from cfv_site import kuyruk
+    monkeypatch.delenv("CFV_KIMLIK", raising=False)
+    K = kuyruk.kartlar(store)
+    turler = {x["tur"] for x in K["items"]}
+    assert {"yuz", "instagram", "alias"} <= turler
+    etki = [x["etki"] for x in K["items"]]
+    assert etki == sorted(etki, reverse=True)
+    assert K["sayilar"]["yuz"] == len(kuyruk.kartlar(store, "yuz")["items"])
+    y = next(x for x in K["items"] if x["tur"] == "yuz")
+    assert y["b"]["kind"] == "yuz" and y["ozet"]["kirpik"] and y["a"]["person"] is not None
+    a, b = (y["a"]["kind"], y["a"]["alias"]), (y["b"]["kind"], y["b"]["alias"])
+    assert kuyruk.gecerli(store, a, b) and not kuyruk.gecerli(store, a, ("yuz", "YOK1"))
+    i = store.decisions.add(a, b, "different")
+    K2 = kuyruk.kartlar(store)
+    assert y["id"] not in {x["id"] for x in K2["items"]}
+    assert K2["son"][0]["karar_id"] == i and K2["son"][0]["karar"] == "different"
+    assert store.decisions.undo(i)
+    assert y["id"] in {x["id"] for x in kuyruk.kartlar(store)["items"]}
+    with pytest.raises(ValueError):
+        kuyruk.kartlar(store, "rehber")
+
+
+def test_kuyruk_kimlik_sqlite_okur(store, tmp_path, monkeypatch):
+    """cfv-kimlik'in aday tablosu varsa sentetik üretici değil o okunur (salt okunur)."""
+    import sqlite3 as _sq
+    from cfv_site import kuyruk
+    m = store.model()
+    a = m.members[next(iter(m.members))][0]
+    p = tmp_path / "kimlik.sqlite"
+    with _sq.connect(p) as c:
+        c.execute("CREATE TABLE aday (id INTEGER PRIMARY KEY, tur, a_kind, a_alias, b_kind, b_alias, etki, guven, yontem, ozet)")
+        c.execute("INSERT INTO aday VALUES (1,'yuz',?,?,'yuz','Z009',77,0.7,'test',?)",
+                  (a[0], a[1], json.dumps({"kume": "Z009", "yuz_sayisi": 5, "kirpik": ["Z009/1.jpg"]})))
+        c.execute("INSERT INTO aday VALUES (2,'yuz','whatsapp','yok@s','yuz','Z010',99,0.7,'test','{}')")  # kişi yok → atla
+    monkeypatch.setenv("CFV_KIMLIK", str(p))
+    ys = kuyruk.kartlar(store, "yuz")["items"]
+    assert [x["b"]["alias"] for x in ys] == ["Z009"] and ys[0]["etki"] == 77
+    assert kuyruk.gecerli(store, a, ("yuz", "Z009")) and not kuyruk.gecerli(store, a, ("yuz", "S001"))
+
+
+def test_kirpik_yol_kacisi_ve_izin(store, tmp_path, monkeypatch):
+    from cfv_site import kuyruk
+    assert kuyruk.kirpik(store, "../x/1.jpg") is None and kuyruk.kirpik(store, "S001/1.png") is None
+    b, ct = kuyruk.kirpik(store, "S001/1.jpg")
+    assert ct == "image/svg+xml" and b.startswith(b"<svg")
+    # gerçek modda yalnız aday listesindeki kırpık sunulur
+    kok = tmp_path / "kirpik"
+    (kok / "Z009").mkdir(parents=True)
+    (kok / "Z009" / "1.jpg").write_bytes(b"\xff\xd8jpg")
+    (kok / "Z009" / "2.jpg").write_bytes(b"\xff\xd8jpg")
+    monkeypatch.setenv("CFV_KIRPIK", str(kok))
+    monkeypatch.setattr(store, "require_synthetic", False)
+    monkeypatch.setattr(kuyruk, "adaylar", lambda s: [{"ozet": {"kirpik": ["Z009/1.jpg"]}}])
+    assert kuyruk.kirpik(store, "Z009/1.jpg") == (b"\xff\xd8jpg", "image/jpeg")
+    assert kuyruk.kirpik(store, "Z009/2.jpg") is None
+
+
+def test_kuyruk_karar_http(server, store, monkeypatch):
+    monkeypatch.delenv("CFV_KIMLIK", raising=False)
+    cookie = login(server)[0].getheader("Set-Cookie").split(";")[0]
+    H = {"Cookie": cookie, "Content-Type": "application/json", "Origin": f"http://127.0.0.1:{server}"}
+    K = json.loads(req(server, "GET", "/api/kuyruk?tur=instagram", headers={"Cookie": cookie})[1])
+    x = K["items"][0]
+    r, d = req(server, "POST", "/api/decision", json.dumps({"a": x["a"], "b": x["b"], "verdict": "same"}), H)
+    assert r.status == 200 and json.loads(d)["id"]
+    r, _ = req(server, "POST", "/api/decision", json.dumps({"a": x["a"], "b": {"kind": "instagram", "alias": "uydurma"},
+                                                            "verdict": "same"}), H)
+    assert r.status == 400
+    r, _ = req(server, "GET", "/api/kirpik/S001/1.jpg", headers={"Cookie": cookie})
+    assert r.status == 200 and "no-store" in r.getheader("Cache-Control")
