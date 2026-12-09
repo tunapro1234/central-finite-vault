@@ -894,17 +894,95 @@ def assign_uids(k: sqlite3.Connection, aliases: dict[Key, Alias], r: dict, is_me
     return {"uid_of": uid_of, "karar_of": karar_of, "stats": dict(st)}
 
 
+# ---------------------------------------------------------------- yüz kümeleri (cfv-photos)
+
+YUZ_KIND = "yuz"
+YUZ_AUTO_YONTEM = {"apple-ad"}   # Apple'ın kendi kişi etiketi: kümeyi otomatik bağlayabilir (≤0.95)
+YUZ_CAP = 0.85                   # diğer yöntemler (takvim/whatsapp/rehber) Tuna onayı bekler
+YUZ_RANK = ("iphone-photos", "contacts", "whatsapp", "instagram", "email", "phone")
+
+
+def yuz_dir() -> Path:
+    return Path(os.environ["CFV_YUZ"]) if os.environ.get("CFV_YUZ") else db.data_dir() / "processed" / "yuz"
+
+
+def _live_uid(u: str, merged: dict[str, str]) -> str:
+    seen = set()
+    while u in merged and merged[u] and u not in seen:
+        seen.add(u)
+        u = merged[u]
+    return u
+
+
+def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None = None
+             ) -> tuple[dict[Key, Alias], list[Candidate], dict[str, dict]]:
+    """cfv-photos kumeler.jsonl → (('yuz', küme) sözde takma adları, aday önerileri, küme → kart özeti).
+    Aday: uid (kimlik.sqlite) ya da apple_person_uuid ('iphone-photos' takma adı) üzerinden bir takma ada bağlanır."""
+    f = (path or yuz_dir()) / "kumeler.jsonl"
+    if not f.exists():
+        return {}, [], {}
+    merged = dict(k.execute("SELECT uid, merged_into FROM persons WHERE merged_into IS NOT NULL").fetchall())
+    members: dict[str, list[Key]] = defaultdict(list)
+    for u, sk, ext in k.execute("SELECT uid, source_kind, external_id FROM links"):
+        if (sk, ext) in aliases:
+            members[u].append((sk, ext))
+    rank = {kd: i for i, kd in enumerate(YUZ_RANK)}
+    yal: dict[Key, Alias] = {}
+    cands: list[Candidate] = []
+    meta: dict[str, dict] = {}
+    for i, line in enumerate(f.read_text(encoding="utf-8").splitlines()):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        kume = rec.get("kume")
+        if not isinstance(kume, str) or not kume:
+            continue
+        key = (YUZ_KIND, kume)
+        adaylar = [a for a in rec.get("adaylar") or [] if isinstance(a, dict)]
+        ad = next((a.get("ad") for a in adaylar if a.get("ad")), None)
+        yal[key] = Alias(key, -(i + 1), ad or kume, norm_name(ad) if ad else "")
+        meta[kume] = {"kume": kume, "yuz_sayisi": int(rec.get("yuz_sayisi") or 0),
+                      "ilk_ay": (rec.get("ilk") or "")[:7] or None, "son_ay": (rec.get("son") or "")[:7] or None,
+                      "aday_ad": ad, "kirpik": [x for x in (rec.get("kirpik") or []) if isinstance(x, str)][:6]}
+        for a in adaylar:
+            tgt = None
+            if a.get("uid"):
+                ms = members.get(_live_uid(a["uid"], merged), [])
+                tgt = min(ms, key=lambda m: (rank.get(m[0], 9), m)) if ms else None
+            if tgt is None and a.get("apple_person_uuid"):
+                t = ("iphone-photos", a["apple_person_uuid"])
+                tgt = t if t in aliases else None
+            if tgt is None:
+                continue
+            yon = re.sub(r"[^a-z0-9]+", "_", str(a.get("yontem") or "").lower()).strip("_") or "bilinmiyor"
+            try:
+                g = max(0.0, min(1.0, float(a.get("guven") or 0)))
+            except (TypeError, ValueError):
+                g = 0.0
+            g = min(g, 0.95) if yon.replace("_", "-") in YUZ_AUTO_YONTEM else min(g, YUZ_CAP)
+            ev = {"kanit": str(a["kanit"])[:200]} if a.get("kanit") else {}
+            a_, b_ = _pair(tgt, key)
+            cands.append(Candidate(a_, b_, f"yuz_{yon}", round(g, 3), ev))
+    return yal, cands, meta
+
+
 # ---------------------------------------------------------------- sağlık
 
 def health(aliases: dict[Key, Alias], r: dict, conn) -> dict:
     """Veri haritası sayaçları: çift kayıt, çözülmemiş LID, bekleyen öneri."""
-    groups = r["groups"]
+    groups = {root: [x for x in g if x[0] != YUZ_KIND] for root, g in r["groups"].items()}
+    groups = {root: g for root, g in groups.items() if g}
+    aliases = {x: a for x, a in aliases.items() if x[0] != YUZ_KIND}
     multi_pid = [g for g in groups.values() if len({aliases[x].person_id for x in g}) > 1]
     lid_keys = [x for x in aliases if x[0] == "whatsapp" and x[1].endswith("@lid")]
     lid_phone = {a for (a,) in conn.execute(
         "SELECT alias FROM person_attr WHERE source_kind='whatsapp' AND attr='phone' AND alias LIKE '%@lid'")} \
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name='person_attr'").fetchone() else set()
     unresolved = [x for x in lid_keys if x[1] not in lid_phone and len(groups[r["group_of"][x]]) == 1]
+    yuz = [x for x in r["group_of"] if x[0] == YUZ_KIND]
     st = Counter(r["status"].values())
     return {
         "at": _now(),
@@ -922,30 +1000,39 @@ def health(aliases: dict[Key, Alias], r: dict, conn) -> dict:
         "oneri_engellenen": st.get("blocked", 0),
         "karar_ayni": st.get("same", 0),
         "karar_farkli": st.get("different", 0),
+        "yuz_kume": len(yuz),
+        "yuz_bagli": sum(1 for x in yuz if len(r["groups"][r["group_of"][x]]) > 1),
     }
 
 
 # ---------------------------------------------------------------- tek koşu
 
 def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root_of: dict[Key, Key],
-               ev: Evidence) -> int:
-    """Bekleyen ad/kimlik önerileri → kimlik.sqlite aday (tur='alias'); id'ler korunur, artık beklemeyenler silinir
-    (aday türetilmiş bir liste; kararlar decision'da kalır)."""
+               ev: Evidence, yuz_meta: dict[str, dict] | None = None) -> int:
+    """Bekleyen öneriler → kimlik.sqlite aday (tur='alias' | 'yuz', b = ('yuz', küme)); id'ler korunur, artık
+    beklemeyenler silinir (aday türetilmiş bir liste; kararlar decision'da kalır)."""
     now = _now()
+    yuz_meta = yuz_meta or {}
     rows = []
     for c in cands:
         if status.get((c.a, c.b)) != "pending":
             continue
         ra, rb = root_of.get(c.a, c.a), root_of.get(c.b, c.b)
+        if c.b[0] == YUZ_KIND:
+            m = yuz_meta.get(c.b[1], {})
+            oz = {x: v for x, v in m.items() if v not in (None, [], "")}
+            rows.append(("yuz", c.a[0], c.a[1], c.b[0], c.b[1], m.get("yuz_sayisi", 0) + ev.events.get(ra, 0),
+                         c.confidence, c.method, json.dumps(oz, ensure_ascii=False), now))
+            continue
         oz = ev.ozet(ra, rb)
         rows.append(("alias", c.a[0], c.a[1], c.b[0], c.b[1], ev.events.get(ra, 0) + ev.events.get(rb, 0),
                      c.confidence, c.method, json.dumps(oz) if oz else None, now))
     with k:
-        k.execute("CREATE TEMP TABLE IF NOT EXISTS _yeni (a_kind, a_alias, b_kind, b_alias)")
+        k.execute("CREATE TEMP TABLE IF NOT EXISTS _yeni (tur, a_kind, a_alias, b_kind, b_alias)")
         k.execute("DELETE FROM _yeni")
-        k.executemany("INSERT INTO _yeni VALUES (?,?,?,?)", [r[1:5] for r in rows])
-        k.execute("DELETE FROM aday WHERE tur='alias' AND (a_kind, a_alias, b_kind, b_alias) NOT IN "
-                  "(SELECT a_kind, a_alias, b_kind, b_alias FROM _yeni)")
+        k.executemany("INSERT INTO _yeni VALUES (?,?,?,?,?)", [r[0:5] for r in rows])
+        k.execute("DELETE FROM aday WHERE tur IN ('alias', 'yuz') AND (tur, a_kind, a_alias, b_kind, b_alias) NOT IN "
+                  "(SELECT tur, a_kind, a_alias, b_kind, b_alias FROM _yeni)")
         k.executemany(
             "INSERT INTO aday (tur, a_kind, a_alias, b_kind, b_alias, etki, guven, yontem, ozet, at) "
             "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (tur, a_kind, a_alias, b_kind, b_alias) DO UPDATE SET "
@@ -974,23 +1061,29 @@ def run(conn: sqlite3.Connection, kimlik: Path | None = None, *, write_health: b
         migrated = sync_decisions(k, site_decisions_path())
         effective = effective_decisions(k)
         cands, root_of, ev = compute_all(aliases, conn, kendi, stats, effective)
+        yal, ycands, ymeta = load_yuz(k, aliases)
+        cands = list(cands) + ycands
         with conn:
             conn.execute("DELETE FROM person_match")
             conn.executemany(
                 "INSERT INTO person_match VALUES (?,?,?,?,?,?,?)",
                 [(c.a[0], c.a[1], c.b[0], c.b[1], c.method, c.confidence,
                   json.dumps(c.evidence, ensure_ascii=False) if c.evidence else None) for c in cands])
-        r = build(aliases, cands, effective)
+        allal = {**aliases, **yal}
+        r = build(allal, cands, effective)
         is_me = {x for x, al in aliases.items() if al.norm in kendi}
-        res = assign_uids(k, aliases, r, is_me)
-        n_aday = write_aday(k, cands, r["status"], root_of, ev)
+        # bağlanmamış yüz kümesi kişi değildir: uid almaz (yalnız bir insana bağlanınca links'e girer)
+        ru = dict(r, groups={root: g for root, g in r["groups"].items() if any(x[0] != YUZ_KIND for x in g)})
+        ru["group_of"] = {x: root for x, root in r["group_of"].items() if root in ru["groups"]}
+        res = assign_uids(k, allal, ru, is_me)
+        n_aday = write_aday(k, cands, r["status"], root_of, ev, ymeta)
     finally:
         k.close()
     with conn:
         conn.execute("DELETE FROM person_uid")
         conn.executemany("INSERT INTO person_uid VALUES (?,?,?,?)", [
             (x[0], x[1], u, res["karar_of"][x]) for x, u in res["uid_of"].items()])
-    h = health(aliases, r, conn)
+    h = health(allal, r, conn)
     h["aday"] = n_aday
     h["kalibrasyon"] = calibration(cands, effective)
     if write_health:

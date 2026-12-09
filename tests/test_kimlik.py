@@ -278,3 +278,39 @@ def test_name_candidates_evidence_and_aday(conn):
     assert k.execute("SELECT count(*) FROM aday WHERE a_alias='G1'").fetchone()[0] == 1
     assert k.execute("SELECT count(*) FROM decision").fetchone()[0] == 1   # satır silinmez
     assert first_id
+
+
+# ------------------------------------------------------------------ yüz kümeleri (cfv-photos)
+
+def test_yuz_kumeleri(conn, tmp_path, monkeypatch):
+    yd = tmp_path / "yuz"
+    yd.mkdir()
+    monkeypatch.setenv("CFV_YUZ", str(yd))
+    person(conn, "Aslı Kaya", ("iphone-photos", "U1"))
+    person(conn, "Bora Tan", ("contacts", "G2"))
+    kimlik.run(conn)
+    u_bora = uid(conn, "contacts", "G2")
+    rows = [
+        {"kume": "k0001", "yuz_sayisi": 40, "ilk": "2024-03-02", "son": "2026-11-20", "kirpik": ["k0001/1.jpg"],
+         "adaylar": [{"apple_person_uuid": "U1", "ad": "Aslı Kaya", "yontem": "apple-ad", "guven": 0.99}]},
+        {"kume": "k0002", "yuz_sayisi": 7, "ilk": "2025-01-01", "son": "2025-02-01",
+         "adaylar": [{"uid": u_bora, "ad": None, "yontem": "takvim", "guven": 0.97, "kanit": "aynı etkinlik 5 kez"}]},
+        {"kume": "k0003", "yuz_sayisi": 3, "adaylar": []},
+        "bozuk",
+    ]
+    (yd / "kumeler.jsonl").write_text("\n".join(json.dumps(x) for x in rows) + "\n")
+    res = kimlik.run(conn)
+    # Apple etiketi otomatik bağlar; takvim adayı onay bekler (≤0.85); adsız küme uid almaz
+    assert uid(conn, "yuz", "k0001") == uid(conn, "iphone-photos", "U1")
+    assert uid(conn, "yuz", "k0002") is None and uid(conn, "yuz", "k0003") is None
+    assert res["yuz_kume"] == 3 and res["yuz_bagli"] == 1 and res["kisi_uid"] == 2
+    k = sqlite3.connect(kimlik.kimlik_path())
+    tur, a, b, etki, guven, yontem, oz = k.execute(
+        "SELECT tur, a_alias, b_alias, etki, guven, yontem, ozet FROM aday WHERE tur='yuz'").fetchone()
+    assert (tur, a, b, etki, guven, yontem) == ("yuz", "G2", "k0002", 7, 0.85, "yuz_takvim")
+    assert json.loads(oz) == {"kume": "k0002", "yuz_sayisi": 7, "ilk_ay": "2025-01", "son_ay": "2025-02"}
+    # Tuna: aynı → küme o uid'e bağlanır, aday listeden düşer
+    kimlik.karar_yaz(("contacts", "G2"), ("yuz", "k0002"), "same")
+    kimlik.run(conn)
+    assert uid(conn, "yuz", "k0002") == u_bora
+    assert k.execute("SELECT count(*) FROM aday WHERE tur='yuz'").fetchone()[0] == 0
