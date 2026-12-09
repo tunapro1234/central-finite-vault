@@ -44,8 +44,8 @@ const LANES = [
 ];
 const YER = { okul: '--kat-ders', ev: '--line-2', disari: '--kat-ogrenme' };
 const YER_AD = { okul: 'okul', ev: 'ev', disari: 'dışarı' };
-const SRC = { contacts: 'Rehber', whatsapp: 'WhatsApp', 'iphone-photos': 'Fotoğraflar', email: 'E-posta' };
-const KIND_TOT = { whatsapp: 'mesaj', photo: 'foto', video: 'video', calendar: 'etkinlik', note: 'not', email: 'e-posta' };
+const SRC = { contacts: 'Rehber', whatsapp: 'WhatsApp', instagram: 'Instagram', 'iphone-photos': 'Fotoğraflar', email: 'E-posta' };
+const KIND_TOT = { whatsapp: 'mesaj', instagram: 'IG mesaj', photo: 'foto', video: 'video', calendar: 'etkinlik', note: 'not', email: 'e-posta' };
 const totalsText = t => Object.entries(t || {}).filter(([, n]) => n).sort((a, b) => b[1] - a[1])
   .map(([k, n]) => `${fmtN(n)} ${KIND_TOT[k] || k}`).join(' · ');
 

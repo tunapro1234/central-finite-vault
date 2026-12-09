@@ -23,10 +23,15 @@ from cfv_site import match
 from cfv_site.decisions import Decisions, ordered
 
 PHOTO_KINDS = ("photo", "video")
-DENSITY_KINDS = {"photo": "photo", "video": "photo", "whatsapp": "whatsapp", "calendar": "calendar",
+DENSITY_KINDS = {"photo": "photo", "video": "photo", "whatsapp": "whatsapp", "instagram": "whatsapp", "calendar": "calendar",
                  "note": "note", "email": "email"}
 # kişinin o dönemdeki ağırlığı: bir ortak etkinlik ≈ 15 mesaj
-WEIGHT = {"whatsapp": 1, "email": 2, "photo": 4, "video": 4, "note": 3, "calendar": 15}
+WEIGHT = {"whatsapp": 1, "instagram": 1, "email": 2, "photo": 4, "video": 4, "note": 3, "calendar": 15}
+# Mesaj = WhatsApp + Instagram DM (cfv-insta, 9 Ara; payload aynı biçim, sohbet kimliği chat_jid yerine chat_id).
+# Sohbet anahtarı: WA jid olduğu gibi, Instagram "ig:<thread id>" (çakışmaz). Yalnız sabit SQL; dışarıdan metin girmez.
+MESAJ_KINDS = "('whatsapp', 'instagram')"
+SOHBET = ("CASE e.kind WHEN 'instagram' THEN 'ig:' || json_extract(e.payload, '$.chat_id') "
+          "ELSE json_extract(e.payload, '$.chat_jid') END")
 MAX = {"person": 45, "calendar": 45, "photos": 45, "note": 20, "chat": 12}
 
 
@@ -91,12 +96,12 @@ def gizli_idler(conn: sqlite3.Connection) -> frozenset[int]:
     ids = {i for i, k, t, b in conn.execute("SELECT id, kind, title, body FROM event WHERE kind IN ('calendar','note')")
            if saglik_basligi(t) or saglik_basligi(b) or (k == "calendar" and kopya_basligi(t))}
     jids = {j for j, t in conn.execute(
-        "SELECT json_extract(payload, '$.chat_jid'), title FROM event WHERE kind = 'whatsapp' "
-        "AND json_extract(payload, '$.chat_type') = 'group' GROUP BY 1, 2") if saglik_basligi(t)}
+        f"SELECT {SOHBET}, e.title FROM event e WHERE e.kind IN {MESAJ_KINDS} "
+        "AND json_extract(e.payload, '$.chat_type') = 'group' GROUP BY 1, 2") if saglik_basligi(t)}
     if jids:
         q = ",".join("?" * len(jids))
         ids |= {i for i, in conn.execute(
-            f"SELECT id FROM event WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_jid') IN ({q})", list(jids))}
+            f"SELECT e.id FROM event e WHERE e.kind IN {MESAJ_KINDS} AND {SOHBET} IN ({q})", list(jids))}
     return frozenset(ids)
 
 
@@ -205,17 +210,17 @@ class Model:
         # grup sohbetleri: sohbet × gün mesaj sayısı + üyeler
         self.chat_day: dict[str, list[tuple[str, int]]] = defaultdict(list)
         for chat, day, n in conn.execute(
-                "SELECT json_extract(payload, '$.chat_jid'), local_date, count(*) FROM event e "
-                f"WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_type') = 'group' AND {GIZLI} "
+                f"SELECT {SOHBET}, local_date, count(*) FROM event e "
+                f"WHERE e.kind IN {MESAJ_KINDS} AND json_extract(e.payload, '$.chat_type') = 'group' AND {GIZLI} "
                 "GROUP BY 1, 2 ORDER BY 2"):
             self.chat_day[chat].append((day, n))
         self.chat_name = {jid: name for jid, name in conn.execute(
-            "SELECT json_extract(payload, '$.chat_jid'), max(title) FROM event e "
-            f"WHERE kind = 'whatsapp' AND json_extract(payload, '$.chat_type') = 'group' AND {GIZLI} GROUP BY 1")}
+            f"SELECT {SOHBET}, max(e.title) FROM event e "
+            f"WHERE e.kind IN {MESAJ_KINDS} AND json_extract(e.payload, '$.chat_type') = 'group' AND {GIZLI} GROUP BY 1")}
         self.chat_members: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
         for chat, pid, n in conn.execute(
-                "SELECT json_extract(e.payload, '$.chat_jid'), ep.person_id, count(*) FROM event e "
-                "JOIN event_person ep ON ep.event_id = e.id WHERE e.kind = 'whatsapp' "
+                f"SELECT {SOHBET}, ep.person_id, count(*) FROM event e "
+                f"JOIN event_person ep ON ep.event_id = e.id WHERE e.kind IN {MESAJ_KINDS} "
                 f"AND ep.role = 'sender' AND {GIZLI} GROUP BY 1, 2"):
             cid = self.canon_of_person.get(pid)
             if cid is not None:

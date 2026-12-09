@@ -96,3 +96,39 @@ def test_zaman_uclarinda_saglik_yok(db):
 def test_gizli_kosul_yalniz_tamsayi():
     assert data.gizli_kosul(frozenset()) == "1"
     assert data.gizli_kosul(frozenset({3, 1})) == "e.id NOT IN (1,3)"
+
+
+def test_instagram_mesaj_sayilir_saglik_grubu_gizli(tmp_path):
+    """Instagram DM (cfv-insta) Mesaj şeridine girer; sağlık adlı Instagram grubu WA grubu gibi hiç görünmez."""
+    p = tmp_path / "cfv.sqlite"
+    synth.generate(p, scale=0.2, seed=3)
+    c = sqlite3.connect(p)
+    sid = c.execute("SELECT id FROM source LIMIT 1").fetchone()[0]
+    pid = c.execute("SELECT person_id FROM event_person ep JOIN event e ON e.id = ep.event_id "
+                    "WHERE e.kind = 'whatsapp' LIMIT 1").fetchone()[0]
+    g = "2025-03-12"
+    once = dict(c.execute("SELECT kind, count(*) FROM event WHERE local_date = ? GROUP BY 1", (g,)).fetchall())
+    n = 0
+    for baslik, tip, chat, adet in (("Kalori kulübü", "group", "t-saglik", 4), ("Kitap kulübü", "group", "t-kitap", 2),
+                                    ("Deniz", "dm", "t-dm", 3)):
+        for _ in range(adet):
+            n += 1
+            cur = c.execute("INSERT INTO event (source_id, external_id, kind, start_utc, local_date, title, payload) "
+                            "VALUES (?, ?, 'instagram', ?, ?, ?, ?)",
+                            (sid, f"ig-{n}", f"{g}T10:{n:02d}:00Z", g, baslik,
+                             json.dumps({"chat": baslik, "chat_type": tip, "chat_id": chat, "from_me": False})))
+            c.execute("INSERT INTO event_person (event_id, person_id, role) VALUES (?, ?, 'sender')", (cur.lastrowid, pid))
+    c.commit()
+    c.close()
+    s = Store(p, Decisions(tmp_path / "dec.sqlite"), require_synthetic=True)
+    m = s.model()
+    D = s.density(g, g)["buckets"][0]
+    assert D.get("whatsapp", 0) == once.get("whatsapp", 0) + 2 + 3                 # kitap grubu + DM; sağlık grubu yok
+    assert m.chat_name.get("ig:t-kitap") == "Kitap kulübü"
+    assert "ig:t-saglik" not in m.chat_name and "ig:t-saglik" not in m.chat_day
+    cid = m.canon_of_person[pid]
+    assert sum(k for d, kind, k in m.pday[cid] if d == g and kind == "instagram") == 5
+    from cfv_site import seritler
+    z = seritler.iz(s, "kisi", str(cid), g, g, "day")
+    assert z and z["buckets"][0]["mesaj"] >= 5
+    assert not any(data.saglik_basligi(x["name"]) for x in s.person(cid)["groups"])

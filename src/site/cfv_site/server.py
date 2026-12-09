@@ -515,7 +515,8 @@ def make_handler(app: App):
                 if d["verdict"] not in ("same", "different"):
                     raise ValueError
                 from cfv_site import kuyruk
-                if a[0] in kuyruk.KUYRUK_KIND or b[0] in kuyruk.KUYRUK_KIND:
+                al = s.model().aliases
+                if (a not in al or b not in al) and (a[0] in kuyruk.KUYRUK_KIND or b[0] in kuyruk.KUYRUK_KIND):
                     if not kuyruk.gecerli(s, a, b):
                         raise KeyError("aday yok")
                     return self.json({"id": s.decisions.add(a, b, d["verdict"], (d.get("note") or None))})

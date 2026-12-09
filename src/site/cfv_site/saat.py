@@ -24,6 +24,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from cfv.timeutil import DEFAULT_TZ
+from cfv_site.data import MESAJ_KINDS, SOHBET
 
 EN_UZUN_GUN = 4
 MESAJ_ARA, FOTO_ARA, VIDEO_ARA = 15 * 60, 20 * 60, 3 * 60
@@ -79,9 +80,10 @@ def _db_olaylari(store, d0: str, d1: str, ts0: float, ts1: float) -> list[dict]:
         sohbet: dict[str, list[float]] = defaultdict(list)
         ad: dict[str, str | None] = {}
         for eid, s, jid, tip, kar in c.execute(
-                "SELECT e.id, e.start_utc, json_extract(e.payload, '$.chat_jid'), json_extract(e.payload, '$.chat_type'), "
+                f"SELECT e.id, e.start_utc, {SOHBET}, json_extract(e.payload, '$.chat_type'), "
                 "(SELECT ep.person_id FROM event_person ep WHERE ep.event_id = e.id AND ep.role = 'counterpart' LIMIT 1) "
-                f"FROM event e WHERE e.kind = 'whatsapp' AND e.start_utc >= ? AND e.start_utc < ? AND {m.gizli}", (g0, g1)):
+                f"FROM event e WHERE e.kind IN {MESAJ_KINDS} AND e.start_utc >= ? AND e.start_utc < ? AND {m.gizli}",
+                (g0, g1)):
             if not s or tip not in ("dm", "group"):
                 continue
             t = _utc_ts(s)

@@ -20,7 +20,7 @@ from pathlib import Path
 from cfv_site.decisions import ordered
 
 TURLER = ("yuz", "instagram", "alias")
-KUYRUK_KIND = ("yuz", "instagram")
+KUYRUK_KIND = ("yuz", "instagram")   # kuyruk kartı anahtarları; ('instagram', x) aynı zamanda gerçek takma ad olabilir
 KIRPIK_YOL = re.compile(r"[A-Za-z0-9_-]{1,40}/\d{1,3}\.jpg")
 SON_KARAR = 8
 KANIT = ("ortak_grup", "ayni_gun", "ortak_kisi")   # ad kartı kanıtı (cfv-kimlik): ortak N grup · aynı gün N kez · N ortak kişi
@@ -139,7 +139,7 @@ def kartlar(store, tur: str = "hepsi") -> dict:
         if len(son) >= SON_KARAR * 3:
             break
         a, b = (d["a_kind"], d["a_alias"]), (d["b_kind"], d["b_alias"])
-        if d["undone_at"] or a[0] in KUYRUK_KIND or b[0] in KUYRUK_KIND or a not in m.aliases or b not in m.aliases:
+        if d["undone_at"] or a not in m.aliases or b not in m.aliases or d["id"] in {x["karar_id"] for x in son}:
             continue
         if eff.get(ordered(a, b), {}).get("id") != d["id"]:
             continue

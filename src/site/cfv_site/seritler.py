@@ -147,7 +147,7 @@ def kaynaklar(store, gun: dict) -> dict[str, str | None]:
 
 
 # ------------------------------------------------------------------ iz şeridi (iğnelenen kişi / grup)
-IZ_TUR = {"whatsapp": "mesaj", "photo": "foto", "video": "foto"}      # gerisi "diger" (takvim, e-posta, not…)
+IZ_TUR = {"whatsapp": "mesaj", "instagram": "mesaj", "photo": "foto", "video": "foto"}      # gerisi "diger" (takvim, e-posta, not…)
 
 
 def grup_kimligi(jid: str) -> str:
