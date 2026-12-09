@@ -1,0 +1,18 @@
+[Unit]
+Description=CFV: uyanış saati (günün 04:00 sonrası ilk kendi WhatsApp mesajı) → Google Takvim 'Uyandı'
+Documentation=file:///srv/cfv/prod/src/cfv/uyanis.py
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=HOME=/root
+Environment=CFV_GOG_UYANIS=/srv/cfv/prod/src/gsync/gog-uyanis
+# o gün yazıldıysa takvime sormadan çıkar (data/logs/uyanis.json); log data/logs/uyanis.log
+# gog anahtarlık şifresi kabukta yüklenir (bkz. cfv-gcal-sync.service), içerik hiçbir yere yazılmaz.
+ExecStart=/bin/sh -c '. /root/.config/gogcli/keyring-pass.env && exec /root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.uyanis'
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

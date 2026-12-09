@@ -1,0 +1,10 @@
+[Unit]
+Description=CFV: uyanış → takvim, 04:00–14:00 arası 10 dakikada bir
+
+[Timer]
+OnCalendar=*-*-* 04..13:00/10:00
+OnCalendar=*-*-* 14:00:00
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
