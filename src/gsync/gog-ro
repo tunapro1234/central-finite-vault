@@ -4,6 +4,7 @@
 Geçen komutlar (ilk konumsal sözcüklere göre):
   calendar calendars | calendar events
   gmail labels list  | gmail messages search | gmail get
+  contacts list | contacts get | contacts search   (Google Kişiler, yalnız okuma; takma adlar ls/info/show geçmez)
 Her çağrıya --no-input eklenir; --enable-commands ilk sözcüğe eşitlenir (gog da ikinci kat
 olarak kısıtlar). Başka her şey (send, create, update, delete, modify, auth, -y …) exit 2.
 Gerçek ikili: GOG_BIN (varsayılan /usr/local/bin/gog).
@@ -12,7 +13,8 @@ import os
 import sys
 
 ALLOWED = [("calendar", "calendars"), ("calendar", "events"),
-           ("gmail", "labels", "list"), ("gmail", "messages", "search"), ("gmail", "get")]
+           ("gmail", "labels", "list"), ("gmail", "messages", "search"), ("gmail", "get"),
+           ("contacts", "list"), ("contacts", "get"), ("contacts", "search")]
 VALUE_FLAGS = {"-a", "--account", "--client", "--color", "--select", "--fields", "--from", "--to",
                "--max", "--page", "--query", "--format", "--days", "--week-start"}
 DENY_FLAGS = {"-y", "--force"}

@@ -31,6 +31,9 @@ check = _load("gsync_check", GSYNC / "check.py")
     ["--enable-commands=gmail", "--account", "me@example.com", "gmail", "labels", "list", "--json"],
     ["--account", "me@example.com", "gmail", "messages", "search", "in:anywhere after:1", "--all", "--max", "500"],
     ["--account", "me@example.com", "gmail", "get", "abc", "--format", "metadata", "--json"],
+    ["--enable-commands=contacts", "--account", "me@example.com", "contacts", "list", "--max", "1000", "--json"],
+    ["--account", "me@example.com", "contacts", "get", "people/c123", "--json"],
+    ["--account", "me@example.com", "contacts", "search", "Ali", "Veli", "--max", "50", "--json"],
 ])
 def test_gog_ro_allows_reads(args):
     assert gog_ro.check(args)[0] is None
@@ -48,6 +51,13 @@ def test_gog_ro_allows_reads(args):
     ["--account", "calendar", "gmail", "send"],          # değer bayrağı konumsal sayılmaz
     ["-y", "calendar", "events"],
     ["--enable-commands=gmail", "calendar", "events"],   # kısıt komutla uyuşmalı
+    ["contacts", "create", "--given", "x"],
+    ["contacts", "update", "people/c1"],
+    ["contacts", "delete", "people/c1"],
+    ["contacts", "ls"],                                   # takma ad geçmez
+    ["contact", "list"],
+    ["contacts", "other", "list"],
+    ["--enable-commands=calendar", "contacts", "list"],
     [],
 ])
 def test_gog_ro_denies_everything_else(args):
