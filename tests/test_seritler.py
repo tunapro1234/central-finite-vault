@@ -90,3 +90,27 @@ def test_iz_bilinmeyen_ve_dugumsuz(store):
     assert seritler.iz(store, "baska", "1", "2020-01-01", "2030-01-01", "day") is None
     for c in M.dugumsuz:
         assert seritler.iz(store, "kisi", str(c), "2020-01-01", "2030-01-01", "day") is None
+
+
+def test_iz_kalici_uid_ve_eski_kimlik(store, tmp_path, monkeypatch):
+    """İz kalıcı uid ile açılır; eski tamsayı link de çalışır ve uid'yi döner; birleşen uid yenisine gider."""
+    import sqlite3
+    M = store.model()
+    cid = max((c for c in M.pday if c not in M.dugumsuz), key=lambda c: sum(n for *_, n in M.pday[c]))
+    uid = M.uid_of[cid]
+    assert uid.startswith("k") and len(uid) == 11 and M.cid_of_uid[uid] == cid
+    r = seritler.iz(store, "kisi", uid, "2020-01-01", "2030-01-01", "day")
+    assert r["uid"] == uid and r["dugum"] == f"p:{cid}"
+    eski = seritler.iz(store, "kisi", str(cid), "2020-01-01", "2030-01-01", "day")
+    assert eski["uid"] == uid and eski["buckets"] == r["buckets"]
+    assert seritler.iz(store, "kisi", "k0000000000", "2020-01-01", "2030-01-01", "day") is None
+    assert seritler.iz(store, "kisi", "x'; drop", "2020-01-01", "2030-01-01", "day") is None
+    k = tmp_path / "kimlik.sqlite"
+    with sqlite3.connect(k) as c:
+        c.execute("CREATE TABLE persons (uid TEXT PRIMARY KEY, ad TEXT, merged_into TEXT)")
+        c.execute("INSERT INTO persons VALUES ('kaaaaaaaaaa', 'x', ?)", (uid,))
+    monkeypatch.setenv("CFV_KIMLIK", str(k))
+    assert seritler.iz(store, "kisi", "kaaaaaaaaaa", "2020-01-01", "2030-01-01", "day")["uid"] == uid
+    w = store.window("2020-01-01", "2030-01-01")
+    assert all(n["uid"] for n in w["nodes"] if n["type"] == "person")
+    assert store.person(cid)["uid"] == uid

@@ -19,7 +19,7 @@ import pytest
 from cfv_site import auth as authmod
 from cfv_site import match, synth
 from cfv_site.data import Store
-from cfv_site.decisions import Decisions
+from cfv_site.decisions import Decisions, ordered
 from cfv_site.server import App, make_handler
 
 PW = "test-sifresi-uzun-ve-sentetik-123"
@@ -629,3 +629,33 @@ def test_kuyruk_karar_http(server, store, monkeypatch):
     assert r.status == 400
     r, _ = req(server, "GET", "/api/kirpik/S001/1.jpg", headers={"Cookie": cookie})
     assert r.status == 200 and "no-store" in r.getheader("Cache-Control")
+
+
+def test_kararlar_kimlik_sqlite(dbfile, tmp_path, monkeypatch):
+    """CFV_KIMLIK varsa kararlar kimlik.sqlite'a (cfv.kimlik.karar_yaz/geri_al); eski decisions.sqlite bir kez göçer."""
+    from cfv import kimlik
+    from cfv_site.decisions import KimlikKararlar, varsayilan
+    eski = Decisions(tmp_path / "decisions.sqlite")
+    a, b = ("contacts", "+1"), ("whatsapp", "1@s")
+    i_eski = eski.add(a, b, "same")
+    kp = tmp_path / "config" / "kimlik.sqlite"
+    kimlik.open_kimlik(kp).close()
+    monkeypatch.setenv("CFV_KIMLIK", str(kp))
+    monkeypatch.setenv("CFV_SITE_DECISIONS", str(tmp_path / "decisions.sqlite"))
+    assert isinstance(varsayilan(), Decisions)                                 # bayraksız: eski dosya
+    monkeypatch.setenv("CFV_KIMLIK_KARAR", "1")
+    K = varsayilan()
+    assert isinstance(K, KimlikKararlar)
+    e = K.effective()
+    assert list(e.values())[0]["verdict"] == "same" and len(e) == 1          # göçtü
+    i = K.add(b, a, "different")                                               # sıra fark etmez
+    assert list(K.effective().values())[0]["id"] == i and K.version == 1
+    assert K.undo(i) and not K.effective()                                     # önceki 'same' de karar_yaz'da geri alındı
+    assert len(K.all()) == 2 and eski.all()[0]["id"] == i_eski                 # hiçbir satır silinmez; eski dosya kalır
+    KimlikKararlar(kp, tmp_path / "decisions.sqlite")                          # yeniden açılış çift göç yapmaz
+    assert len(K.all()) == 2
+    s = Store(dbfile, K, require_synthetic=True)
+    x = next(c for c in s.matches("pending")["items"])
+    ka, kb = (x["a"]["kind"], x["a"]["alias"]), (x["b"]["kind"], x["b"]["alias"])
+    rid = s.decide(ka, kb, "same")
+    assert s.matches("same")["items"] and s.model().effective[ordered(ka, kb)]["id"] == rid

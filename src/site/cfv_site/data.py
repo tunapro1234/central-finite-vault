@@ -21,6 +21,7 @@ from pathlib import Path
 from cfv import db
 from cfv_site import match
 from cfv_site.decisions import Decisions, ordered
+from cfv_site.decisions import varsayilan as varsayilan_kararlar
 
 PHOTO_KINDS = ("photo", "video")
 DENSITY_KINDS = {"photo": "photo", "video": "photo", "whatsapp": "whatsapp", "instagram": "whatsapp", "calendar": "calendar",
@@ -103,6 +104,19 @@ def gizli_idler(conn: sqlite3.Connection) -> frozenset[int]:
         ids |= {i for i, in conn.execute(
             f"SELECT e.id FROM event e WHERE e.kind IN {MESAJ_KINDS} AND {SOHBET} IN ({q})", list(jids))}
     return frozenset(ids)
+
+
+def _birlesti(uid: str) -> str | None:
+    """kimlik.sqlite persons.merged_into (salt okunur): birleşen uid'nin yenisi; yoksa None."""
+    p = os.environ.get("CFV_KIMLIK")
+    if not p or not Path(p).exists():
+        return None
+    try:
+        with sqlite3.connect(f"file:{p}?mode=ro", uri=True) as c:
+            r = c.execute("SELECT merged_into FROM persons WHERE uid = ?", (uid,)).fetchone()
+    except sqlite3.Error:
+        return None
+    return r[0] if r and r[0] else None
 
 
 def gizli_kosul(ids: frozenset[int]) -> str:
@@ -227,6 +241,29 @@ class Model:
                 self.chat_members[chat][cid] += n
         self.synthetic = bool(conn.execute(
             "SELECT 1 FROM meta WHERE key = 'synthetic' AND value = '1'").fetchone())
+        self._uid_kur(conn)
+
+    def _uid_kur(self, conn: sqlite3.Connection):
+        """Kalıcı uid (cfv-kimlik, cfv.sqlite person_uid): grubun takma adlarında en çok geçen uid. Ekrandaki cid
+        geçicidir (en küçük person.id); URL/iz uid taşır. person_uid yoksa: örnek veride belirlenimci sahte uid,
+        gerçekte uid yok (eski tamsayı kimlik)."""
+        try:
+            u = {(sk, a): uid for sk, a, uid in conn.execute("SELECT source_kind, alias, uid FROM person_uid")}
+        except sqlite3.Error:
+            u = {}
+        self.uid_of: dict[int, str] = {}
+        for cid, keys in self.members.items():
+            say: dict[str, int] = defaultdict(int)
+            for k in keys:
+                if k in u:
+                    say[u[k]] += 1
+            if say:
+                self.uid_of[cid] = min(say, key=lambda x: (-say[x], x))
+            elif not u and self.synthetic:
+                self.uid_of[cid] = "k" + hashlib.sha1(repr(keys[0]).encode()).hexdigest()[:10]
+        self.cid_of_uid: dict[str, int] = {}
+        for cid, uid in sorted(self.uid_of.items(), key=lambda x: -len(self.members[x[0]])):
+            self.cid_of_uid.setdefault(uid, cid)     # site grubu bölünmüşse uid en büyük parçaya gider
 
     # -- yardımcılar
     def person_ids(self, cid: int) -> list[int]:
@@ -249,7 +286,7 @@ class Store:
             require_synthetic = os.environ.get("CFV_SITE_REQUIRE_SYNTHETIC") == "1"
         self.require_synthetic = require_synthetic
         self.db_path = db_path or db.default_db_path()
-        self.decisions = decisions or Decisions()
+        self.decisions = decisions or varsayilan_kararlar()
         self._lock = threading.Lock()
         self._model: Model | None = None
         self._key = None
@@ -320,7 +357,7 @@ class Store:
         shown = {}
         for w, cid, tmean, counts, first, last in scored[:MAX["person"]]:
             shown[cid] = True
-            nodes.append({"id": f"p:{cid}", "type": "person", "label": m.name[cid], "w": round(w, 1),
+            nodes.append({"id": f"p:{cid}", "uid": m.uid_of.get(cid), "type": "person", "label": m.name[cid], "w": round(w, 1),
                           "t": dt.date.fromordinal(round(tmean)).isoformat(), "t0": first, "t1": last,
                           "counts": dict(counts)})
 
@@ -426,6 +463,22 @@ class Store:
             shown = "yüz etiketi"
         return {"kind": k[0], "alias": k[1], "name": al.name, "shown": shown}
 
+    def kisi_cid(self, kimlik: str) -> int | None:
+        """Kişi kimliği → ekrandaki cid. Kalıcı uid (k + 10 hex; birleşmişse kimlik.sqlite merged_into zinciri) ya da
+        ESKİ tamsayı cid (9 Ara öncesi linkler; 30 Ara 2026'ya kadar kabul edilir, sonra kaldırılabilir)."""
+        m = self.model()
+        if kimlik.isdigit():
+            return int(kimlik) if int(kimlik) in m.members else None
+        if not re.fullmatch(r"k[0-9a-f]{10}", kimlik):
+            return None
+        for _ in range(8):
+            if kimlik in m.cid_of_uid:
+                return m.cid_of_uid[kimlik]
+            kimlik = _birlesti(kimlik)
+            if not kimlik:
+                return None
+        return None
+
     def person(self, cid: int) -> dict | None:
         m = self.model()
         if cid not in m.members:
@@ -456,7 +509,7 @@ class Store:
                  if x["status"] == "pending" and (x["cand"].a in mine or x["cand"].b in mine)]
         groups = sorted(((n, m.chat_name.get(j, "grup")) for j, mem in m.chat_members.items()
                          for c2, n in mem.items() if c2 == cid), reverse=True)
-        return {"id": cid, "name": m.name[cid], "aliases": [self.alias_view(m, k) for k in m.members[cid]],
+        return {"id": cid, "uid": m.uid_of.get(cid), "name": m.name[cid], "aliases": [self.alias_view(m, k) for k in m.members[cid]],
                 "totals": dict(totals), "weeks": [{"d": d, **v} for d, v in sorted(weeks.items())],
                 "photos": photos, "events": events, "edges": edges, "candidates": cands,
                 "groups": [{"name": g, "n": n} for n, g in groups[:10]]}

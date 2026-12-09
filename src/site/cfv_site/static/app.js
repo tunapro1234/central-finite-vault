@@ -162,9 +162,15 @@ async function fetchWindow() {
   if (seq !== S.seq) return;  // daha yeni istek var
   S.lanes = lanes;
   pins.forEach((p, i) => {   // bilinmeyen / düğümü olmayan kimlik: iz kalkar
-    if (izler[i]) { p.ad = izler[i].ad; S.izVeri.set(izKey(p), izler[i]); }
+    if (izler[i]) {
+      const r = izler[i];
+      if (r.dugum) p.nid = r.dugum;
+      if (r.uid && r.uid !== p.id) { S.izVeri.delete(izKey(p)); p.id = r.uid; }   // eski tamsayı link → uid
+      p.ad = r.ad; S.izVeri.set(izKey(p), r);
+    }
     else if (S.pins.includes(p)) togglePin(p);
   });
+  if (pins.length) izGuncel();   // düğüm kimliği (nid) ve uid'li URL
   if (saat) { S.saat = saat.olaylar.map(e => ({ ...e, a: parseL(e.a), b: parseL(e.b) })); S.saatKey = sk; }
   if (!hr) { S.saat = null; S.saatKey = ''; }
   mergeData(w);
@@ -581,9 +587,11 @@ function paintLaneLabels() {  // düğümlerin üstünde kalsın: en son çizili
 const izKey = p => p.tur + ':' + p.id;
 // adı olmayan e-posta kişisi: ilk katmanda yalnız '@' öncesi (tam adres ipucunda/panelde)
 const kisaAd = s => /^[^\s@]+@[^\s@]+$/.test(s || '') ? s.split('@')[0] : s;
-const nodePin = n => ({ tur: n.type === 'person' ? 'kisi' : 'grup', id: n.id.slice(2), ad: n.label });
+// kişi izi kalıcı uid taşır (URL'de ?iz=kisi:k…); nid = ekrandaki düğüm (p:<cid>, geçici)
+const nodePin = n => n.type === 'person' ? { tur: 'kisi', id: n.uid || n.id.slice(2), nid: n.id, ad: n.label }
+  : { tur: 'grup', id: n.id.slice(2), ad: n.label };
 function izGuncel() {
-  S.pinIds = new Set(S.pins.map(p => (p.tur === 'kisi' ? 'p:' : 'g:') + p.id));
+  S.pinIds = new Set(S.pins.map(p => p.nid || (p.tur === 'kisi' ? 'p:' : 'g:') + p.id));
   const q = S.pins.map(izKey).join(',');
   try { history.replaceState(null, '', location.pathname + (q ? '?iz=' + q : '') + location.hash); } catch (e) { /* yok say */ }
 }
@@ -591,7 +599,7 @@ function togglePin(p) {
   const k = S.pins.findIndex(x => izKey(x) === izKey(p));
   if (k >= 0) { S.izVeri.delete(izKey(S.pins[k])); S.pins.splice(k, 1); }
   else {
-    S.pins.unshift({ tur: p.tur, id: String(p.id), ad: p.ad || '…' });
+    S.pins.unshift({ tur: p.tur, id: String(p.id), nid: p.nid, ad: p.ad || '…' });
     if (S.pins.length > 3) S.izVeri.delete(izKey(S.pins.pop()));
   }
   izGuncel(); showTip(null); scheduleFetch(); sim.alpha(Math.max(sim.alpha(), 0.2)).restart(); draw();
@@ -620,7 +628,7 @@ function izTip(h) {
   return bas + `${fmtD(b.d)}${h.step === 'day' ? '' : ' – ' + fmtD(son)}<br>${sat.join(' · ')}`;
 }
 function izAyrinti(p) {
-  if (p.tur === 'kisi') return openPerson(+p.id);
+  if (p.tur === 'kisi') return openPerson(p.nid ? +p.nid.slice(2) : +p.id);
   const n = S.nodes.get('g:' + p.id);
   if (n) return openChat(n);
   openPanel(`<div class="kind">WhatsApp grubu</div><h2>${esc(p.ad)}</h2><div class="empty">Bu aralıkta görünmüyor.</div>`);
@@ -1317,7 +1325,7 @@ async function refreshMeta() {
   resize();
   window.addEventListener('resize', resize);
   for (const x of (new URLSearchParams(location.search).get('iz') || '').split(',').slice(0, 3)) {   // ?iz=kisi:12,grup:ab12…
-    const m = x.match(/^(kisi|grup):([0-9a-f]{1,20})$/);
+    const m = x.match(/^(kisi|grup):(\d{1,9}|k[0-9a-f]{10}|[0-9a-f]{12})$/);
     if (m) S.pins.push({ tur: m[1], id: m[2], ad: '…' });
   }
   izGuncel();

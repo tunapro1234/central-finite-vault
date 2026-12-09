@@ -101,3 +101,64 @@ class Decisions:
                              (_now(), decision_id)).rowcount
             self.version += 1
             return n == 1
+
+
+class KimlikKararlar:
+    """Kararlar cfv-kimlik'in kimlik.sqlite'ında (9 Ara 2026; sözleşme /srv/cfv/arayuz/KIMLIK-KUYRUK.md).
+
+    Decisions ile aynı arayüz. Yazma cfv.kimlik.karar_yaz / geri_al (şema onda); okuma salt okunur. Açılışta
+    eski decisions.sqlite bir kez göçürülür (cfv.kimlik.sync_decisions: yalnız ekler, hiç silmez); eski dosya kalır."""
+
+    def __init__(self, path: Path, site_path: Path | None = None):
+        from cfv import kimlik
+        self.path = path
+        self._lock = threading.Lock()
+        self.version = 0
+        if site_path is not None and site_path.exists():
+            try:
+                k = kimlik.open_kimlik(path)
+                try:
+                    kimlik.sync_decisions(k, site_path)
+                finally:
+                    k.close()
+            except (OSError, sqlite3.Error) as e:      # yazma izni yoksa site yine açılır; göçü cfv-kimlik yapar
+                import sys
+                print(f"kimlik: decisions göçü atlandı ({type(e).__name__})", file=sys.stderr)
+
+    def all(self) -> list[dict]:
+        try:
+            with sqlite3.connect(f"file:{self.path}?mode=ro", uri=True) as c:
+                c.row_factory = sqlite3.Row
+                return [dict(r) for r in c.execute(
+                    "SELECT id, at, a_kind, a_alias, b_kind, b_alias, verdict, undone_at, note FROM decision ORDER BY id")]
+        except sqlite3.Error:
+            return []
+
+    effective = Decisions.effective
+
+    def add(self, a: Key, b: Key, verdict: str, note: str | None = None) -> int:
+        from cfv import kimlik
+        if verdict not in ("same", "different"):
+            raise ValueError("verdict")
+        if a == b:
+            raise ValueError("aynı takma ad")
+        with self._lock:
+            rid = kimlik.karar_yaz(a, b, verdict, kaynak="site", note=note, path=self.path)
+            self.version += 1
+            return rid
+
+    def undo(self, decision_id: int) -> bool:
+        from cfv import kimlik
+        with self._lock:
+            ok = kimlik.geri_al(decision_id, path=self.path)
+            self.version += 1
+            return ok
+
+
+def varsayilan() -> Decisions | KimlikKararlar:
+    """CFV_KIMLIK_KARAR=1 ve CFV_KIMLIK dosyası varsa kararlar kimlik.sqlite'a; yoksa eski decisions.sqlite.
+    Bayrak ayrı: servis o dizine yazabilmeli (ReadWritePaths); yazamıyorsa kararlar kaybolmasın diye eskisi kalır."""
+    p = os.environ.get("CFV_KIMLIK")
+    if p and Path(p).exists() and os.environ.get("CFV_KIMLIK_KARAR") == "1":
+        return KimlikKararlar(Path(p), default_path())
+    return Decisions()

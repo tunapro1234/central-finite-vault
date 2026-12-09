@@ -163,10 +163,12 @@ def iz(store, tur: str, kimlik: str, d0: str, d1: str, step: str) -> dict | None
     from cfv_site.data import bucket_of
     m = store.model()
     out: dict[str, dict] = {}
-    if tur == "kisi":
-        if not kimlik.isdigit() or int(kimlik) not in m.members or int(kimlik) in m.dugumsuz:
+    ek: dict = {}
+    if tur == "kisi":                    # kalıcı uid (ya da 30 Ara'ya kadar eski tamsayı cid) → ekrandaki cid
+        cid = store.kisi_cid(kimlik)
+        if cid is None or cid in m.dugumsuz:
             return None
-        cid = int(kimlik)
+        ek = {"uid": m.uid_of.get(cid), "dugum": f"p:{cid}"}
         ad = m.name.get(cid) or "kişi"
         for day, kind, n in m.person_rows(cid, d0, d1):
             b = bucket_of(day, step)
@@ -188,4 +190,4 @@ def iz(store, tur: str, kimlik: str, d0: str, d1: str, step: str) -> dict | None
             x["mesaj"] += n
     else:
         return None
-    return {"tur": tur, "id": kimlik, "ad": ad, "step": step, "buckets": [out[k] for k in sorted(out)]}
+    return {"tur": tur, "id": kimlik, "ad": ad, "step": step, "buckets": [out[k] for k in sorted(out)], **ek}
