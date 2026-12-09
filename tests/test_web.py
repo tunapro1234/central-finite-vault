@@ -587,6 +587,8 @@ def test_kuyruk_kimlik_sqlite_okur(store, tmp_path, monkeypatch):
         c.execute("INSERT INTO aday VALUES (1,'yuz',?,?,'yuz','Z009',77,0.7,'test',?)",
                   (a[0], a[1], json.dumps({"kume": "Z009", "yuz_sayisi": 5, "kirpik": ["Z009/1.jpg"]})))
         c.execute("INSERT INTO aday VALUES (2,'yuz','whatsapp','yok@s','yuz','Z010',99,0.7,'test','{}')")  # kişi yok → atla
+        c.execute("INSERT INTO aday VALUES (4,'yuz',?,?,'yuz','Z011',88,0.7,'test',?)",                   # kırpık yok → atla
+                  (a[0], a[1], json.dumps({"kume": "Z011", "yuz_sayisi": 3})))
         al = next(x for x in kuyruk.kartlar(store, "alias")["items"])   # henüz CFV_KIMLIK yok
         c.execute("INSERT INTO aday VALUES (3,'alias',?,?,?,?,0,0,'',?)",
                   (al["a"]["kind"], al["a"]["alias"], al["b"]["kind"], al["b"]["alias"],

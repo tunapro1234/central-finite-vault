@@ -115,6 +115,8 @@ def kartlar(store, tur: str = "hepsi") -> dict:
             continue
         if x["a"] not in m.aliases:          # aday kişi bu veride yok
             continue
+        if x["tur"] == "yuz" and not x["ozet"].get("kirpik"):   # yüzü görünmeyen kümeye karar verilemez
+            continue
         d = eff.get(ordered(x["a"], x["b"]))
         kart = {"id": x["id"], "tur": x["tur"], "etki": x["etki"], "guven": round(x["guven"], 2), "yontem": x["yontem"],
                 "a": _taraf(store, m, x["a"]), "b": {"kind": x["b"][0], "alias": x["b"][1]}, "ozet": x["ozet"]}
