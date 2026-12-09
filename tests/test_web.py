@@ -610,6 +610,12 @@ def test_kuyruk_kimlik_sqlite_okur(store, tmp_path, monkeypatch):
     assert k["ozet"]["kanit"] == {"ortak_grup": 3, "ayni_gun": 41}          # yalnız bilinen pozitif sayılar
     assert [x["b"]["alias"] for x in ys] == ["Z009"] and ys[0]["etki"] == 77
     assert kuyruk.gecerli(store, a, ("yuz", "Z009")) and not kuyruk.gecerli(store, a, ("yuz", "S001"))
+    i = store.decisions.add(a, ("yuz", "Z009"), "same")
+    with _sq.connect(p) as c:                                            # cfv-kimlik çözülen satırı siler
+        c.execute("DELETE FROM aday WHERE id = 1")
+    son = kuyruk.kartlar(store)["son"]
+    assert any(x["karar_id"] == i and x["tur"] == "yuz" for x in son)      # yine geri alınabilir
+    store.decisions.undo(i)
 
 
 def test_kirpik_yol_kacisi_ve_izin(store, tmp_path, monkeypatch):

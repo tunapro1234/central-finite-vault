@@ -1181,8 +1181,8 @@ function kuyrukCiz(K) {
   $('#mx-list').innerHTML = sec + son + (K.items.length ? K.items.map(kKart).join('') : '<div class="empty">Kuyruk boş.</div>');
 }
 function kBaslik(x) {
-  if (x.tur === 'yuz') return `Yüz kümesi · ${fmtN(x.ozet.yuz_sayisi || 0)} yüz`;
-  if (x.tur === 'instagram') return `@${x.ozet.kullanici || x.b.alias}`;
+  if (x.tur === 'yuz') return `Yüz kümesi${x.ozet ? ` · ${fmtN(x.ozet.yuz_sayisi || 0)} yüz` : ''}`;
+  if (x.tur === 'instagram') return `@${(x.ozet && x.ozet.kullanici) || x.b.alias}`;
   return `${kSrc(x.a)} ${x.a.name} ↔ ${kSrc(x.b)} ${x.b.name}`;
 }
 function kKart(x) {

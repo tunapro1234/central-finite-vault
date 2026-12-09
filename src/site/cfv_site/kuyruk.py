@@ -152,11 +152,13 @@ def kartlar(store, tur: str = "hepsi") -> dict:
         if len(son) >= SON_KARAR * 3:
             break
         a, b = (d["a_kind"], d["a_alias"]), (d["b_kind"], d["b_alias"])
-        if d["undone_at"] or a not in m.aliases or b not in m.aliases or d["id"] in {x["karar_id"] for x in son}:
+        # cfv-kimlik kararla çözülen aday satırını siler: yüz kararı da buradan geri alınabilir kalır
+        bilinen = [k in m.aliases or k[0] == "yuz" for k in (a, b)]
+        if d["undone_at"] or not all(bilinen) or d["id"] in {x["karar_id"] for x in son}:
             continue
         if eff.get(ordered(a, b), {}).get("id") != d["id"]:
             continue
-        son.append({"id": f"d{d['id']}", "tur": "alias", "a": _taraf(store, m, a), "b": _taraf(store, m, b),
+        son.append({"id": f"d{d['id']}", "tur": "yuz" if "yuz" in (a[0], b[0]) else "alias", "a": _taraf(store, m, a), "b": _taraf(store, m, b),
                     "karar": d["verdict"], "karar_id": d["id"], "at": d["at"]})
     sayilar = {t: sum(1 for x in items if x["tur"] == t) for t in TURLER}
     items.sort(key=lambda x: (-x["etki"] * x["guven"], -x["etki"], x["id"]))   # olay × güven: zayıf öneri üste çıkmaz
