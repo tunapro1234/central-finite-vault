@@ -25,7 +25,7 @@ from cfv_site.decisions import varsayilan as varsayilan_kararlar
 
 PHOTO_KINDS = ("photo", "video")
 DENSITY_KINDS = {"photo": "photo", "video": "photo", "whatsapp": "whatsapp", "instagram": "whatsapp", "calendar": "calendar",
-                 "note": "note", "email": "email"}
+                 "note": "note", "email": "email", "commit": "commit"}   # commit: cfv-github (9 Ara), yalnız sayı
 # kişinin o dönemdeki ağırlığı: bir ortak etkinlik ≈ 15 mesaj
 WEIGHT = {"whatsapp": 1, "instagram": 1, "email": 2, "photo": 4, "video": 4, "note": 3, "calendar": 15}
 # Mesaj = WhatsApp + Instagram DM (cfv-insta, 9 Ara; payload aynı biçim, sohbet kimliği chat_jid yerine chat_id).
@@ -220,6 +220,16 @@ class Model:
                 self.dens.append(defaultdict(int))
                 cur = day
             self.dens[-1][k] += n
+
+        # Kod şeridi ayrımı: gün → {insan, agent} commit sayısı (tag tablosu; başlık/repo adı OKUNMAZ)
+        self.kod_gun: dict[str, dict[str, int]] = defaultdict(dict)
+        try:
+            for day, tag, n in conn.execute(
+                    "SELECT e.local_date, t.tag, count(*) FROM event e JOIN tag t ON t.event_id = e.id "
+                    f"WHERE e.kind = 'commit' AND t.tag IN ('insan', 'agent') AND {GIZLI} GROUP BY 1, 2"):
+                self.kod_gun[day][tag] = n
+        except sqlite3.Error:
+            pass
 
         # grup sohbetleri: sohbet × gün mesaj sayısı + üyeler
         self.chat_day: dict[str, list[tuple[str, int]]] = defaultdict(list)

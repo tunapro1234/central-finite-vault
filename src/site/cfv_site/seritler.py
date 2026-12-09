@@ -1,11 +1,13 @@
 """/zaman nabız şeritleri (RAPOR /srv/cfv/arayuz/zaman §0 madde 2, yol haritası adım 1): eksenin altında 6 ince ısı
-şeridi — mesaj · foto · takvim · odak · video · yer. /api/lanes?from&to&step → kova × sinyal.
+şeridi — mesaj · foto · takvim · odak · video · yer · kod. /api/lanes?from&to&step → kova × sinyal.
 
 Kaynaklar (salt okunur, yalnız sayı):
     mesaj, foto, takvim   Store.density (sağlık süzgeçli ve [wt]'siz; kişi/başlık yok)
     odak                  hakem.odak_oku (verim gunluk-verim.tsv + worktrack gunluk.tsv): gün → odak dk
     video                 worktrack kategori_gunluk.tsv, YALNIZ kategori = video satırları: gün → dk
     yer                   konum/gunler.tsv, YALNIZ tarih + karar (OKUL/EV/DIŞARI; BELİRSİZ yazılmaz)
+    kod                   cfv.sqlite event.kind='commit' sayısı (cfv-github); kod_ayrim = tag insan/agent sayısı.
+                          Commit başlığı/repo adı (gizli repo olabilir) okunmaz, dışarı çıkmaz.
 Sağlık verisi yok (uyku/kilo/kalori şeridi açılmaz). Sentetik kipte gerçek dosya okunmaz; tohumlu örnek üretilir.
 "kaynak": her şeridin ilk kayıt günü; istemci öncesini "kayıt yok" diye tarar.
 """
@@ -19,9 +21,9 @@ import random
 import threading
 from pathlib import Path
 
-SERITLER = ("mesaj", "foto", "takvim", "odak", "video", "yer")
+SERITLER = ("mesaj", "foto", "takvim", "odak", "video", "yer", "kod")
 YER = {"OKUL": "okul", "EV": "ev", "DIŞARI": "disari", "DISARI": "disari"}
-_DENS = {"mesaj": "whatsapp", "foto": "photo", "takvim": "calendar"}
+_DENS = {"mesaj": "whatsapp", "foto": "photo", "takvim": "calendar", "kod": "commit"}
 
 _kilit = threading.Lock()
 _onbellek: dict = {}
@@ -120,6 +122,11 @@ def lanes(store, d0: str, d1: str, step: str, sentetik: bool) -> dict:
         for k, kind in _DENS.items():
             if b.get(kind):
                 x[k] = b[kind]
+    for g, v in store.model().kod_gun.items():
+        if d0 <= g <= d1:
+            y = out.setdefault(kova(g, step), {"d": kova(g, step)}).setdefault("kod_ayrim", {})
+            for k, n in v.items():
+                y[k] = y.get(k, 0) + n
     m = store.meta()
     gun = gunluk_sentetik(m["first"] or d0, m["last"] or d1) if sentetik else gunluk_gercek()
     for g, v in gun.items():

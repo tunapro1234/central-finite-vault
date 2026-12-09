@@ -30,7 +30,7 @@ def test_yogunlukla_tutarli(store, step):
     assert L["step"] == step
     assert sum(b.get("mesaj", 0) for b in L["buckets"]) == sum(b.get("whatsapp", 0) for b in D["buckets"])
     assert sum(b.get("foto", 0) for b in L["buckets"]) == sum(b.get("photo", 0) for b in D["buckets"])
-    izinli = {"d", *seritler.SERITLER}
+    izinli = {"d", "kod_ayrim", *seritler.SERITLER}
     assert all(set(b) <= izinli for b in L["buckets"])                    # uyku/kilo/kalori şeridi yok
     assert [b["d"] for b in L["buckets"]] == sorted(b["d"] for b in L["buckets"])
     assert all(set(b.get("yer", {})) <= {"okul", "ev", "disari"} for b in L["buckets"])
@@ -114,3 +114,26 @@ def test_iz_kalici_uid_ve_eski_kimlik(store, tmp_path, monkeypatch):
     w = store.window("2020-01-01", "2030-01-01")
     assert all(n["uid"] for n in w["nodes"] if n["type"] == "person")
     assert store.person(cid)["uid"] == uid
+
+
+def test_kod_seridi_yalniz_sayi(tmp_path):
+    """Kod şeridi: commit sayısı + insan/agent ayrımı (tag); commit başlığı / repo adı yanıtta yok."""
+    import sqlite3
+    synth.generate(tmp_path / "cfv.sqlite", scale=0.2, seed=3)
+    with sqlite3.connect(tmp_path / "cfv.sqlite") as c:
+        sid = c.execute("SELECT id FROM source LIMIT 1").fetchone()[0]
+        for i, (gun, tag) in enumerate([("2024-03-04", "insan"), ("2024-03-04", "agent"), ("2024-03-04", "agent"),
+                                        ("2024-03-06", "agent")]):
+            eid = c.execute("INSERT INTO event (source_id, external_id, kind, start_utc, local_date, title, payload) "
+                            "VALUES (?, ?, 'commit', ?, ?, 'gizli-repo: gizli mesaj', '{\"repo\": \"gizli-repo\"}')",
+                            (sid, f"c{i}", gun + "T10:00:00Z", gun)).lastrowid
+            c.executemany("INSERT INTO tag VALUES (?, ?)", [(eid, "kod"), (eid, tag)])
+    st = Store(tmp_path / "cfv.sqlite", Decisions(tmp_path / "dec.sqlite"), require_synthetic=True)
+    L = seritler.lanes(st, "2024-03-01", "2024-03-10", "day", True)
+    K = {b["d"]: b for b in L["buckets"] if b.get("kod")}
+    assert K["2024-03-04"]["kod"] == 3 and K["2024-03-04"]["kod_ayrim"] == {"insan": 1, "agent": 2}
+    assert K["2024-03-06"]["kod"] == 1 and K["2024-03-06"]["kod_ayrim"] == {"agent": 1}
+    w = seritler.lanes(st, "2024-03-01", "2024-03-10", "week", True)
+    assert sum(b.get("kod", 0) for b in w["buckets"]) == 4
+    assert "gizli" not in str(L) and "gizli" not in str(st.density("2024-03-01", "2024-03-10"))
+    assert seritler.lanes(st, "2024-01-01", "2024-12-31", "month", True)["kaynak"]["kod"] == "2024-03-04"

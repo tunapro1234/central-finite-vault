@@ -41,6 +41,7 @@ const LANES = [
   { k: 'odak',   ad: 'Odak',   color: '--accent' },
   { k: 'video',  ad: 'Video',  color: '--kat-uretim' },
   { k: 'yer',    ad: 'Yer',    color: '--kat-ders' },
+  { k: 'kod',    ad: 'Kod',    color: '--kat-uretim', log: true },   // commit sayısı; agent ezici → log ölçek
 ];
 const YER = { okul: '--kat-ders', ev: '--line-2', disari: '--kat-ogrenme' };
 const YER_AD = { okul: 'okul', ev: 'ev', disari: 'dışarı' };
@@ -414,7 +415,8 @@ function paintLanes() {
         for (const k of ['okul', 'disari', 'ev']) if (v[k]) { const hh = h * v[k] / n; ctx.fillStyle = C['yer_' + k]; ctx.fillRect(x0, yy, w, hh); yy += hh; }
         continue;
       }
-      ctx.fillStyle = C['lane_' + L.k]; ctx.globalAlpha = 0.12 + 0.88 * Math.sqrt(v / mx[L.k]);
+      ctx.fillStyle = C['lane_' + L.k];
+      ctx.globalAlpha = 0.12 + 0.88 * (L.log ? Math.log1p(v) / Math.log1p(mx[L.k]) : Math.sqrt(v / mx[L.k]));
       ctx.fillRect(x0, y, w, h);
       ctx.globalAlpha = 1;
     }
@@ -551,6 +553,10 @@ function laneTip(b) {  // yerinde gün/hafta/ay kartı: yalnız sayı
   if (s1.length) sat.push(s1.join(' · '));
   const s2 = [b.odak != null && `odak ${ort(b.odak)}`, b.video != null && `video ${ort(b.video)}`].filter(Boolean);
   if (s2.length) sat.push(s2.join(' · '));
+  if (b.kod) {
+    const a = b.kod_ayrim || {};
+    sat.push([`${fmtN(b.kod)} commit`, a.insan && `insan ${fmtN(a.insan)}`, a.agent && `agent ${fmtN(a.agent)}`].filter(Boolean).join(' · '));
+  }
   if (b.yer) sat.push('yer: ' + Object.entries(b.yer).sort((p, q) => q[1] - p[1]).map(([k, n]) => tek ? YER_AD[k] || '?' : `${YER_AD[k] || '?'} ${+n}`).join(' · '));
   for (const p of S.pins) {   // iz: ad (sunucudan, kaçışlı) + sayı
     const r = S.izVeri.get(izKey(p)), x = r && r.step === step && r.buckets.find(q => q.d === b.d);
