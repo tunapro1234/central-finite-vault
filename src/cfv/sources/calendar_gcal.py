@@ -2,7 +2,7 @@
 
 Ham veri: data/raw/google-calendar/events.json (bkz. cfv.gcal_sync). Tekrarlayan olaylar
 API tarafından açılmış gelir (her tekrar ayrı olay, `recurringEventId` ortak).
-Resmî tatil takvimi ve CFV'nin kendi yazdığı etkinlikler (extendedProperties.private.cfv, ör. cfv.uyanis) atlanır.
+Resmî tatil takvimi atlanır.
 
 payload: access_role = takvimin erişim rolü (owner/writer/reader/freeBusyReader; takvim listesinden),
 transparency = opaque/transparent (API alanı yoksa varsayılanı opaque), event_type = default/
@@ -43,11 +43,6 @@ def _key(e: dict) -> str:
     return f"{e['CalendarID']}/{e['id']}"
 
 
-def _ours(e: dict) -> bool:
-    """CFV'nin kendi yazdığı etkinlik (ör. cfv.uyanis: cfv=uyanis) → alınmaz, geri besleme olmasın."""
-    return bool(((e.get("extendedProperties") or {}).get("private") or {}).get("cfv"))
-
-
 def removed_past(changes: Path, present: set[str]) -> list[tuple[dict, str]]:
     """changes.jsonl → (olay, silinme_at): başlangıcı silinmeden önce olan, şu an anlık görüntüde
     olmayan silinmiş olaylar. Aynı olay birden çok kez silindiyse en son kayıt."""
@@ -83,8 +78,7 @@ def ingest(conn, path: Path | None = None) -> dict:
     rows += removed_past(path.parent / "changes.jsonl", present)
     for e, deleted_at in rows:
         cid = e["CalendarID"]
-        if (cid.endswith(SKIP_CALENDAR_SUFFIX) or e.get("status") == "cancelled" or not e.get("start")
-                or _ours(e)):
+        if cid.endswith(SKIP_CALENDAR_SUFFIX) or e.get("status") == "cancelled" or not e.get("start"):
             stats["skipped"] += 1
             continue
         start, all_day = _when(e["start"])
