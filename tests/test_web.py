@@ -593,7 +593,18 @@ def test_kuyruk_kimlik_sqlite_okur(store, tmp_path, monkeypatch):
         c.execute("INSERT INTO aday VALUES (3,'alias',?,?,?,?,0,0,'',?)",
                   (al["a"]["kind"], al["a"]["alias"], al["b"]["kind"], al["b"]["alias"],
                    json.dumps({"ortak_grup": 3, "ayni_gun": 41, "ortak_kisi": -1, "metin": "serbest"})))
+        al2 = kuyruk.kartlar(store, "alias")["items"][1]                 # aynı çift Instagram adayı olarak da gelir
+        c.execute("INSERT INTO aday VALUES (5,'instagram',?,?,?,?,9,0.8,'ad',?)",
+                  (al2["a"]["kind"], al2["a"]["alias"], al2["b"]["kind"], al2["b"]["alias"],
+                   json.dumps({"gorunen_ad": "x", "dm": 4, "ortak_grup": 2})))
     monkeypatch.setenv("CFV_KIMLIK", str(p))
+    ig = kuyruk.kartlar(store, "instagram")["items"]
+    assert len(ig) == 1 and ig[0]["ozet"]["kanit"] == {"ortak_grup": 2}       # düz kanıt alanı kanit'e taşınır
+    assert al2["id"] not in {x["id"] for x in kuyruk.kartlar(store)["items"]}  # ad kartı çift görünmez
+    rid = store.decide((al2["a"]["kind"], al2["a"]["alias"]), (al2["b"]["kind"], al2["b"]["alias"]), "same")
+    K = kuyruk.kartlar(store)
+    assert not K["sayilar"]["instagram"] and rid in {x["karar_id"] for x in K["son"]}   # karar sonrası geri alınabilir
+    store.decisions.undo(rid)
     ys = kuyruk.kartlar(store, "yuz")["items"]
     k = next(x for x in kuyruk.kartlar(store, "alias")["items"] if x["id"] == al["id"])
     assert k["ozet"]["kanit"] == {"ortak_grup": 3, "ayni_gun": 41}          # yalnız bilinen pozitif sayılar

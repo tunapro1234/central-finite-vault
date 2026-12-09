@@ -108,16 +108,25 @@ def kartlar(store, tur: str = "hepsi") -> dict:
         raise ValueError
     m = store.model()
     eff = store.decisions.effective()
-    items, son, kanit = [], [], {}
-    for x in adaylar(store, alias_dahil=True):
+    items, son, kanit, kart_cift = [], [], {}, set()
+    A = adaylar(store, alias_dahil=True)
+    for x in A:
         if x["tur"] == "alias":
             kanit[ordered(x["a"], x["b"])] = _kanit(x["ozet"])
+    for x in A:
+        if x["tur"] == "alias":
             continue
         if x["a"] not in m.aliases:          # aday kişi bu veride yok
             continue
         if x["tur"] == "yuz" and not x["ozet"].get("kirpik"):   # yüzü görünmeyen kümeye karar verilemez
             continue
-        d = eff.get(ordered(x["a"], x["b"]))
+        cift = ordered(x["a"], x["b"])
+        kart_cift.add(cift)
+        d = eff.get(cift)
+        if not d and x["b"] in m.aliases and m.canon_of_key.get(x["b"]) == m.canon_of_key.get(x["a"]):
+            continue                         # kararsız ama iki taraf zaten aynı kişide
+        if x["tur"] == "instagram":          # kanıt alanları ozet'te düz gelir; ad kartıyla aynı biçime getir
+            x["ozet"] = {**x["ozet"], "kanit": _kanit(x["ozet"]) or kanit.get(cift, {})}
         kart = {"id": x["id"], "tur": x["tur"], "etki": x["etki"], "guven": round(x["guven"], 2), "yontem": x["yontem"],
                 "a": _taraf(store, m, x["a"]), "b": {"kind": x["b"][0], "alias": x["b"][1]}, "ozet": x["ozet"]}
         if d:
@@ -126,6 +135,8 @@ def kartlar(store, tur: str = "hepsi") -> dict:
             items.append(kart)
     sent_kanit = store.require_synthetic and not (kimlik_yolu() and kimlik_yolu().exists())
     for v in store.matches("pending")["items"]:
+        if ordered((v["a"]["kind"], v["a"]["alias"]), (v["b"]["kind"], v["b"]["alias"])) in kart_cift:
+            continue                         # aynı çift yüz/Instagram kartı olarak zaten var (daha zengin özetle)
         top = sum(v["a"]["totals"].values()) + sum(v["b"]["totals"].values())
         if sent_kanit:                       # örnek veri: kartların üçte ikisine belirlenimci sahte kanıt
             h = sum(map(ord, v["a"]["alias"] + v["b"]["alias"]))
