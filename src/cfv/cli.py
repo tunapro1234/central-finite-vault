@@ -24,6 +24,7 @@ SOURCES = {
     "whatsapp-kopru": "whatsapp_kopru",  # whatsapp'tan sonra: iPhone'daki stanza id'ler atlanır
     "instagram": "instagram",  # Meta dışa aktarımı (raw/instagram-<tarih>/_zips)
     "instagram-canli": "instagram_canli",  # instagram'dan sonra: dışa aktarımın kapsadığı günler atlanır
+    "instagram-izleme": "instagram_izleme",  # izlenen reels/gönderi/hikâye + kaydedilenler (yalnız zaman, hesap)
     "callhistory": "callhistory",  # whatsapp'tan sonra: CallKit WhatsApp aramaları çift sayılmasın
     "zepp": "zepp",
     "health": "health",  # zepp'ten sonra: zepp.py'nin kapsadığı günler Sağlık'tan tekrar alınmasın

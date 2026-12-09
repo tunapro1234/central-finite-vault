@@ -139,3 +139,32 @@ def test_new_export_replaces_old(data):
     s = ig.ingest(conn)
     assert s["eski_disaktarim_silinen"] == 7
     assert conn.execute("SELECT count(*) FROM event WHERE kind='instagram'").fetchone()[0] == 7
+
+
+def test_izleme(data):
+    from cfv.sources import instagram_izleme as iz
+    z = make_zip(data)
+
+    def rec(ts, user):
+        return {"timestamp": ts, "media": [], "fbid": "1", "label_values": [
+            {"label": "URL", "value": "https://example.invalid/x", "href": "https://example.invalid/x"},
+            {"label": "Caption", "value": "gizli kalmalı"},
+            {"title": "Owner", "dict": [{"dict": [{"label": "URL", "value": "u"}, {"label": "Name", "value": "N"},
+                                                 {"label": "Username", "value": user}], "title": ""}]}]}
+    with zipfile.ZipFile(z, "a") as zf:
+        zf.writestr("ads_information/ads_and_topics/videos_watched.json",
+                    json.dumps([rec(1762900000, "Hesap.A"), rec(1762900000, "Hesap.A"), rec(1762900500, "b")]))
+        zf.writestr("your_instagram_activity/saved/saved_posts.json", json.dumps([rec(1500000000, "c")]))
+        zf.writestr("your_instagram_activity/story_interactions/stories_viewed.json",
+                    json.dumps([{"timestamp": 1762900100, "label_values": []}]))
+    conn = db.connect()
+    conn.executescript(db.schema_sql())
+    s = iz.ingest(conn)
+    assert s["izleme_video"]["n"] == 3 and s["kaydetme_gonderi"]["n"] == 1 and s["izleme_hikaye"]["hesapsiz"] == 1
+    assert s["izleme_gonderi"] is None
+    rows = conn.execute("SELECT e.kind, json_extract(payload,'$.tur'), json_extract(payload,'$.hesap'), title, body "
+                        "FROM event e JOIN source s ON s.id=e.source_id WHERE s.kind='instagram-izleme'").fetchall()
+    assert ("izleme", "video", "hesap.a", None, None) in rows and ("kaydetme", "gonderi", "c", None, None) in rows
+    assert "gizli" not in json.dumps(rows)
+    assert iz.ingest(conn)["izleme_video"]["n"] == 3
+    assert conn.execute("SELECT count(*) FROM event WHERE kind IN ('izleme','kaydetme')").fetchone()[0] == 5
