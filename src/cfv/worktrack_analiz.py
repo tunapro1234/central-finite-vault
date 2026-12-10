@@ -193,6 +193,12 @@ def ogrenme_konulari(d: Path | None = None) -> list[str]:
         for c in veri.get("courses") or []:
             if isinstance(c, dict) and isinstance(c.get("code"), str):
                 ham.append(c["code"])
+        # Belgenin geri kalanından YALNIZ çok kelimeli ifadeler ("static equilibrium", "autocad tutorial"):
+        # tek kelimeler orada elenmemiştir, çok kelimeli olanın yanlış eşleşmesi pratikte yok. Böylece
+        # liste sahibi uzun ifadeyi courses[].en'e yazdığında da yakalanır, konular'a kopyalaması gerekmez.
+        gerisi: list[str] = []
+        dus({k: v for k, v in veri.items() if k != "konular"}, gerisi)
+        ham += [t for t in gerisi if len(t.split()) >= 2]
     else:
         try:
             dus(veri, ham)

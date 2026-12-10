@@ -482,3 +482,16 @@ def test_ogrenme_elenmis_konular_listesi_onceliklidir(tmp_path):
     assert c("google-chrome", "eigenvector nedir - YouTube") == "video-ders"
     assert c("google-chrome", "ABC101 vize cozumu - YouTube") == "video-ders"
     assert c("google-chrome", "The Matrix - final sahne - YouTube") == "video"
+
+
+def test_ogrenme_cok_kelimeli_ifadeler_konular_disindan_da_alinir(tmp_path):
+    """Liste sahibi uzun ifadeyi courses[].en'e yazarsa da yakalanır; tek kelimeler alınmaz."""
+    (tmp_path / "ogrenme.json").write_text(json.dumps({
+        "konular": ["eigenvector"],
+        "courses": [{"code": "ABC101", "en": ["static equilibrium", "matrix", "final"]}]}, ensure_ascii=False))
+    k = wa.ogrenme_konulari(tmp_path)
+    assert "static equilibrium" in k and "abc101" in k
+    assert "matrix" not in k and "final" not in k
+    c = wa.Kategorici(wa.load_extra(tmp_path))
+    assert c("google-chrome", "static equilibrium problem - YouTube") == "video-ders"
+    assert c("google-chrome", "sezon finali - YouTube") == "video"
