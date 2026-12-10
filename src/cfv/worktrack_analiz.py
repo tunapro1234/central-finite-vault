@@ -54,11 +54,11 @@ EGITIM = (r"(?-i:\b[A-Z]{2,4}[ _-]?\d{2,3}\b)|lecture|\bders\b|dersi\b|konu anla
           r"khan academy|mit ocw|ocw\.mit|coursera|\bedx\b|udemy|nptel|üniversite|universite|academy|"
           r"3blue1brown|veritasium|numberphile|computerphile|organic chemistry tutor|professor leonard|"
           r"slide\.tunapro\.xyz|"
-          r"linear algebra|lineer cebir|calculus|kalkülüs|kalkulus|türev|turev|integral|matris|matrix|"
+          r"linear algebra|lineer cebir|calculus|kalkülüs|kalkulus|türev|turev|integral|matris|matrix theory|matrix algebra|"
           r"diferansiyel|differential equation|olasılık|olasilik|probability|istatistik|statistics|"
           r"trigonometri|logaritma|geometri|\bgeometry\b|fourier|laplace|vektör|\bvectors?\b|"
           r"termodinamik|thermodynamic|statics|dynamics|mukavemet|akışkan|akiskan|fluid mechanic|"
-          r"devre|\bcircuit|elektromanyetik|electromagnet|sinyal|\bsignals?\b|transistor|mikroişlemci|"
+          r"devre|\bcircuit|elektromanyetik|electromagnet|sinyal işleme|signal processing|transistor|mikroişlemci|"
           r"microprocessor|algoritma|algorithm|veri yapı|data structure|derleyici|compiler|"
           r"işletim sistemi|operating system|machine learning|makine öğrenme|neural network|sinir ağı|"
           r"fizik|\bphysics\b|kimya|\bchemistry\b|biyoloji|\bbiology\b|kuantum|quantum|"
@@ -159,6 +159,7 @@ def ogrenme_konulari(d: Path | None = None) -> list[str]:
     /srv/ders/plan/ogreniyor.json'a sembolik bağ). Şema esnek: JSON'daki TÜM metinler konu sayılır,
     yalnız konu olmayan alanlar (updated, status, until, _about...) atlanır. Böylece ders-main'in
     courses[]{code,name,en[],tr[]} + fields[] + channels[] + generic[] düzeni de, düz liste de çalışır.
+    Belgede üst seviye "konular" listesi varsa yalnız o (+ ders kodları) kullanılır: o liste elenmiştir.
     Dosya yoksa/bozuksa boş liste (kurallar aynen devam eder)."""
     p = Path(os.environ["CFV_OGRENME_JSON"]) if os.environ.get("CFV_OGRENME_JSON") \
         else (d or out_dir()) / "ogrenme.json"
@@ -178,10 +179,25 @@ def ogrenme_konulari(d: Path | None = None) -> list[str]:
                 dus(v, out)
 
     try:
-        ham: list[str] = []
-        dus(json.loads(p.read_text()), ham)
-    except (OSError, ValueError, RecursionError):
+        veri = json.loads(p.read_text())
+    except (OSError, ValueError):
         return []
+    ham: list[str] = []
+    # Üstte elenmiş düz bir "konular" listesi varsa YALNIZ onu kullan: listeyi üreten (ders-main) kısa ve
+    # çok anlamlı kelimeleri (matrix, final, limit, series) bile bile ayıklıyor; tüm belgeyi taramak onları
+    # courses[].en üzerinden geri getirir ve "The Matrix" film başlığı ders sayılır. Ders kodları eklenir:
+    # başlıkta geçtiğinde yanılma payı yok.
+    if isinstance(veri, dict) and isinstance(veri.get("konular"), list) \
+            and any(isinstance(x, str) for x in veri["konular"]):
+        dus(veri["konular"], ham)
+        for c in veri.get("courses") or []:
+            if isinstance(c, dict) and isinstance(c.get("code"), str):
+                ham.append(c["code"])
+    else:
+        try:
+            dus(veri, ham)
+        except RecursionError:
+            return []
     gor, out = set(), []
     for t in ham:
         t = " ".join(t.split()).strip().lower()

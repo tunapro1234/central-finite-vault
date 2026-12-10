@@ -467,3 +467,18 @@ def test_ogrenme_ders_main_semasi(tmp_path):
     c = wa.Kategorici(wa.load_extra(tmp_path))
     assert c("google-chrome", "sample topic explained - YouTube") == "video-ders"
     assert c("google-chrome", "2026-12-14 vlog - YouTube") == "video"
+
+
+def test_ogrenme_elenmis_konular_listesi_onceliklidir(tmp_path):
+    """Üstte düz "konular" varsa yalnız o kullanılır (+ ders kodları): courses[].en içindeki
+    çok anlamlı kelimeler ("matrix" → "The Matrix" filmi) geri sızmasın."""
+    (tmp_path / "ogrenme.json").write_text(json.dumps({
+        "konular": ["eigenvector", "gram-schmidt"],
+        "courses": [{"code": "ABC101", "en": ["matrix", "final", "limit"]}],
+        "generic": ["series"]}, ensure_ascii=False))
+    k = wa.ogrenme_konulari(tmp_path)
+    assert k == ["eigenvector", "gram-schmidt", "abc101"]
+    c = wa.Kategorici(wa.load_extra(tmp_path))
+    assert c("google-chrome", "eigenvector nedir - YouTube") == "video-ders"
+    assert c("google-chrome", "ABC101 vize cozumu - YouTube") == "video-ders"
+    assert c("google-chrome", "The Matrix - final sahne - YouTube") == "video"
