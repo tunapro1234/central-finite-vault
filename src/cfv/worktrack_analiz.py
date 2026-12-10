@@ -155,22 +155,24 @@ OGRENME_EN_KISA = 3           # 1-2 harfli konu her şeye uyar, alınmaz
 def ogrenme_konulari(d: Path | None = None) -> list[str]:
     """Tuna'nın öğrendiği/öğrenmek istediği konular (ders-main üretir; REPO DIŞI, yalnız yerelde).
 
-    Yol: $CFV_OGRENME_JSON ya da data/processed/worktrack/ogrenme.json. Şema esnek — düz liste,
-    {"konular": [...]} ya da {"ogrendi": [...], "ogrenmek_istiyor": [...]}; öğeler string ya da
-    {"ad"/"konu"/"baslik": "..."} olabilir. Dosya yoksa/bozuksa boş liste (kurallar aynen devam eder)."""
+    Yol: $CFV_OGRENME_JSON ya da data/processed/worktrack/ogrenme.json (ders-main'in ürettiği
+    /srv/ders/plan/ogreniyor.json'a sembolik bağ). Şema esnek: JSON'daki TÜM metinler konu sayılır,
+    yalnız konu olmayan alanlar (updated, status, until, _about...) atlanır. Böylece ders-main'in
+    courses[]{code,name,en[],tr[]} + fields[] + channels[] + generic[] düzeni de, düz liste de çalışır.
+    Dosya yoksa/bozuksa boş liste (kurallar aynen devam eder)."""
     p = Path(os.environ["CFV_OGRENME_JSON"]) if os.environ.get("CFV_OGRENME_JSON") \
         else (d or out_dir()) / "ogrenme.json"
+
+    # Konu olmayan alanlar: tarih/durum/açıklama başlıkta geçerse yanlış eşleşir.
+    atla = {"_about", "about", "updated", "status", "until", "from", "note", "aciklama", "açıklama", "url"}
 
     def dus(x, out):
         if isinstance(x, str):
             out.append(x)
         elif isinstance(x, dict):
-            for k in ("ad", "konu", "baslik", "title", "name"):
-                if isinstance(x.get(k), str):
-                    out.append(x[k])
-                    return
-            for v in x.values():
-                dus(v, out)
+            for k, v in x.items():
+                if str(k).lower() not in atla:
+                    dus(v, out)
         elif isinstance(x, list):
             for v in x:
                 dus(v, out)

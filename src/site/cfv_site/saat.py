@@ -151,7 +151,8 @@ def odak_gercek() -> list[tuple[float, float, str]]:
 def video_gercek() -> list[tuple[float, float]]:
     """Ham worktrack satırları → birleşik video aralıkları (başlık bellekte kalır). kategori_gunluk.tsv imzasıyla önbellekli:
     analiz her yeni çekimden sonra o dosyayı yeniden yazar."""
-    imza = _imza(_wt_dir() / "kategori_gunluk.tsv", _wt_dir() / "kategori.json")
+    imza = _imza(_wt_dir() / "kategori_gunluk.tsv", _wt_dir() / "kategori.json",
+                 _wt_dir() / "ogrenme.json")      # ders-main listesi değişince önbellek düşsün
     with _kilit:
         if _video_onb.get("imza") == imza:
             return _video_onb["v"]

@@ -449,3 +449,21 @@ def test_ogrenme_listesi_yoksa_sessizce_devam(tmp_path):
     assert wa.ogrenme_konulari(tmp_path) == []
     (tmp_path / "ogrenme.json").write_text(json.dumps(["ab", "  ", "kuantum optik"]))
     assert wa.ogrenme_konulari(tmp_path) == ["kuantum optik"]                        # 1-2 harfli atılır
+
+
+def test_ogrenme_ders_main_semasi(tmp_path):
+    """ders-main'in düzeni: courses[]{code,name,en[],tr[]} + fields[] + channels[] + generic[].
+
+    Konu olmayan alanlar (updated/status/until) konu listesine girmemeli."""
+    (tmp_path / "ogrenme.json").write_text(json.dumps({
+        "_about": "ornek", "updated": "2026-12-14",
+        "courses": [{"code": "ABC101", "name": "Ornek Ders", "status": "active", "until": "2026-12-14",
+                     "en": ["sample topic"], "tr": ["ornek konu"]}],
+        "fields": [{"name": "Ornek alan", "en": ["sample field"], "tr": []}],
+        "channels": ["Ornek Kanal"], "generic": ["lecture"]}, ensure_ascii=False))
+    k = wa.ogrenme_konulari(tmp_path)
+    assert "abc101" in k and "sample topic" in k and "ornek konu" in k and "ornek kanal" in k
+    assert "2026-12-14" not in k and "active" not in k and "ornek" not in k      # _about/status/until yok
+    c = wa.Kategorici(wa.load_extra(tmp_path))
+    assert c("google-chrome", "sample topic explained - YouTube") == "video-ders"
+    assert c("google-chrome", "2026-12-14 vlog - YouTube") == "video"
