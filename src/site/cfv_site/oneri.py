@@ -22,10 +22,10 @@ PLAN_GECIKME_DK = 15         # kural 3: plan bloğu başladıktan 15 dk sonra, s
 KURAL7_ESIK = 10             # dk: "normalin üstünde" demek için en az bu kadar fark
 # plan kategorisi → o işi sayan PC kategorileri (Diğer: hepsi sayılır → kural 3 tetiklenmez)
 PLAN_KAT_PC = {
-    "Ders": {"belge", "video", "ai", "ders"},
+    "Ders": {"belge", "video", "video-ders", "ai", "ders"},
     "Üretim": {"gelistirme", "agent", "terminal", "cad-3d", "ai"},
     "Operasyon": {"iletisim", "planlama", "toplanti", "dosya-gorsel", "sistem", "kayit-uzak"},
-    "Öğrenme": {"belge", "video", "ai", "web-diger", "arama"},
+    "Öğrenme": {"belge", "video", "video-ders", "ai", "web-diger", "arama"},
 }
 
 

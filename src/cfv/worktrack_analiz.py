@@ -12,7 +12,8 @@
   gece.tsv             00–06 kullanımı; gece, önceki günün tarihiyle anılır; uzun_tek_pencere_dk = > 1 sa tek pencere payı
   ozet.json            kapsam, toplamlar, "diğer" payı, kural sürümü
 Süreler yerel saat (Europe/Istanbul) gün/saat sınırında bölünür. Aktif = class "" ve "__idle__" dışı satırlar.
-Kategoriler kural tabanlı (KURALLAR, genel işaretler). Kişiye özel ek kurallar repo dışında:
+Kategoriler kural tabanlı (KURALLAR, genel işaretler). "video-ders" (eğitim içerikli video) DAGITICI
+değildir: odak sayılır, odak bloğunu bölmez. Kişiye özel ek kurallar repo dışında:
 data/processed/worktrack/kategori.json = [{"kategori": "...", "class": "regex", "baslik": "regex"}, ...] (önce bakılır).
 Önceki çıktı üzerine yazılmadan processed/worktrack/yedek/<tarih>/ altına alınır (günün ilk yedeği kalır).
 """
@@ -33,12 +34,39 @@ from cfv import db
 from cfv.sources import worktrack as wt
 from cfv.timeutil import DEFAULT_TZ
 
-KURAL_SURUM = 2
+KURAL_SURUM = 3
 # (kategori, class deseni, başlık deseni) — sırayla ilk eşleşen; desen None = her şey. Büyük/küçük harf duyarsız.
 BROWSER = r"google-chrome|chromium|firefox|brave|vivaldi|microsoft-edge|zen|librewolf"
+# Ders videosu dağıtıcı DEĞİLDİR (Tuna, 10 Ara 2026: "ders videosu izliyorum, ders çalışıyorum").
+# Yalnız GENEL işaretler; kişiye özel başlık/kanal adı buraya yazılmaz (repo public) — onlar
+# data/processed/worktrack/kategori.json'a. Ders kodu deseni büyük harf ister ((?-i:...)): "Top 100"
+# gibi başlıklar ders sayılmasın.
+VIDEO_SITE = r"youtube|vimeo|panopto|coursera|\bedx\b|udemy|khan academy|slide\.tunapro\.xyz"
+# Üç öbek: (1) ders/kurs biçimi, (2) bilinen eğitim kaynakları, (3) akademik konu sözcükleri.
+# Üçüncüsü gerekli: YouTube penceresinin başlığında KANAL ADI YOKTUR, yalnız video adı geçer —
+# 10 Ara 2026'da "Essence of linear algebra" bu yüzden eğlence sanılıp uyarı çıkmıştı.
+EGITIM = (r"(?-i:\b[A-Z]{2,4}[ _-]?\d{2,3}\b)|lecture|\bders\b|dersi\b|konu anlat|ünite|\bunite\b|"
+          r"çözümlü|cozumlu|soru çöz|soru coz|recitation|problem session|öğretim|ogretim|\bcourse\b|"
+          r"syllabus|ders notu|vize tekrar|final tekrar|\bchapter\b|\bbölüm \d|\blesson\b|\bproof\b|"
+          r"theorem|teorem|ispat|introduction to|intro to|explained|\bexercise\b|alıştırma|alistirma|"
+          r"khan academy|mit ocw|ocw\.mit|coursera|\bedx\b|udemy|nptel|üniversite|universite|academy|"
+          r"3blue1brown|veritasium|numberphile|computerphile|organic chemistry tutor|professor leonard|"
+          r"slide\.tunapro\.xyz|"
+          r"linear algebra|lineer cebir|calculus|kalkülüs|kalkulus|türev|turev|integral|matris|matrix|"
+          r"diferansiyel|differential equation|olasılık|olasilik|probability|istatistik|statistics|"
+          r"trigonometri|logaritma|geometri|\bgeometry\b|fourier|laplace|vektör|\bvectors?\b|"
+          r"termodinamik|thermodynamic|statics|dynamics|mukavemet|akışkan|akiskan|fluid mechanic|"
+          r"devre|\bcircuit|elektromanyetik|electromagnet|sinyal|\bsignals?\b|transistor|mikroişlemci|"
+          r"microprocessor|algoritma|algorithm|veri yapı|data structure|derleyici|compiler|"
+          r"işletim sistemi|operating system|machine learning|makine öğrenme|neural network|sinir ağı|"
+          r"fizik|\bphysics\b|kimya|\bchemistry\b|biyoloji|\bbiology\b|kuantum|quantum|"
+          r"organik kimya|organic chemistry|moleküler|molecular")
 KURALLAR: list[tuple[str, str | None, str | None]] = [
     ("toplanti", r"zoom|teams|webex|jitsi", None),
     ("toplanti", BROWSER, r"\bmeet\b|google meet|zoom|teams|webex|jitsi"),
+    # video-ders "video"dan ÖNCE: eğitim işareti taşıyan oynatma odak sayılır, dağıtıcı değil.
+    ("video-ders", r"mpv|vlc|celluloid|totem", EGITIM),
+    ("video-ders", BROWSER, rf"(?=.*(?:{VIDEO_SITE}))(?=.*(?:{EGITIM}))"),
     ("video", r"mpv|vlc|celluloid|totem", None),
     ("video", BROWSER, r"youtube|netflix|twitch|disney\+|prime video|mubi|exxen|blutv|puhutv|vimeo|dizi|film izle"),
     ("sosyal", BROWSER, r"(^|\W)x$|/ x\b|twitter|instagram|facebook|reddit|tiktok|linkedin|bluesky|threads"),

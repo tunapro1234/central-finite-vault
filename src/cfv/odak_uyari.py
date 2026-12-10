@@ -12,6 +12,9 @@ son anıdır; şimdiden en çok BILINMEYEN önceyse değerlendirilir, değilse "
 Canlı ek sinyal: sunucudaki tmux istemcilerinin (rush) son klavye/fare girdisi; son bilinen andan ya da son DONUS'tan
 beri girdi varsa Tuna agent terminalindedir → dağılma uyarısı yok.
 Kategoriler cfv.worktrack_analiz (KURALLAR + özel kategori.json); 1 sa'ten uzun tek pencere sayılmaz.
+Ders videosu (kategori "video-ders") dağıtıcı değil İŞ sayılır: eğitim işareti taşıyan YouTube/oynatıcı
+penceresi seriyi bozar, uyarı gelmez. Başlık yalnız platform adıysa içerik bilinmiyordur → eşik
+SERI_ESIK_BELIRSIZ'e uzar (hemen uyarma). Başlık metni belleğin dışına hiç çıkmaz.
 
 Kurallar (açıklanabilir; t1 = son bilinen an):
   (a) dagilma  dağıtıcı (video/sosyal/oyun) serisi ≥ SERI_ESIK. Seri başı: t1'den geriye, ≥ KIRIK_IS iş
@@ -27,7 +30,8 @@ da neden: önceki uyarıdan en az YENI_ARALIK sonra; zapping/agent kendi içinde
 
 Sessizlik: 23:30–06:30; veri 25 dk'dır gelmiyorsa; son pencere toplantı uygulamasıysa; o an takvimde (birincil,
 gog-ro salt-okur) insanlı etkinlik (toplantı/Çerçi/görüşme… ya da katılımcılı/Meet) ya da planlı boş zaman
-(mola/yemek/uyku/spor…; tüm gün tatil/izin) varsa. Takvim okunamazsa uyarı gider (günlüğe yazılır).
+(mola/yemek/uyku/spor…; tüm gün tatil/izin) varsa; dağılma uyarısı ayrıca takvimde saatli ders/çalışma
+bloğu varsa gitmez. Takvim okunamazsa uyarı gider (günlüğe yazılır).
 Metin: kategori + şu anki seri süresi; varyantlar döngüyle seçilir. Durum: data/processed/worktrack/odak-uyari.json.
 Ham pencere başlığı / video adı hiçbir çıktıya yazılmaz. cfv.sqlite'a hiç dokunulmaz.
 """
@@ -62,7 +66,15 @@ KIRIK_BOS = 8 * 60              # ... ya da dağıtıcısız (nötr/boşta/veri 
 SON_DAG = 3 * 60                # "hâlâ" penceresi
 DONUS = 4 * 60                  # işe dönüş: son 4 dk'da ≥ 2 dk iş ya da tmux girdisi
 DONUS_IS = 2 * 60
-IS = {"gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama"}
+IS = {"gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama", "video-ders"}
+# Başlık okunamıyorsa (yalnız platform adı ya da boş) video ders mi eğlence mi bilinmez: hemen uyarma,
+# eşiği uzat (Tuna, 10 Ara 2026). Başlık metni yalnız burada, bellekte kullanılır; hiçbir çıktıya yazılmaz.
+SERI_ESIK_BELIRSIZ = 25 * 60
+BELIRSIZ_PAY = 0.5
+_PLATFORM_RE = re.compile(r"^(?:youtube|youtube music|netflix|twitch|vimeo|disney\+?|prime video|mubi|exxen|"
+                          r"blutv|puhutv|mpv|vlc|video|watch|izle|oynat)?$", re.I)
+_KUYRUK_RE = re.compile(r"\s[-—–]\s(?:youtube|youtube music|netflix|twitch|vimeo|google chrome|chromium|"
+                        r"mozilla firefox|firefox|brave|vivaldi)$", re.I)
 # (b), (c)
 OLCUM = 15 * 60
 SON = 5 * 60
@@ -88,6 +100,10 @@ INSAN_RE = re.compile(r"çerçi|cerci|toplant[ıi]|meeting|görüşme|gorusme|\b
 MOLA_RE = re.compile(r"mola|yeme[kğ]|öğle|ogle|kahvalt|lunch|dinner|\bbreak\b|dinlen|boş zaman|bos zaman|serbest|"
                      r"şekerleme|sekerleme|\bnap\b|uyku|spor|yürüyüş|yuruyus|antrenman|\bgym\b|tatil|izin", re.I)
 TATIL_RE = re.compile(r"tatil|izin|bayram|\boff\b", re.I)
+# Takvimde ders/çalışma bloğu varsa video dağılma sayılmaz: başlık sözlüğü eksik kalsa bile
+# "ders çalışıyorum" bilgisi takvimden gelir (Tuna, 10 Ara 2026).
+DERS_RE = re.compile(r"(?-i:\b[A-Z]{2,4}[ _-]?\d{3}\b)|\bders\b|dersi\b|lecture|\bcourse\b|ödev|odev|"
+                     r"çalışma|calisma|\bstudy\b|sınav|sinav|vize|final|quiz|lab\b|tekrar", re.I)
 GOG = os.environ.get("CFV_GOG", str(db.REPO_ROOT / "src" / "gsync" / "gog-ro"))
 BP_TTL = 3600
 
@@ -281,6 +297,17 @@ def seri(w: list[tuple[float, float, str]], t1: float) -> dict | None:
     return {"bas": bas, "sn": t1 - bas, "pay": dag / (t1 - bas) if t1 > bas else 0.0, "kat": kat.most_common(1)[0][0]}
 
 
+def baslik_belirsiz(title: str | None) -> bool:
+    """Başlık içerik hakkında hiçbir şey söylemiyor mu? (boş ya da yalnız platform adı)"""
+    t = (title or "").strip()
+    for _ in range(3):                       # "Ad - YouTube - Google Chrome" gibi zincirli ekler
+        t2 = _KUYRUK_RE.sub("", t).strip()
+        if t2 == t:
+            break
+        t = t2
+    return bool(_PLATFORM_RE.match(t))
+
+
 def _gecis(w) -> int:
     return sum(1 for (_, _, a), (_, _, b) in zip(w, w[1:]) if a.get("class") != b.get("class"))
 
@@ -303,8 +330,16 @@ def _koklar(rows, t0, t1, cat, hy, min_sn) -> list[str]:
 
 def olc(rows: list[dict], t1: float, cat, hy: Hiyerarsi | None) -> dict:
     """t1'de (son bilinen an) biten ölçüler. Yalnız kategori ve sayılar; başlık içermez."""
-    w = [(s, e, cat(r.get("class"), r.get("title"))) for s, e, r in pencere(rows, t1 - GERI, t1)]
+    pw = pencere(rows, t1 - GERI, t1)
+    w = [(s, e, cat(r.get("class"), r.get("title"))) for s, e, r in pw]
     sr = seri(w, t1)
+    # Seri içinde başlığı okunamayan dağıtıcı sürenin payı (yalnız sayı dışarı çıkar, başlık değil).
+    belirsiz = 0.0
+    if sr and sr["sn"] > 0:
+        for (s, e, r), (_, _, k) in zip(pw, w):
+            if k in wa.DAGITICI and e > sr["bas"] and baslik_belirsiz(r.get("title")):
+                belirsiz += min(e, t1) - max(s, sr["bas"])
+        belirsiz /= sr["sn"]
     son_dag = sum(min(e, t1) - max(s, t1 - SON_DAG) for s, e, k in w if k in wa.DAGITICI and e > t1 - SON_DAG)
     son_is = sum(min(e, t1) - max(s, t1 - DONUS) for s, e, k in w if k in IS and e > t1 - DONUS)
     akt, hiz = _hiz(rows, t1 - OLCUM, t1)
@@ -327,12 +362,14 @@ def olc(rows: list[dict], t1: float, cat, hy: Hiyerarsi | None) -> dict:
             "son_dag": round(son_dag / SON_DAG, 2), "son_is_dk": round(son_is / 60, 1),
             "aktif_dk": round(akt / 60, 1), "gecis_saat": round(hiz, 1), "son_aktif_dk": round(son_akt / 60, 1),
             "son_gecis_saat": round(son_hiz, 1), "zap_dk": zap * SON // 60, "odak_blogu": bool(odak),
+            "belirsiz_pay": round(belirsiz, 2),
             "kok": kok, "son_kok": son_kok}
 
 
 def nedenler(m: dict) -> list[str]:
     out = []
-    if (m["seri_dk"] * 60 >= SERI_ESIK and m["seri_pay"] >= SERI_PAY and m["son_dag"] >= 0.5
+    esik = SERI_ESIK_BELIRSIZ if m.get("belirsiz_pay", 0.0) >= BELIRSIZ_PAY else SERI_ESIK
+    if (m["seri_dk"] * 60 >= esik and m["seri_pay"] >= SERI_PAY and m["son_dag"] >= 0.5
             and m["son_is_dk"] * 60 < DONUS_IS):
         out.append("dagilma")
     if (m["aktif_dk"] * 60 >= MIN_AKTIF and m["gecis_saat"] > GECIS_ESIK and not m["odak_blogu"]
@@ -412,6 +449,11 @@ def insan_etkinligi(events: list[dict], now: dt.datetime) -> bool:
 def planli_bosluk(events: list[dict], now: dt.datetime) -> bool:
     """O an takvimde planlı boş zaman mı: saatli mola/yemek/uyku/spor… ya da tüm gün tatil/izin."""
     return any((MOLA_RE if saatli else TATIL_RE).search(_txt(e)) for e, saatli in _simdiki(events, now))
+
+
+def ders_etkinligi(events: list[dict], now: dt.datetime) -> bool:
+    """O an takvimde saatli bir ders/çalışma bloğu var mı (tüm gün etkinlikleri sayılmaz)."""
+    return any(saatli and DERS_RE.search(_txt(e)) for e, saatli in _simdiki(events, now))
 
 
 def takvim(now: dt.datetime) -> list[dict]:
@@ -506,6 +548,8 @@ def karar(rows: list[dict], now: dt.datetime, state: dict, cat, hy, *, geldi: fl
             return {**out, "karar": "yok", "sebep": "takvimde-insan"}
         if planli_bosluk(ev, now):
             return {**out, "karar": "yok", "sebep": "takvimde-mola"}
+        if neden == "dagilma" and ders_etkinligi(ev, now):
+            return {**out, "karar": "yok", "sebep": "takvimde-ders"}
     except Exception as e:  # takvim okunamazsa uyarı gider; sebep günlüğe
         out["takvim_hata"] = f"{type(e).__name__}: {str(e)[:120]}"
     tur = "dagilma_sert" if neden == "dagilma" and seviye >= 2 else neden

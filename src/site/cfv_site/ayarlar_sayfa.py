@@ -18,7 +18,7 @@ ETIKET = {
     "dun": "Dün", "hafta": "Bu hafta", "model": "Model", "ders": "Ders hedefi",
     "her_gun": "Her gün", "pazartesi": "Pazartesi", "kapali": "Kapalı",
     "gelistirme": "Geliştirme", "agent": "Agent", "terminal": "Terminal", "cad-3d": "CAD", "belge": "Belge",
-    "ai": "AI", "planlama": "Planlama", "iletisim": "İletişim", "toplanti": "Toplantı", "video": "Video",
+    "ai": "AI", "planlama": "Planlama", "iletisim": "İletişim", "toplanti": "Toplantı", "video": "Video", "video-ders": "Ders videosu",
 }
 # hakem ölçü türü → (JS biçim türü, adım çarpanı yok: değer doğal birimde gider)
 HEDEF_TUR = {"sa": "sa", "pay": "pay", "gun": "gun", "dkgun": "dkgun", "adet": "adet"}

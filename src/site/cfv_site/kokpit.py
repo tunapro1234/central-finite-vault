@@ -34,11 +34,11 @@ ELLE_AD = {"odak": "Odak", "ders": "Ders", "uretim": "Üretim", "operasyon": "Op
            "diger": "Diğer"}
 PLAN_KOD = {"Ders": "ders", "Üretim": "uretim", "Operasyon": "operasyon", "Öğrenme": "ogrenme", "Diğer": "diger"}
 KAT_AD = {"gelistirme": "Geliştirme", "agent": "Agent", "terminal": "Terminal", "ai": "AI", "belge": "Belge",
-          "cad-3d": "CAD", "planlama": "Planlama", "iletisim": "İletişim", "toplanti": "Toplantı", "video": "Video",
+          "cad-3d": "CAD", "planlama": "Planlama", "iletisim": "İletişim", "toplanti": "Toplantı", "video": "Video", "video-ders": "Ders videosu",
           "sosyal": "Sosyal medya", "oyun": "Oyun", "alisveris": "Alışveriş", "arama": "Arama", "web-bos": "Web",
           "web-diger": "Web", "dosya-gorsel": "Dosyalar", "kayit-uzak": "Uzak masaüstü", "sistem": "Sistem",
           "diger": "Diğer"}
-IS = {"gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama"}
+IS = {"gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama", "video-ders"}
 BAND_HAFTA, BAND_MIN_GUN, BAND_YEDEK_GUN = 8, 8, 28
 BASLANGIC_SAAT, BASLANGIC_SURE = 11.0, 1.5
 VERI_ESKI_DK = 45

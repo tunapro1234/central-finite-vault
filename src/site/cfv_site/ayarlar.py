@@ -32,9 +32,9 @@ SEMA: dict[str, tuple] = {
     "ogle_bit": ("saat", (12.0, 17.0, 0.25), 15.0),
     "mola_hedef": ("dk", (20, 90, 5), 40),
     "plan_gecikme": ("dk", (5, 60, 5), 15),                # oneri.PLAN_GECIKME_DK
-    "odak_isler": ("coklu", ("gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama", "iletisim",
-                             "toplanti", "video"),
-                   ("gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama")),
+    "odak_isler": ("coklu", ("gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama", "video-ders",
+                             "iletisim", "toplanti", "video"),
+                   ("gelistirme", "agent", "terminal", "cad-3d", "belge", "ai", "planlama", "video-ders")),
     "daginik_esik": ("dk", (4, 20, 1), 8),                 # oneri.KURAL4_EN_AZ: son 20 dk'nın en az bu kadarı dağınık
     "mola_bildirim": ("anahtar", None, True),
     "mola_bildirim_dk": ("dk", (20, 120, 5), 45),

@@ -354,3 +354,75 @@ def test_main_gelis_ani_current_json(tmp_path, monkeypatch, capsys):
     (ou.SRC / "current.json").write_text("{}")
     assert ou.main(["--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out).get("sebep") != "veri-eski"
+
+
+# ---- ders videosu (Tuna, 10 Ara 2026: "ders videosu izliyorum, ders çalışıyorum") --------------------------
+
+DERS = ("firefox", "CE243 Lecture 7 - Finite State Machines - YouTube")
+DERS_MPV = ("mpv", "ENGG110 ders 4.mp4")
+BELIRSIZ = ("firefox", "YouTube")
+
+
+def test_ders_videosu_dagitici_degil():
+    """Eğitim işaretli video kategorisi video-ders; DAGITICI değil, odak_uyari için İŞ."""
+    assert CAT(*DERS) == "video-ders" and CAT(*DERS_MPV) == "video-ders"
+    assert CAT(*VIDEO) == "video"
+    assert "video-ders" not in wa.DAGITICI and "video-ders" in ou.IS
+
+
+def test_ders_videosu_uyari_vermez():
+    now = at(15)
+    rows = seq(now.timestamp() - 45 * 60, [(45, *DERS)])
+    assert "dagilma" not in ou.nedenler(k(rows, now)["olcum"])
+
+
+def test_ayni_sure_eglence_videosu_uyari_verir():
+    """Aynı süre, aynı uygulama — yalnız başlık farklı: eğlence videosu hâlâ uyarır."""
+    now = at(15)
+    rows = seq(now.timestamp() - 45 * 60, [(45, *VIDEO)])
+    assert "dagilma" in ou.nedenler(k(rows, now)["olcum"])
+
+
+def test_ders_videosu_seriyi_bozar():
+    """Dağıtıcı → ders videosu → dağıtıcı: ders arası seriyi keser, seri yalnız son parçadır."""
+    now = at(15)
+    rows = seq(now.timestamp() - 60 * 60, [(20, *VIDEO), (25, *DERS), (15, *VIDEO)])
+    m = k(rows, now)["olcum"]
+    assert m["seri_dk"] <= 16
+
+
+def test_baslik_belirsizse_esik_uzar():
+    """Başlık yalnız platform adıysa içerik bilinmiyor: 20 dk'da uyarmaz, 30 dk'da uyarır."""
+    assert ou.baslik_belirsiz("YouTube") and ou.baslik_belirsiz("Netflix - Google Chrome")
+    assert not ou.baslik_belirsiz("ornek dizi - YouTube")
+    now = at(15)
+    m20 = k(seq(now.timestamp() - 20 * 60, [(20, *BELIRSIZ)]), now)["olcum"]
+    assert m20["belirsiz_pay"] >= ou.BELIRSIZ_PAY and "dagilma" not in ou.nedenler(m20)
+    m30 = k(seq(now.timestamp() - 30 * 60, [(30, *BELIRSIZ)]), now)["olcum"]
+    assert "dagilma" in ou.nedenler(m30)
+
+
+def test_ders_basligi_durumda_yazmaz():
+    """Başlık metni hiçbir çıktıya sızmaz (repo public)."""
+    now = at(15)
+    r = k(seq(now.timestamp() - 45 * 60, [(45, *DERS)]), now)
+    assert "CE243" not in json.dumps(r, ensure_ascii=False)
+
+
+def test_kanal_adi_olmadan_akademik_baslik():
+    """YouTube başlığında kanal adı geçmez; konu sözcüğü tek işaret olabilir (10 Ara 2026 vakası)."""
+    assert CAT("google-chrome", "(160) Vectors | Chapter 1, Essence of linear algebra - YouTube") == "video-ders"
+    assert CAT("google-chrome", "Top 100 Hits 2026 - YouTube") == "video"
+    assert CAT("google-chrome", "ornek dizi 3. bolum fragman - YouTube") == "video"
+
+
+def test_takvimde_ders_blogu_uyariyi_keser():
+    now = at(15)
+    rows = seq(now.timestamp() - 45 * 60, [(45, *VIDEO)])
+    ev = [{"summary": "CE243 ders çalışma", "start": {"dateTime": at(14).isoformat()},
+           "end": {"dateTime": at(17).isoformat()}}]
+    assert ou.ders_etkinligi(ev, now)
+    r = k(rows, now, takvim_fn=lambda n: ev)
+    assert r["karar"] == "yok" and r["sebep"] == "takvimde-ders"
+    bos = k(rows, now, takvim_fn=bos_takvim)
+    assert bos["karar"] == "gonder"
