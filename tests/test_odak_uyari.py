@@ -426,3 +426,26 @@ def test_takvimde_ders_blogu_uyariyi_keser():
     assert r["karar"] == "yok" and r["sebep"] == "takvimde-ders"
     bos = k(rows, now, takvim_fn=bos_takvim)
     assert bos["karar"] == "gonder"
+
+
+# ---- ders-main öğrenme listesi (Tuna, 10 Ara 2026: "öğrenmek istediğim yönde bir videoysa problem olmamalı")
+
+def test_ogrenme_listesi_video_ders_yapar(tmp_path, monkeypatch):
+    """Liste repo dışında, yereldedir; şeması esnektir; yoksa kurallar aynen devam eder."""
+    (tmp_path / "ogrenme.json").write_text(json.dumps(
+        {"ogrendi": ["lineer cebir"], "ogrenmek_istiyor": [{"ad": "kontrol teorisi"}, {"konu": "FPGA"}]},
+        ensure_ascii=False))
+    assert wa.ogrenme_konulari(tmp_path) == ["lineer cebir", "kontrol teorisi", "fpga"]
+    c = wa.Kategorici(wa.load_extra(tmp_path))
+    assert c("google-chrome", "kontrol teorisi giris - YouTube") == "video-ders"
+    assert c("mpv", "FPGA ile tasarim.mp4") == "video-ders"
+    assert c("google-chrome", "ornek eglence videosu - YouTube") == "video"
+    assert c("google-chrome", "github.com - kontrol teorisi repo") == "gelistirme"   # video sitesi değil
+
+
+def test_ogrenme_listesi_yoksa_sessizce_devam(tmp_path):
+    assert wa.ogrenme_konulari(tmp_path) == [] and wa.ogrenme_kurallari(tmp_path) == []
+    (tmp_path / "ogrenme.json").write_text("bozuk json {{")
+    assert wa.ogrenme_konulari(tmp_path) == []
+    (tmp_path / "ogrenme.json").write_text(json.dumps(["ab", "  ", "kuantum optik"]))
+    assert wa.ogrenme_konulari(tmp_path) == ["kuantum optik"]                        # 1-2 harfli atılır

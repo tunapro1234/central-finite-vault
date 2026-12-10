@@ -15,6 +15,8 @@ Süreler yerel saat (Europe/Istanbul) gün/saat sınırında bölünür. Aktif =
 Kategoriler kural tabanlı (KURALLAR, genel işaretler). "video-ders" (eğitim içerikli video) DAGITICI
 değildir: odak sayılır, odak bloğunu bölmez. Kişiye özel ek kurallar repo dışında:
 data/processed/worktrack/kategori.json = [{"kategori": "...", "class": "regex", "baslik": "regex"}, ...] (önce bakılır).
+Tuna'nın öğrendiği/öğrenmek istediği konular (ders-main üretir, repo dışı): $CFV_OGRENME_JSON ya da
+data/processed/worktrack/ogrenme.json — bu konular bir video başlığında geçiyorsa "video-ders" sayılır.
 Önceki çıktı üzerine yazılmadan processed/worktrack/yedek/<tarih>/ altına alınır (günün ilk yedeği kalır).
 """
 
@@ -140,9 +142,62 @@ def load_extra(d: Path | None = None) -> list[dict]:
     p = (d or out_dir()) / "kategori.json"
     try:
         x = json.loads(p.read_text())
-        return x if isinstance(x, list) else []
+        ek = x if isinstance(x, list) else []
     except (OSError, ValueError):
+        ek = []
+    return ek + ogrenme_kurallari(d)
+
+
+OGRENME_EN_COK = 400          # listeden alınacak en çok konu (regex şişmesin)
+OGRENME_EN_KISA = 3           # 1-2 harfli konu her şeye uyar, alınmaz
+
+
+def ogrenme_konulari(d: Path | None = None) -> list[str]:
+    """Tuna'nın öğrendiği/öğrenmek istediği konular (ders-main üretir; REPO DIŞI, yalnız yerelde).
+
+    Yol: $CFV_OGRENME_JSON ya da data/processed/worktrack/ogrenme.json. Şema esnek — düz liste,
+    {"konular": [...]} ya da {"ogrendi": [...], "ogrenmek_istiyor": [...]}; öğeler string ya da
+    {"ad"/"konu"/"baslik": "..."} olabilir. Dosya yoksa/bozuksa boş liste (kurallar aynen devam eder)."""
+    p = Path(os.environ["CFV_OGRENME_JSON"]) if os.environ.get("CFV_OGRENME_JSON") \
+        else (d or out_dir()) / "ogrenme.json"
+
+    def dus(x, out):
+        if isinstance(x, str):
+            out.append(x)
+        elif isinstance(x, dict):
+            for k in ("ad", "konu", "baslik", "title", "name"):
+                if isinstance(x.get(k), str):
+                    out.append(x[k])
+                    return
+            for v in x.values():
+                dus(v, out)
+        elif isinstance(x, list):
+            for v in x:
+                dus(v, out)
+
+    try:
+        ham: list[str] = []
+        dus(json.loads(p.read_text()), ham)
+    except (OSError, ValueError, RecursionError):
         return []
+    gor, out = set(), []
+    for t in ham:
+        t = " ".join(t.split()).strip().lower()
+        if len(t) >= OGRENME_EN_KISA and t not in gor:
+            gor.add(t)
+            out.append(t)
+    return out[:OGRENME_EN_COK]
+
+
+def ogrenme_kurallari(d: Path | None = None) -> list[dict]:
+    """Öğrenme listesi → video-ders kuralları. Konu adı bir VIDEO sitesi başlığında geçiyorsa ders sayılır;
+    kelime listesi yalnız bellekte, hiçbir çıktıya yazılmaz."""
+    k = ogrenme_konulari(d)
+    if not k:
+        return []
+    konu = "|".join(re.escape(t) for t in k)
+    return [{"kategori": "video-ders", "class": BROWSER, "baslik": rf"(?=.*(?:{VIDEO_SITE}))(?=.*(?:{konu}))"},
+            {"kategori": "video-ders", "class": r"mpv|vlc|celluloid|totem", "baslik": konu}]
 
 
 # ---- zaman bölme -------------------------------------------------------------------------------------------
