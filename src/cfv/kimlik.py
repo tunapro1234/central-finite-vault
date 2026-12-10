@@ -914,10 +914,12 @@ def _live_uid(u: str, merged: dict[str, str]) -> str:
     return u
 
 
-def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None = None
-             ) -> tuple[dict[Key, Alias], list[Candidate], dict[str, dict]]:
+def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None = None,
+             stats: Counter | None = None) -> tuple[dict[Key, Alias], list[Candidate], dict[str, dict]]:
     """cfv-photos kumeler.jsonl → (('yuz', küme) sözde takma adları, aday önerileri, küme → kart özeti).
-    Aday: uid (kimlik.sqlite) ya da apple_person_uuid ('iphone-photos' takma adı) üzerinden bir takma ada bağlanır."""
+    Aday: uid (kimlik.sqlite) ya da apple_person_uuid ('iphone-photos' takma adı) üzerinden bir takma ada bağlanır.
+    Aynı (takma ad, küme, yöntem) birden çok kez gelirse (ör. aynı uid'e iki whatsapp-dm adayı) güçlüsü kalır,
+    diğerlerinin kanıtı 'also_kanit'e eklenir; atılan sayısı stats['yuz_cift_aday'] (person_match PK'si tekil ister)."""
     f = (path or yuz_dir()) / "kumeler.jsonl"
     if not f.exists():
         return {}, [], {}
@@ -928,7 +930,7 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
             members[u].append((sk, ext))
     rank = {kd: i for i, kd in enumerate(YUZ_RANK)}
     yal: dict[Key, Alias] = {}
-    cands: list[Candidate] = []
+    cands: dict[tuple[Key, Key, str], Candidate] = {}
     meta: dict[str, dict] = {}
     for i, line in enumerate(f.read_text(encoding="utf-8").splitlines()):
         try:
@@ -965,8 +967,22 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
             g = min(g, 0.95) if yon.replace("_", "-") in YUZ_AUTO_YONTEM else min(g, YUZ_CAP)
             ev = {"kanit": str(a["kanit"])[:200]} if a.get("kanit") else {}
             a_, b_ = _pair(tgt, key)
-            cands.append(Candidate(a_, b_, f"yuz_{yon}", round(g, 3), ev))
-    return yal, cands, meta
+            c = Candidate(a_, b_, f"yuz_{yon}", round(g, 3), ev)
+            cur = cands.get((a_, b_, c.method))
+            if cur is None:
+                cands[(a_, b_, c.method)] = c
+                continue
+            if stats is not None:
+                stats["yuz_cift_aday"] += 1
+            keep, drop = (c, cur) if c.confidence > cur.confidence else (cur, c)
+            also = cur.evidence.get("also_kanit", []) + c.evidence.get("also_kanit", [])
+            if drop.evidence.get("kanit"):
+                also.append(drop.evidence["kanit"])
+            keep.evidence = {k_: v for k_, v in keep.evidence.items() if k_ != "also_kanit"}
+            if also:
+                keep.evidence["also_kanit"] = also[:5]
+            cands[(a_, b_, c.method)] = keep
+    return yal, list(cands.values()), meta
 
 
 # ---------------------------------------------------------------- sağlık
@@ -1076,7 +1092,7 @@ def run(conn: sqlite3.Connection, kimlik: Path | None = None, *, write_health: b
         migrated = sync_decisions(k, site_decisions_path())
         effective = effective_decisions(k)
         cands, root_of, ev = compute_all(aliases, conn, kendi, stats, effective)
-        yal, ycands, ymeta = load_yuz(k, aliases)
+        yal, ycands, ymeta = load_yuz(k, aliases, stats=stats)
         cands = list(cands) + ycands
         with conn:
             conn.execute("DELETE FROM person_match")

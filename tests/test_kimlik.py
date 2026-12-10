@@ -314,6 +314,29 @@ def test_yuz_kumeleri(conn, tmp_path, monkeypatch):
     assert k.execute("SELECT count(*) FROM aday WHERE tur='yuz'").fetchone()[0] == 0
 
 
+def test_yuz_ayni_aday_iki_kez(conn, tmp_path, monkeypatch):
+    """cfv-photos aynı kümeye aynı uid'i aynı yöntemle iki kez önerebilir (iki ayrı DM kanıtı):
+    person_match PK'si (a, b, method) tekil; güçlüsü kalır, diğerinin kanıtı korunur, sayı loglanır."""
+    yd = tmp_path / "yuz"
+    yd.mkdir()
+    monkeypatch.setenv("CFV_YUZ", str(yd))
+    person(conn, "Bora Tan", ("contacts", "G2"))
+    kimlik.run(conn)
+    u = uid(conn, "contacts", "G2")
+    rows = [{"kume": "k0009", "yuz_sayisi": 5, "adaylar": [
+        {"uid": u, "yontem": "whatsapp-profil", "guven": 0.7},
+        {"uid": u, "yontem": "whatsapp-dm", "guven": 0.2, "kanit": "dm A"},
+        {"uid": u, "yontem": "whatsapp-dm", "guven": 0.4, "kanit": "dm B"},
+        {"uid": u, "yontem": "Whatsapp DM", "guven": 0.1, "kanit": "dm C"}]}]
+    (yd / "kumeler.jsonl").write_text("\n".join(json.dumps(x) for x in rows) + "\n")
+    res = kimlik.run(conn)
+    assert res["yuz_cift_aday"] == 2
+    got = conn.execute("SELECT method, confidence, evidence FROM person_match WHERE b_kind='yuz' "
+                       "ORDER BY method").fetchall()
+    assert [(m, c) for m, c, _ in got] == [("yuz_whatsapp_dm", 0.4), ("yuz_whatsapp_profil", 0.7)]
+    assert json.loads(got[0][2]) == {"kanit": "dm B", "also_kanit": ["dm A", "dm C"]}
+
+
 def test_instagram_aday(conn):
     p1 = person(conn, "Ece Ak", ("contacts", "G1"))
     p2 = person(conn, "Ece Ak", ("instagram", "ece.ak"))
