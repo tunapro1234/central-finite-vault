@@ -33,6 +33,7 @@ SOURCES = {
     "dream": "dream",
     "worktrack": "worktrack",  # laptop PC kullanımı (raw/worktrack, cfv.worktrack_cek); bağımsız
     "github": "github",  # GitHub + yerel git commit'leri (raw/github, cfv.github_sync); bağımsız
+    "telefon-dns": "telefon_dns",  # telefon DNS (worktrack-pano kopyası, raw/telefon-dns); bağımsız
 }
 
 

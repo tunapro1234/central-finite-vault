@@ -1,0 +1,10 @@
+[Unit]
+Description=CFV: telefon DNS ham kopyası — her gün 00:30 (worktrack-pano 00:05'ten sonra; borg 03:25–04:05 dışında)
+
+[Timer]
+OnCalendar=*-*-* 00:30:00 Europe/Istanbul
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

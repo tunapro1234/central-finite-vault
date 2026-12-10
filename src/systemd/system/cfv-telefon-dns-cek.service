@@ -1,0 +1,19 @@
+[Unit]
+Description=CFV: telefon DNS ham kopyası (worktrack-pano /srv/worktrack/veri/pano/<gün>.json salt-okur → raw/telefon-dns/<gün>/)
+Documentation=file:///srv/cfv/prod/src/cfv/telefon_dns_cek.py
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+# Journal'ı okuyan tek toplayıcı worktrack-pano (00:05, sahibi cfv-worktrack); burası yalnız çıktısını kopyalar.
+# Kod yalnız commit'lenmiş worktree'den (/srv/cfv/prod). Ingest cfv-gunluk'ta (`cfv ingest all` → telefon-dns).
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=/usr/bin/nice -n 19 /usr/bin/ionice -c3 /root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.telefon_dns_cek
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=10min
