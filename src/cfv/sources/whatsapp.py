@@ -23,7 +23,8 @@ from cfv.ruya import is_dream_chat
 from cfv.sources import wa_yazan
 from cfv.timeutil import from_coredata
 
-IMPORTER = "cfv.sources.whatsapp@3"  # @2: giden mesajda yazan (tuna/agent/bilinmiyor); @3: LID kimlik bilgisi
+BOZUK_AD = re.compile(r"^\+[A-Za-z0-9+/]*={1,2}$")
+IMPORTER = "cfv.sources.whatsapp@4"  # @2: giden mesajda yazan (tuna/agent/bilinmiyor); @3: LID kimlik bilgisi; @4: çöp ZFIRSTNAME
 SHARED = ("AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared",)  # en yeni extract-<tarih>/ altında
 
 SESSION_TYPE = {0: "dm", 1: "group", 2: "broadcast", 3: "status", 4: "community"}
@@ -115,7 +116,10 @@ def ingest(conn, shared: Path | None = None, kopru_raw: Path | None = None) -> d
     stats["chats"] = sum(1 for s in sessions.values() if s["ZSESSIONTYPE"] not in SKIP_SESSIONS)
 
     def member_name(m):
-        return m["ZCONTACTNAME"] or m["ZFIRSTNAME"] or pushnames.get(m["ZMEMBERJID"]) or m["ZMEMBERJID"]
+        first = m["ZFIRSTNAME"]
+        if first and BOZUK_AD.match(first):   # LID üyelerinde ad değil base64 ikili ("+EAA=", "+GAAgAA==")
+            first = None
+        return m["ZCONTACTNAME"] or first or pushnames.get(m["ZMEMBERJID"]) or m["ZMEMBERJID"]
 
     seen: set[str] = set()
     for r in src.execute("""

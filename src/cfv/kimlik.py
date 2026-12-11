@@ -114,12 +114,15 @@ def _pair(a: Key, b: Key) -> tuple[Key, Key]:
     return (a, b) if a <= b else (b, a)
 
 
+BOZUK_AD = re.compile(r"^\+[A-Za-z0-9+/]*={1,2}$")   # WhatsApp LID üyesinin ad yerine gelen base64'ü ("+EAA=")
+
+
 def load_aliases(conn) -> dict[Key, Alias]:
     out = {}
     for pid, sk, alias, name, disp in conn.execute(
             "SELECT pa.person_id, pa.source_kind, pa.alias, pa.name, p.display_name "
             "FROM person_alias pa JOIN person p ON p.id = pa.person_id WHERE p.is_me = 0"):
-        nm = name or disp or alias
+        nm = next((x for x in (name, disp) if x and not BOZUK_AD.match(x)), alias)
         out[(sk, alias)] = Alias((sk, alias), pid, nm, norm_name(nm))
     return out
 
@@ -611,7 +614,7 @@ def build(aliases: dict[Key, Alias], candidates: list[Candidate], effective: dic
 def group_name(keys: list[Key], aliases: dict[Key, Alias]) -> str:
     def rank(k):
         al = aliases[k]
-        return (NAME_RANK.get(k[0], 9), -len(al.norm.split()), al.name)
+        return (al.name == k[1], NAME_RANK.get(k[0], 9), -len(al.norm.split()), al.name)   # takma adın kendisi en son
     return aliases[min(keys, key=rank)].name
 
 

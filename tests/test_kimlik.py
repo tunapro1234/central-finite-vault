@@ -362,3 +362,14 @@ def test_yuz_esleme(tmp_path):
     assert m == {"k00001": "k00003", "k00002": "k00003"}
     eff = {kimlik._pair(("contacts", "G1"), ("yuz", "k00001")): {"id": 1, "verdict": "same", "at": "2026-12-01"}}
     assert list(kimlik.remap_yuz(eff, m)) == [kimlik._pair(("contacts", "G1"), ("yuz", "k00003"))]
+
+
+def test_bozuk_wa_adi(conn):
+    person(conn, "+EAA=", ("whatsapp", "11@lid"))
+    person(conn, "+EAA=", ("whatsapp", "12@lid"))
+    al = kimlik.load_aliases(conn)
+    assert al[("whatsapp", "11@lid")].name == "11@lid" and al[("whatsapp", "11@lid")].norm != "eaa"
+    kimlik.run(conn)
+    k = sqlite3.connect(kimlik.kimlik_path())
+    assert k.execute("SELECT count(*) FROM kisi").fetchone()[0] == 2           # ortak çöp ad birleştirmez
+    assert k.execute("SELECT count(*) FROM aday").fetchone()[0] == 0
