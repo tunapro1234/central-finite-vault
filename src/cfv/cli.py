@@ -193,7 +193,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("status", help="Kaynak sayıları, tazelik, gün kapanışı; --buyume N: son N gün büyüme")
     p.add_argument("--buyume", type=int, nargs="?", const=14, default=None, metavar="N")
 
-    sub.add_parser("kimlik", help="Kişi eşleştirme + kalıcı uid (data/config/kimlik.sqlite); ingest sonunda da koşar")
+    sub.add_parser("kimlik", help="Kişi eşleştirme + kalıcı uid (data/config/kimlik/kimlik.sqlite); ingest sonunda da koşar")
 
     p = sub.add_parser("ruya", help="Rüya günlüğü: tur | durum | goster | karar | geri | yeniden")
     p.add_argument("rest", nargs=argparse.REMAINDER)

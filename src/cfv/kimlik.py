@@ -630,7 +630,8 @@ def _real_data() -> bool:
 def kimlik_path() -> Path:
     if os.environ.get("CFV_KIMLIK"):
         return Path(os.environ["CFV_KIMLIK"])
-    return db.data_dir() / "config" / "kimlik.sqlite"
+    # kendi klasöründe (700): site servisine yalnız bu klasör için yazma izni verilir (config/'in geri kalanı değil)
+    return db.data_dir() / "config" / "kimlik" / "kimlik.sqlite"
 
 
 def site_decisions_path() -> Path | None:
@@ -718,6 +719,8 @@ CREATE VIEW IF NOT EXISTS uye AS SELECT uid, source_kind AS kind, external_id AS
 def open_kimlik(path: Path | None = None) -> sqlite3.Connection:
     path = path or kimlik_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.name == "kimlik":
+        path.parent.chmod(0o700)
     new = not path.exists()
     old = os.umask(0o077)
     try:
@@ -994,8 +997,9 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
             if tgt is None and a.get("apple_person_uuid"):
                 t = ("iphone-photos", a["apple_person_uuid"])
                 tgt = t if t in aliases else None
-            if tgt is None and isinstance(a.get("wa_jid"), str):
-                t = ("whatsapp", a["wa_jid"])
+            if tgt is None and isinstance(a.get("wa_jid"), str) and a["wa_jid"]:
+                j = a["wa_jid"]
+                t = ("whatsapp", j if "@" in j else j + "@s.whatsapp.net")
                 tgt = t if t in aliases else None
             if tgt is None and a.get("cfv_person_id") is not None:   # aynı ingest'in person.id'si (kalıcı değil)
                 ms = by_pid.get(a["cfv_person_id"], [])

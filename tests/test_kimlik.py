@@ -295,7 +295,7 @@ def test_yuz_kumeleri(conn, tmp_path, monkeypatch):
         {"kume": "k0002", "yuz_sayisi": 7, "ilk": "2025-01-01", "son": "2025-02-01",
          "adaylar": [{"uid": u_bora, "ad": None, "yontem": "takvim", "guven": 0.97, "kanit": "aynı etkinlik 5 kez"}]},
         {"kume": "k0003", "yuz_sayisi": 3, "adaylar": []},
-        {"kume": "k0004", "yuz_sayisi": 2, "adaylar": [{"wa_jid": "900001112233@s.whatsapp.net", "yontem": "whatsapp-gun",
+        {"kume": "k0004", "yuz_sayisi": 2, "adaylar": [{"wa_jid": "900001112233", "yontem": "whatsapp-gun",
                                                        "guven": 0.3}, {"cfv_person_id": 99999, "guven": 0.9}]},
         "bozuk",
     ]

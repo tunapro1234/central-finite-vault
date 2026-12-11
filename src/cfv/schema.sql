@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS person_match (
     PRIMARY KEY (a_kind, a_alias, b_kind, b_alias, method)
 );
 
--- Kalıcı kimlik (uid) — kaynağı data/config/kimlik.sqlite; burada okuma kolaylığı için kopyası (cfv.kimlik yazar).
+-- Kalıcı kimlik (uid) — kaynağı data/config/kimlik/kimlik.sqlite; burada okuma kolaylığı için kopyası (cfv.kimlik yazar).
 CREATE TABLE IF NOT EXISTS person_uid (
     source_kind TEXT NOT NULL,
     alias       TEXT NOT NULL,
