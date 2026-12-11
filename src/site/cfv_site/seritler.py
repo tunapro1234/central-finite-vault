@@ -5,7 +5,7 @@ Kaynaklar (salt okunur, yalnız sayı):
     mesaj, foto, takvim   Store.density (sağlık süzgeçli ve [wt]'siz; kişi/başlık yok)
     odak                  hakem.odak_oku (verim gunluk-verim.tsv + worktrack gunluk.tsv): gün → odak dk
     video                 worktrack kategori_gunluk.tsv, YALNIZ kategori = video satırları: gün → dk
-                          + HackerTune (cfv-main, 11 Ara) oturumlar.tsv kategori=video ön plan dk (izlenen − arka_plan;
+                          + HackerTune (cfv-main, 11 Ara) oturumlar.tsv kategori=video on_plan_dk (yoksa izlenen − arka_plan;
                           telefon + PC). HT'nin PC sekmesi worktrack'te web-diger'e düşer → çift sayım yok.
     ders                  (şerit değil, ipucu) HackerTune kategori=video-ders ön plan dk. Odak şeridine KATILMAZ
                           (odak = hakem odağı; hedef seri kırılmasın).
@@ -90,10 +90,15 @@ def gunluk_gercek() -> dict[str, dict[str, object]]:
         if r["kategori"] == "video" and r["gun"] and (v := _f(r["dk"])) is not None:
             gun.setdefault(r["gun"], {})["video"] = round(v)
     ht_dk: dict[tuple[str, str], float] = {}
-    for r in _tsv(ht / "oturumlar.tsv", ("gun", "izlenen_dk", "arka_plan_dk", "kategori")):
+    for r in _tsv(ht / "oturumlar.tsv", ("gun", "izlenen_dk", "arka_plan_dk", "kategori", "on_plan_dk")):
         k = {"video": "video", "video-ders": "ders"}.get(r["kategori"] or "")
-        if k and r["gun"] and (v := _f(r["izlenen_dk"])) is not None:
-            ht_dk[(r["gun"], k)] = ht_dk.get((r["gun"], k), 0.0) + max(0.0, v - (_f(r["arka_plan_dk"]) or 0.0))
+        if not (k and r["gun"]):
+            continue
+        v = _f(r["on_plan_dk"])          # ekranda oynayan (1eead18); eski dosyada yoksa izlenen − arka plan
+        if v is None and (iz := _f(r["izlenen_dk"])) is not None:
+            v = max(0.0, iz - (_f(r["arka_plan_dk"]) or 0.0))
+        if v is not None:
+            ht_dk[(r["gun"], k)] = ht_dk.get((r["gun"], k), 0.0) + v
     for (g, k), v in ht_dk.items():
         if round(v):
             x = gun.setdefault(g, {})

@@ -65,13 +65,16 @@ def test_gercek_okuyucu_yalniz_sayi(tmp_path, monkeypatch):
         "2026-11-02\ta\tb\t20.4\t0.0\tvideo\t0\tvideo\tiphone\n"            # telefon videosu → video'ya eklenir
         "2026-11-02\ta\tb\t30\t10\tvideo-ders\t1\tvideo\tlinux\n"           # ders: ön plan 20 dk, odak'a katılmaz
         "2026-11-05\ta\tb\t9\t9\tvideo\t0\taudio\tiphone\n")               # tamamen arka plan → sayılmaz
+    (ht / "oturumlar.tsv").write_text((ht / "oturumlar.tsv").read_text().replace("\tcihaz\n", "\tcihaz\ton_plan_dk\n")
+                                      .replace("\tiphone\n", "\tiphone\t\n").replace("\tlinux\n", "\tlinux\t25\n"))
+    # on_plan_dk varsa o kullanılır (ders 25), boşsa izlenen − arka plan
     (ht / "gunluk.tsv").write_text("gun\toturum\trejim\n2026-11-02\t2\t\n2026-11-04\t0\tyt-kota\n")
     monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("CFV_VERIM", str(v))
     monkeypatch.setenv("CFV_KONUM", str(k))
     seritler._onbellek.clear()
     G = seritler.gunluk_gercek()
-    assert G["2026-11-02"] == {"odak": 180, "video": 62, "ders": 20, "yer": "okul"}
+    assert G["2026-11-02"] == {"odak": 180, "video": 62, "ders": 25, "yer": "okul"}
     assert G["2026-11-04"] == {"yer": "disari", "kota": 1} and "2026-11-03" not in G and "2026-11-05" not in G
 
 
