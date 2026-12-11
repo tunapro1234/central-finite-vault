@@ -970,6 +970,14 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
         if (sk, ext) in aliases:
             members[u].append((sk, ext))
     rank = {kd: i for i, kd in enumerate(YUZ_RANK)}
+    eski_kirpik: dict[str, list] = {}
+    for b, oz in k.execute("SELECT b_alias, ozet FROM aday WHERE tur = 'yuz' AND ozet IS NOT NULL"):
+        try:
+            kp = json.loads(oz).get("kirpik")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(kp, list) and kp:
+            eski_kirpik[b] = kp
     by_pid: dict[int, list[Key]] = defaultdict(list)
     for x, al in aliases.items():
         by_pid[al.person_id].append(x)
@@ -992,7 +1000,8 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
         yal[key] = Alias(key, -(i + 1), ad or kume, norm_name(ad) if ad else "")
         meta[kume] = {"kume": kume, "yuz_sayisi": int(rec.get("yuz_sayisi") or 0),
                       "ilk_ay": (rec.get("ilk") or "")[:7] or None, "son_ay": (rec.get("son") or "")[:7] or None,
-                      "aday_ad": ad, "kirpik": [x for x in (rec.get("kirpik") or []) if isinstance(x, str)][:6]}
+                      "aday_ad": ad, "kirpik": [x for x in (rec.get("kirpik") or []) if isinstance(x, str)][:6]
+                      or eski_kirpik.get(kume, [])}   # kirp.py henüz yazmadıysa önceki kırpıkları koru
         for a in adaylar:
             tgt = None
             if a.get("uid"):

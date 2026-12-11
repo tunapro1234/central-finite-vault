@@ -379,3 +379,19 @@ def test_bozuk_wa_adi(conn):
 def test_yuz_etki_sirasi():
     assert kimlik.yuz_etki(40, 100) > kimlik.yuz_etki(2, 100) > 0   # aynı kişi: büyük küme önde
     assert kimlik.yuz_etki(3, 0) > 0
+
+
+def test_yuz_kirpik_korunur(conn, tmp_path, monkeypatch):
+    yd = tmp_path / "yuz"
+    yd.mkdir()
+    monkeypatch.setenv("CFV_YUZ", str(yd))
+    person(conn, "Bora Tan", ("contacts", "G2"))
+    kimlik.run(conn)
+    u = uid(conn, "contacts", "G2")
+    rec = {"kume": "k0009", "yuz_sayisi": 5, "adaylar": [{"uid": u, "yontem": "takvim", "guven": 0.3}]}
+    (yd / "kumeler.jsonl").write_text(json.dumps(dict(rec, kirpik=["k0009/1.jpg"])) + "\n")
+    kimlik.run(conn)
+    (yd / "kumeler.jsonl").write_text(json.dumps(rec) + "\n")   # kirp.py henüz yazmadı
+    kimlik.run(conn)
+    k = sqlite3.connect(kimlik.kimlik_path())
+    assert json.loads(k.execute("SELECT ozet FROM aday WHERE tur='yuz'").fetchone()[0])["kirpik"] == ["k0009/1.jpg"]
