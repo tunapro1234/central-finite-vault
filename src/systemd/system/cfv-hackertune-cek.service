@@ -1,0 +1,19 @@
+[Unit]
+Description=CFV: HackerTune izleme ham kopyası (/srv/youtube/var/yt.db watch, ?mode=ro → raw/hackertune/<gün>/ + processed/hackertune/)
+Documentation=file:///srv/cfv/prod/src/cfv/hackertune_cek.py
+RequiresMountsFor=/mnt/depo1
+
+[Service]
+# yt.db'nin sahibi bp agentı `youtube`; burası yalnız salt-okur açar, yazmaz. Yalnız config/hackertune.json'daki uid'ler.
+# Kod yalnız commit'lenmiş worktree'den (/srv/cfv/prod). Ingest cfv-gunluk'ta (`cfv ingest all` → hackertune).
+Type=oneshot
+WorkingDirectory=/srv/cfv/prod
+Environment=CFV_DATA=/mnt/depo1/cfv/data
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=/usr/bin/nice -n 19 /usr/bin/ionice -c3 /root/.local/bin/uv run --quiet --directory /srv/cfv/prod python -m cfv.hackertune_cek
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=10min

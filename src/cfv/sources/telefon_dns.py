@@ -9,6 +9,9 @@ Bir günün birden çok kopyası varsa en yeni `uretim` kazanır. Saatler yerel 
 Olaylar:
   telefon-uygulama  pencere × uygulama (dk5 varsa 5 dk, yoksa 1 sa)      <gün>T<HH:MM>:<uygulama>
   telefon-dns-gun   gün özeti: uygulama başına sorgu, arka plan, eşlenmemiş alanlar   <gün>:gun
+REJİM: 2026-12-13'ten itibaren ev DNS kotası telefonun YouTube (googlevideo) trafiğini günde ≈15 dk ile sınırlar
+(Instagram 15 dk, X 30 dk; cfv-worktrack). O tarihten sonraki gün özetlerinde payload "rejim" bu notu taşır:
+karşılaştırmada YouTube düşüşü kullanım düşüşü diye okunmasın (ölçülen izleme: cfv.sources.hackertune).
 YAKLAŞIK: DNS sorgusu kullanım süresi değildir. iOS ve uygulamalar yanıtı önbellekler (TTL), açık duran bir uygulama
 dakikalarca sorgu atmayabilir; arka planda yenilenen uygulama ekranda olmadan sorgu atar. Olay "bu pencerede bu
 uygulama ağa çıktı" der, "ekrandaydı" demez.
@@ -27,6 +30,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from cfv.ingest import Batch
+from cfv.sources.hackertune import rejim_notlari
 from cfv.telefon_dns_cek import raw_dir
 from cfv.timeutil import DEFAULT_TZ
 
@@ -271,9 +275,10 @@ def ingest(conn, root: Path | None = None) -> dict:
                 cnt["telefon-uygulama"] += 1
         gurultu = sum(int(v) for v in ((doc.get("gurultu") or {}).get(CIHAZ) or {}).values())
         start = _local(gun, "00:00")
+        rejim = {"rejim": rj} if (rj := rejim_notlari(gun)) else {}
         b.event(f"{gun}:gun", "telefon-dns-gun", start, tz_offset_min=_off(start), time_quality="day", day=gun,
                 title="Telefon DNS günü: " + ", ".join(u for u, _ in gun_app.most_common(3)),
-                payload={"uygulama_sorgu": dict(gun_app.most_common()),
+                payload={**rejim, "uygulama_sorgu": dict(gun_app.most_common()),
                          "uygulama_pencere": dict(gun_pencere.most_common()), "pencere_dk": dk,
                          "arka_plan_sorgu": gun_arka, "reklam_listesi_sorgu": gurultu,
                          "eslenmemis_sorgu": sum(gun_bil.values()),

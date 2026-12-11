@@ -1,0 +1,10 @@
+[Unit]
+Description=CFV: HackerTune izleme ham kopyası — her gün 00:40 (gece turu 05:30'dan önce; borg 03:25–04:05 dışında)
+
+[Timer]
+OnCalendar=*-*-* 00:40:00 Europe/Istanbul
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
