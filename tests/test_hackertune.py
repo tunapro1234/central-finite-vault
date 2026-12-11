@@ -148,8 +148,8 @@ def test_ingest(env):
 
 
 def test_rejim_notu():
-    assert ht.rejim_notlari("2026-12-12") == []
-    assert [r["ad"] for r in ht.rejim_notlari("2026-12-13")] == ["yt-kota"]
+    assert ht.rejim_notlari("2026-12-10") == []
+    assert [r["ad"] for r in ht.rejim_notlari("2026-12-11")] == ["yt-kota", "ht-vekil"]
 
 
 def test_analiz_tablolar_baslik_yok(env, tmp_path):
@@ -167,3 +167,30 @@ def test_analiz_tablolar_baslik_yok(env, tmp_path):
         b = (out / ad).read_text()
         assert "Ornek" not in b and "Kedi" not in b and "Sentetik" not in b
         assert stat.S_IMODE((out / ad).stat().st_mode) == 0o600
+
+
+def test_etkin_mod_ve_on_plan():
+    o = {"mod": "audio", "izlenen_sn": 600, "arka_plan_sn": 60, "cihaz": "iphone"}
+    assert ht.etkin_mod(o) == "video"                                  # ekranda izlenmiş, audio yazılmış
+    assert ht.on_plan_sn(o) == 540
+    assert ht.etkin_mod({**o, "arka_plan_sn": 580}) == "audio"         # gerçekten ekran kapalı dinleme
+    assert ht.etkin_mod({**o, "arka_plan_sn": 0, "cihaz": "?"}) == "audio"   # UA'sız eski satır: hidden bilinmiyor
+    assert ht.etkin_mod({"mod": "audio", "izlenen_sn": 0, "cihaz": "iphone"}) == "audio"
+    assert ht.cihaz("HackerTuneApp/1.0") == "android"
+
+
+def test_analiz_etkin_mod(env, tmp_path):
+    src, root = env
+    c = sqlite3.connect(src)
+    c.execute("INSERT INTO watch(uid,vid,mode,started_at,updated_at,pos,dur,seconds,hidden_s,ua) VALUES (?,?,?,?,?,?,?,?,?,?)",
+              (BEN, "vid00000002", "audio", ts("2026-01-03", "12:00"), ts("2026-01-03", "12:10"), 600, 600, 600, 30, IPHONE))
+    c.commit()
+    c.close()
+    cek.collect(src, root, today=dt.date(2026, 1, 4))
+    out = tmp_path / "out"
+    cek.analiz(root, out, sinif=sinif())
+    g = [dict(zip(cek.GUN_SUTUN, r.split("\t"))) for r in (out / "gunluk.tsv").read_text().splitlines()[1:]]
+    g3 = next(x for x in g if x["gun"] == "2026-01-03")
+    assert g3["video_dk"] == "10.0" and g3["ses_dk"] == "15.0" and g3["on_plan_dk"] == "9.5"
+    ot = [dict(zip(cek.OTURUM_SUTUN, r.split("\t"))) for r in (out / "oturumlar.tsv").read_text().splitlines()[1:]]
+    assert {(x["ham_mod"], x["mod"]) for x in ot if x["gun"] == "2026-01-03"} == {("audio", "audio"), ("audio", "video")}

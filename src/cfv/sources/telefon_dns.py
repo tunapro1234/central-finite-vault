@@ -9,9 +9,10 @@ Bir günün birden çok kopyası varsa en yeni `uretim` kazanır. Saatler yerel 
 Olaylar:
   telefon-uygulama  pencere × uygulama (dk5 varsa 5 dk, yoksa 1 sa)      <gün>T<HH:MM>:<uygulama>
   telefon-dns-gun   gün özeti: uygulama başına sorgu, arka plan, eşlenmemiş alanlar   <gün>:gun
-REJİM: 2026-12-13'ten itibaren ev DNS kotası telefonun YouTube (googlevideo) trafiğini günde ≈15 dk ile sınırlar
-(Instagram 15 dk, X 30 dk; cfv-worktrack). O tarihten sonraki gün özetlerinde payload "rejim" bu notu taşır:
-karşılaştırmada YouTube düşüşü kullanım düşüşü diye okunmasın (ölçülen izleme: cfv.sources.hackertune).
+REJİM: 2026-12-11'den itibaren (kısmi gün, 11:37; ilk tam gün 12 Ara) ev DNS kotası YouTube (googlevideo) trafiğini
+günde ≈15 dk ile sınırlar (Instagram 15 dk, X 30 dk; telefon+laptop ortak sayaç; cfv-worktrack) ve aynı gün HackerTune
+tamamen sunucu vekiline geçti (ders izleme artık googlevideo değil). O tarihten sonraki gün özetlerinde payload "rejim"
+bu notları taşır: YouTube düşüşü kullanım düşüşü diye okunmasın (ölçülen izleme: cfv.sources.hackertune).
 YAKLAŞIK: DNS sorgusu kullanım süresi değildir. iOS ve uygulamalar yanıtı önbellekler (TTL), açık duran bir uygulama
 dakikalarca sorgu atmayabilir; arka planda yenilenen uygulama ekranda olmadan sorgu atar. Olay "bu pencerede bu
 uygulama ağa çıktı" der, "ekrandaydı" demez.

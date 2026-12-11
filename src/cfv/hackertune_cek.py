@@ -2,7 +2,10 @@
 
     python -m cfv.hackertune_cek [--dry-run] [--yalniz-analiz]     (cfv-hackertune-cek.timer, her gün 00:40)
 
-Okuma: /srv/youtube/var/yt.db (CFV_HT_DB) yalnız `?mode=ro` ile açılır; sahibi bp agentı `youtube`, CFV oraya yazmaz.
+Okuma: /srv/youtube/var/yt.db (CFV_HT_DB) yalnız `?mode=ro` ile açılır (immutable=1 DEĞİL: DB WAL kipinde, immutable
+WAL'ı yok sayar); dosya cp ile kopyalanmaz. Tek SELECT tek okuma işlemidir → WAL dahil tutarlı anlık görüntü (yalnız
+gereken satırlar; .backup tüm DB'yi, sitenin öbür kullanıcılarıyla birlikte kopyalardı). Sahibi bp agentı `youtube`,
+CFV oraya yazmaz.
 Yalnız <CFV_DATA>/config/hackertune.json {"uid": ["<sha256 uid>", ...]} içindeki uid'lerin satırları alınır (repo dışı,
 600); sitenin öbür kullanıcıları kopyalanmaz. Oturum, başladığı yerel güne yazılır; bugünün oturumları alınmaz.
 
@@ -13,9 +16,11 @@ hesaplanır. Klasör 700, dosya 600; gizli geçici dosya → fsync → rename.
 
 Türev (BAŞLIK/KANAL YOK, yalnız sayı; cfv-site /zaman ve hakem odak buradan okuyabilir):
   processed/hackertune/gunluk.tsv     gun, oturum, izlenen_dk, ders_dk, ders_disi_dk, arka_plan_dk, telefon_dk,
-                                      bilgisayar_dk, ilk, son, rejim
+                                      bilgisayar_dk, ilk, son, rejim, on_plan_dk (ekranda), ders_on_plan_dk,
+                                      video_dk, ses_dk (etkin kipe göre)
   processed/hackertune/oturumlar.tsv  gun, baslangic, bitis (yerel ISO), izlenen_dk, arka_plan_dk, kategori
-                                      (video-ders|video), ders (0/1), mod, cihaz
+                                      (video-ders|video), ders (0/1), mod (etkin: düşük gizli paylı audio → video),
+                                      cihaz, on_plan_dk, ham_mod
   processed/hackertune/ozet.json      kapsam, toplamlar, kural sürümü, rejim notları
 Ders sınıflaması her koşuda güncel öğrenme listesiyle yeniden yapılır (ham veride sınıf yok).
 """
@@ -171,8 +176,9 @@ def _tsv(rows: list[dict], cols: tuple[str, ...]) -> bytes:
 
 
 GUN_SUTUN = ("gun", "oturum", "izlenen_dk", "ders_dk", "ders_disi_dk", "arka_plan_dk", "telefon_dk", "bilgisayar_dk",
-             "ilk", "son", "rejim")
-OTURUM_SUTUN = ("gun", "baslangic", "bitis", "izlenen_dk", "arka_plan_dk", "kategori", "ders", "mod", "cihaz")
+             "ilk", "son", "rejim", "on_plan_dk", "ders_on_plan_dk", "video_dk", "ses_dk")
+OTURUM_SUTUN = ("gun", "baslangic", "bitis", "izlenen_dk", "arka_plan_dk", "kategori", "ders", "mod", "cihaz",
+                "on_plan_dk", "ham_mod")
 
 
 def tablolar(root: Path | None = None, sinif: ht.Siniflayici | None = None) -> dict:
@@ -186,15 +192,21 @@ def tablolar(root: Path | None = None, sinif: ht.Siniflayici | None = None) -> d
         dk = float(o.get("izlenen_sn") or 0) / 60
         ark = float(o.get("arka_plan_sn") or 0) / 60
         kat = sinif.kategori(o)
+        on = ht.on_plan_sn(o) / 60
+        mod = ht.etkin_mod(o)
         ot_rows.append({"gun": g, "baslangic": s.isoformat(timespec="seconds"), "bitis": e.isoformat(timespec="seconds"),
                         "izlenen_dk": f"{dk:.1f}", "arka_plan_dk": f"{ark:.1f}", "kategori": kat,
-                        "ders": int(kat == "video-ders"), "mod": o.get("mod") or "", "cihaz": o.get("cihaz") or "?"})
+                        "ders": int(kat == "video-ders"), "mod": mod, "cihaz": o.get("cihaz") or "?",
+                        "on_plan_dk": f"{on:.1f}", "ham_mod": o.get("mod") or ""})
         x = gun.setdefault(g, {"gun": g, "oturum": 0, "izlenen": 0.0, "ders": 0.0, "arka": 0.0, "tel": 0.0, "pc": 0.0,
-                               "ilk": s, "son": e})
+                               "on": 0.0, "ders_on": 0.0, "video": 0.0, "ses": 0.0, "ilk": s, "son": e})
         x["oturum"] += 1
         x["izlenen"] += dk
         x["ders"] += dk if kat == "video-ders" else 0
         x["arka"] += ark
+        x["on"] += on
+        x["ders_on"] += on if kat == "video-ders" else 0
+        x["video" if mod == "video" else "ses"] += dk
         c = o.get("cihaz") or "?"
         if ht.telefon_mu(c):
             x["tel"] += dk
@@ -205,7 +217,9 @@ def tablolar(root: Path | None = None, sinif: ht.Siniflayici | None = None) -> d
                  "ders_disi_dk": f"{x['izlenen'] - x['ders']:.1f}", "arka_plan_dk": f"{x['arka']:.1f}",
                  "telefon_dk": f"{x['tel']:.1f}", "bilgisayar_dk": f"{x['pc']:.1f}",
                  "ilk": x["ilk"].strftime("%H:%M"), "son": x["son"].strftime("%H:%M"),
-                 "rejim": ",".join(r["ad"] for r in ht.rejim_notlari(g))}
+                 "rejim": ",".join(r["ad"] for r in ht.rejim_notlari(g)),
+                 "on_plan_dk": f"{x['on']:.1f}", "ders_on_plan_dk": f"{x['ders_on']:.1f}",
+                 "video_dk": f"{x['video']:.1f}", "ses_dk": f"{x['ses']:.1f}"}
                 for g, x in sorted(gun.items())]
     top = sum(float(r["izlenen_dk"]) for r in gun_rows)
     ders = sum(float(r["ders_dk"]) for r in gun_rows)
