@@ -21,8 +21,12 @@ Environment=CFV_SITE_UYKU=/srv/cfv/uyku/uyku.tsv CFV_SITE_ZIHIN=/srv/cfv/zihin/g
 Environment=CFV_SITE_DIET=/mnt/depo1/cfv/diet/diet.jsonl
 # kişi eşleştirme kuyruğu: kırpık yüzler (cfv-photos, 160 px). Yalnız kimlik.sqlite aday listesindeki yol, oturumla, no-store
 Environment=CFV_KIRPIK=/mnt/depo1/cfv/data/processed/yuz/kirpik
-# cfv-kimlik'in kimlik.sqlite'ı (salt okunur): kuyruk adayları (yüz/Instagram) + ad kartı kanıt satırı
-Environment=CFV_KIMLIK=/mnt/depo1/cfv/data/config/kimlik.sqlite
+# cfv-kimlik'in kimlik.sqlite'ı: kuyruk adayları (yüz/Instagram) + ad kartı kanıt satırı.
+# Kararlar cfv.kimlik.karar_yaz/geri_al ile buraya yazılır (11 Ara). Yazma izni yalnız bu klasör (journal DELETE → -journal aynı yerde);
+# config/ dizininin geri kalanında sırlar var, oraya izin yok.
+Environment=CFV_KIMLIK=/mnt/depo1/cfv/data/config/kimlik/kimlik.sqlite
+Environment=CFV_KIMLIK_KARAR=1
+ReadWritePaths=/mnt/depo1/cfv/data/config/kimlik
 # /veri: cfv-main'in veri haritası (tek dosya, her istekte okunur; sağlık sayıları var → yalnız girişle)
 Environment=CFV_SITE_VERI=/srv/cfv/veri-haritasi/tam/index.tek.html
 ExecStart=/srv/cfv/prod/src/site/cfv-site serve
