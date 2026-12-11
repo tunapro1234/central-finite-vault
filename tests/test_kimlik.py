@@ -308,7 +308,7 @@ def test_yuz_kumeleri(conn, tmp_path, monkeypatch):
     k = sqlite3.connect(kimlik.kimlik_path())
     tur, a, b, etki, guven, yontem, oz = k.execute(
         "SELECT tur, a_alias, b_alias, etki, guven, yontem, ozet FROM aday WHERE tur='yuz' AND b_alias='k0002'").fetchone()
-    assert (tur, a, b, etki, guven, yontem) == ("yuz", "G2", "k0002", 7, 0.85, "yuz_takvim")
+    assert (tur, a, b, etki, guven, yontem) == ("yuz", "G2", "k0002", kimlik.yuz_etki(7, 0), 0.85, "yuz_takvim")
     assert json.loads(oz) == {"kume": "k0002", "yuz_sayisi": 7, "ilk_ay": "2025-01", "son_ay": "2025-02"}
     # Tuna: aynı → küme o uid'e bağlanır, aday listeden düşer
     kimlik.karar_yaz(("contacts", "G2"), ("yuz", "k0002"), "same")
@@ -373,3 +373,8 @@ def test_bozuk_wa_adi(conn):
     k = sqlite3.connect(kimlik.kimlik_path())
     assert k.execute("SELECT count(*) FROM kisi").fetchone()[0] == 2           # ortak çöp ad birleştirmez
     assert k.execute("SELECT count(*) FROM aday").fetchone()[0] == 0
+
+
+def test_yuz_etki_sirasi():
+    assert kimlik.yuz_etki(40, 100) > kimlik.yuz_etki(2, 100) > 0   # aynı kişi: büyük küme önde
+    assert kimlik.yuz_etki(3, 0) > 0

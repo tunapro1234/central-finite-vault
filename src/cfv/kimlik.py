@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import secrets
@@ -1073,6 +1074,11 @@ def health(aliases: dict[Key, Alias], r: dict, conn) -> dict:
 
 # ---------------------------------------------------------------- tek koşu
 
+def yuz_etki(yuz: int, olay: int) -> int:
+    """Yüz kartı sırası: yüz sayısı baskın, kişinin olayları log ağırlık (log(2+olay): olaysız kişide de > 0)."""
+    return round(yuz * math.log(2 + olay))
+
+
 def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root_of: dict[Key, Key],
                ev: Evidence, yuz_meta: dict[str, dict] | None = None,
                names: dict[Key, str] | None = None) -> int:
@@ -1088,7 +1094,7 @@ def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root
         if c.b[0] == YUZ_KIND:
             m = yuz_meta.get(c.b[1], {})
             oz = {x: v for x, v in m.items() if v not in (None, [], "")}
-            rows.append(("yuz", c.a[0], c.a[1], c.b[0], c.b[1], m.get("yuz_sayisi", 0) + ev.events.get(ra, 0),
+            rows.append(("yuz", c.a[0], c.a[1], c.b[0], c.b[1], yuz_etki(m.get("yuz_sayisi", 0), ev.events.get(ra, 0)),
                          c.confidence, c.method, json.dumps(oz, ensure_ascii=False), now))
             continue
         etki = ev.events.get(ra, 0) + ev.events.get(rb, 0)
