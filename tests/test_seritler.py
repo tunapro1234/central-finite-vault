@@ -30,7 +30,7 @@ def test_yogunlukla_tutarli(store, step):
     assert L["step"] == step
     assert sum(b.get("mesaj", 0) for b in L["buckets"]) == sum(b.get("whatsapp", 0) for b in D["buckets"])
     assert sum(b.get("foto", 0) for b in L["buckets"]) == sum(b.get("photo", 0) for b in D["buckets"])
-    izinli = {"d", "kod_ayrim", *seritler.SERITLER}
+    izinli = {"d", "kod_ayrim", "ders", "kota", *seritler.SERITLER}
     assert all(set(b) <= izinli for b in L["buckets"])                    # uyku/kilo/kalori şeridi yok
     assert [b["d"] for b in L["buckets"]] == sorted(b["d"] for b in L["buckets"])
     assert all(set(b.get("yer", {})) <= {"okul", "ev", "disari"} for b in L["buckets"])
@@ -58,13 +58,21 @@ def test_gercek_okuyucu_yalniz_sayi(tmp_path, monkeypatch):
     k.mkdir()
     (k / "gunler.tsv").write_text("tarih\tgün\tkarar\tgüven\tkanıtlar\n2026-11-02\tPzt\tOKUL\tyüksek\tx\n"
                                   "2026-11-03\tSal\tBELİRSİZ\t-\t\n2026-11-04\tÇar\tDIŞARI\torta\t\n")
+    ht = tmp_path / "data" / "processed" / "hackertune"
+    ht.mkdir(parents=True)
+    (ht / "oturumlar.tsv").write_text(
+        "gun\tbaslangic\tbitis\tizlenen_dk\tarka_plan_dk\tkategori\tders\tmod\tcihaz\n"
+        "2026-11-02\ta\tb\t20.4\t0.0\tvideo\t0\tvideo\tiphone\n"            # telefon videosu → video'ya eklenir
+        "2026-11-02\ta\tb\t30\t10\tvideo-ders\t1\tvideo\tlinux\n"           # ders: ön plan 20 dk, odak'a katılmaz
+        "2026-11-05\ta\tb\t9\t9\tvideo\t0\taudio\tiphone\n")               # tamamen arka plan → sayılmaz
+    (ht / "gunluk.tsv").write_text("gun\toturum\trejim\n2026-11-02\t2\t\n2026-11-04\t0\tyt-kota\n")
     monkeypatch.setenv("CFV_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("CFV_VERIM", str(v))
     monkeypatch.setenv("CFV_KONUM", str(k))
     seritler._onbellek.clear()
     G = seritler.gunluk_gercek()
-    assert G["2026-11-02"] == {"odak": 180, "video": 42, "yer": "okul"}
-    assert G["2026-11-04"] == {"yer": "disari"} and "2026-11-03" not in G
+    assert G["2026-11-02"] == {"odak": 180, "video": 62, "ders": 20, "yer": "okul"}
+    assert G["2026-11-04"] == {"yer": "disari", "kota": 1} and "2026-11-03" not in G and "2026-11-05" not in G
 
 
 @pytest.mark.parametrize("step", ["day", "week"])

@@ -5,6 +5,12 @@ Kaynaklar (salt okunur, yalnız sayı):
     mesaj, foto, takvim   Store.density (sağlık süzgeçli ve [wt]'siz; kişi/başlık yok)
     odak                  hakem.odak_oku (verim gunluk-verim.tsv + worktrack gunluk.tsv): gün → odak dk
     video                 worktrack kategori_gunluk.tsv, YALNIZ kategori = video satırları: gün → dk
+                          + HackerTune (cfv-main, 11 Ara) oturumlar.tsv kategori=video ön plan dk (izlenen − arka_plan;
+                          telefon + PC). HT'nin PC sekmesi worktrack'te web-diger'e düşer → çift sayım yok.
+    ders                  (şerit değil, ipucu) HackerTune kategori=video-ders ön plan dk. Odak şeridine KATILMAZ
+                          (odak = hakem odağı; hedef seri kırılmasın).
+    kota                  HackerTune gunluk.tsv rejim "yt-kota" günleri (2026-12-13+ ev DNS YouTube kotası ≈15 dk/gün):
+                          video düşüşü kullanım düşüşü değil. Başlık/kanal hiçbir dosyada yok.
     yer                   konum/gunler.tsv, YALNIZ tarih + karar (OKUL/EV/DIŞARI; BELİRSİZ yazılmaz)
     kod                   cfv.sqlite event.kind='commit' sayısı (cfv-github); kod_ayrim = tag insan/agent sayısı.
                           Commit başlığı/repo adı (gizli repo olabilir) okunmaz, dışarı çıkmaz.
@@ -54,6 +60,11 @@ def _imza(*ps: Path) -> tuple:
     return tuple(out)
 
 
+def _ht_dir() -> Path:
+    from cfv import db
+    return db.data_dir() / "processed" / "hackertune"
+
+
 def _yollar() -> tuple[Path, Path, Path, Path]:
     from cfv import db
     from cfv_site import gelecek as gl
@@ -63,10 +74,11 @@ def _yollar() -> tuple[Path, Path, Path, Path]:
 
 
 def gunluk_gercek() -> dict[str, dict[str, object]]:
-    """Gün → {"odak": dk, "video": dk, "yer": "okul"|"ev"|"disari"}. Dosya imzasıyla önbellekli."""
+    """Gün → {"odak": dk, "video": dk, "ders": dk, "kota": 1, "yer": "okul"|"ev"|"disari"}. Dosya imzasıyla önbellekli."""
     from cfv import hakem
     verim, wt, kat, kon = _yollar()
-    imza = _imza(verim, wt, kat, kon)
+    ht = _ht_dir()
+    imza = _imza(verim, wt, kat, kon, ht / "oturumlar.tsv", ht / "gunluk.tsv")
     with _kilit:
         if _onbellek.get("imza") == imza:
             return _onbellek["gun"]
@@ -77,6 +89,18 @@ def gunluk_gercek() -> dict[str, dict[str, object]]:
     for r in _tsv(kat, ("gun", "kategori", "dk")):
         if r["kategori"] == "video" and r["gun"] and (v := _f(r["dk"])) is not None:
             gun.setdefault(r["gun"], {})["video"] = round(v)
+    ht_dk: dict[tuple[str, str], float] = {}
+    for r in _tsv(ht / "oturumlar.tsv", ("gun", "izlenen_dk", "arka_plan_dk", "kategori")):
+        k = {"video": "video", "video-ders": "ders"}.get(r["kategori"] or "")
+        if k and r["gun"] and (v := _f(r["izlenen_dk"])) is not None:
+            ht_dk[(r["gun"], k)] = ht_dk.get((r["gun"], k), 0.0) + max(0.0, v - (_f(r["arka_plan_dk"]) or 0.0))
+    for (g, k), v in ht_dk.items():
+        if round(v):
+            x = gun.setdefault(g, {})
+            x[k] = x.get(k, 0) + round(v)
+    for r in _tsv(ht / "gunluk.tsv", ("gun", "rejim")):
+        if r["gun"] and "yt-kota" in (r["rejim"] or "").split(","):
+            gun.setdefault(r["gun"], {})["kota"] = 1
     for r in _tsv(kon, ("tarih", "karar")):
         if r["tarih"] and (y := YER.get((r["karar"] or "").strip())):
             gun.setdefault(r["tarih"], {})["yer"] = y
@@ -102,6 +126,11 @@ def gunluk_sentetik(ilk: str, son: str) -> dict[str, dict[str, object]]:
         if g > b - dt.timedelta(days=120):
             x["odak"] = round(max(0.0, r.gauss(150 if hs else 260, 90)))
             x["video"] = round(max(0.0, r.gauss(70 if hs else 40, 30)))
+        rd = random.Random(f"ders-{g.isoformat()}")      # ayrı tohum: öteki örnek değerler değişmesin
+        if g > b - dt.timedelta(days=40) and rd.random() < 0.35:
+            x["ders"] = round(rd.uniform(10, 60))
+        if g > b - dt.timedelta(days=3):
+            x["kota"] = 1
         gun[g.isoformat()] = x
         g += dt.timedelta(days=1)
     return gun
@@ -133,7 +162,7 @@ def lanes(store, d0: str, d1: str, step: str, sentetik: bool) -> dict:
         if not (d0 <= g <= d1):
             continue
         x = out.setdefault(kova(g, step), {"d": kova(g, step)})
-        for k in ("odak", "video"):
+        for k in ("odak", "video", "ders", "kota"):
             if v.get(k) is not None:
                 x[k] = x.get(k, 0) + v[k]
         if v.get("yer"):

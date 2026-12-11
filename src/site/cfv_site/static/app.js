@@ -550,12 +550,14 @@ function laneTip(b) {  // yerinde gün/hafta/ay kartı: yalnız sayı
   const bas = tek ? `${fmtD(b.d)} · ${GUNLER[(new Date(a).getUTCDay() + 6) % 7]}` : `${fmtD(b.d)} – ${fmtD(toD(son))}`;
   const sat = [], ort = v => fmtDk(Math.round(tek ? v : v / gun)) + (tek ? '' : '/gün');
   const s1 = [b.mesaj && `${fmtN(b.mesaj)} mesaj`, b.foto && `${fmtN(b.foto)} foto`, b.takvim && `${fmtN(b.takvim)} etkinlik`].filter(Boolean);
-  if (s1.length) sat.push(s1.join(' · '));
-  const s2 = [b.odak != null && `odak ${ort(b.odak)}`, b.video != null && `video ${ort(b.video)}`].filter(Boolean);
-  if (s2.length) sat.push(s2.join(' · '));
+  const nb = a => a.map(x => x.replace(/ /g, '\u00a0')).join(' · ');   // satır değerin ortasından değil aralarından kırılır
+  if (s1.length) sat.push(nb(s1));
+  const s2 = [b.odak != null && `odak ${ort(b.odak)}`, b.ders && `ders ${ort(b.ders)}`, b.video != null && `video ${ort(b.video)}`].filter(Boolean);
+  if (s2.length) sat.push(nb(s2));
+  if (b.kota) sat.push(`<span class="muted">${tek ? 'YT kotası' : `YT kotası ${b.kota} gün`}</span>`);   // video düşüşü kullanım düşüşü değil
   if (b.kod) {
     const a = b.kod_ayrim || {};
-    sat.push([`${fmtN(b.kod)} commit`, a.insan && `insan ${fmtN(a.insan)}`, a.agent && `agent ${fmtN(a.agent)}`].filter(Boolean).join(' · '));
+    sat.push(nb([`${fmtN(b.kod)} commit`, a.insan && `insan ${fmtN(a.insan)}`, a.agent && `agent ${fmtN(a.agent)}`].filter(Boolean)));
   }
   if (b.yer) sat.push('yer: ' + Object.entries(b.yer).sort((p, q) => q[1] - p[1]).map(([k, n]) => tek ? YER_AD[k] || '?' : `${YER_AD[k] || '?'} ${+n}`).join(' · '));
   for (const p of S.pins) {   // iz: ad (sunucudan, kaçışlı) + sayı
