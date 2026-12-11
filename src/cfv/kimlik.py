@@ -1081,7 +1081,7 @@ def yuz_etki(yuz: int, olay: int) -> int:
 
 def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root_of: dict[Key, Key],
                ev: Evidence, yuz_meta: dict[str, dict] | None = None,
-               names: dict[Key, str] | None = None) -> int:
+               names: dict[Key, str] | None = None, bagli_yuz: set[Key] | None = None) -> int:
     """Bekleyen öneriler → kimlik.sqlite aday (tur='alias' | 'yuz', b = ('yuz', küme)); id'ler korunur, artık
     beklemeyenler silinir (aday türetilmiş bir liste; kararlar decision'da kalır)."""
     now = _now()
@@ -1092,6 +1092,8 @@ def write_aday(k: sqlite3.Connection, cands: list[Candidate], status: dict, root
             continue
         ra, rb = root_of.get(c.a, c.a), root_of.get(c.b, c.b)
         if c.b[0] == YUZ_KIND:
+            if bagli_yuz and c.b in bagli_yuz:   # küme zaten bir kişiye bağlı (Apple etiketi/karar): diğer adaylar sorulmaz
+                continue
             m = yuz_meta.get(c.b[1], {})
             oz = {x: v for x, v in m.items() if v not in (None, [], "")}
             rows.append(("yuz", c.a[0], c.a[1], c.b[0], c.b[1], yuz_etki(m.get("yuz_sayisi", 0), ev.events.get(ra, 0)),
@@ -1163,7 +1165,8 @@ def run(conn: sqlite3.Connection, kimlik: Path | None = None, *, write_health: b
         ru = dict(r, groups={root: g for root, g in r["groups"].items() if any(x[0] != YUZ_KIND for x in g)})
         ru["group_of"] = {x: root for x, root in r["group_of"].items() if root in ru["groups"]}
         res = assign_uids(k, allal, ru, is_me)
-        n_aday = write_aday(k, cands, r["status"], root_of, ev, ymeta, {x: a.name for x, a in aliases.items()})
+        n_aday = write_aday(k, cands, r["status"], root_of, ev, ymeta, {x: a.name for x, a in aliases.items()},
+                            {x for x in ru["group_of"] if x[0] == YUZ_KIND})
     finally:
         k.close()
     with conn:

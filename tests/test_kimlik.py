@@ -291,7 +291,8 @@ def test_yuz_kumeleri(conn, tmp_path, monkeypatch):
     u_bora = uid(conn, "contacts", "G2")
     rows = [
         {"kume": "k0001", "yuz_sayisi": 40, "ilk": "2024-03-02", "son": "2026-11-20", "kirpik": ["k0001/1.jpg"],
-         "adaylar": [{"apple_person_uuid": "U1", "ad": "Aslı Kaya", "yontem": "apple-ad", "guven": 0.99}]},
+         "adaylar": [{"apple_person_uuid": "U1", "ad": "Aslı Kaya", "yontem": "apple-ad", "guven": 0.99},
+                     {"uid": u_bora, "yontem": "whatsapp-dm", "guven": 0.1}]},   # bağlı kümede kuyruğa düşmez
         {"kume": "k0002", "yuz_sayisi": 7, "ilk": "2025-01-01", "son": "2025-02-01",
          "adaylar": [{"uid": u_bora, "ad": None, "yontem": "takvim", "guven": 0.97, "kanit": "aynı etkinlik 5 kez"}]},
         {"kume": "k0003", "yuz_sayisi": 3, "adaylar": []},
