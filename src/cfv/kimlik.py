@@ -929,6 +929,9 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
         if (sk, ext) in aliases:
             members[u].append((sk, ext))
     rank = {kd: i for i, kd in enumerate(YUZ_RANK)}
+    by_pid: dict[int, list[Key]] = defaultdict(list)
+    for x, al in aliases.items():
+        by_pid[al.person_id].append(x)
     yal: dict[Key, Alias] = {}
     cands: dict[tuple[Key, Key, str], Candidate] = {}
     meta: dict[str, dict] = {}
@@ -957,6 +960,12 @@ def load_yuz(k: sqlite3.Connection, aliases: dict[Key, Alias], path: Path | None
             if tgt is None and a.get("apple_person_uuid"):
                 t = ("iphone-photos", a["apple_person_uuid"])
                 tgt = t if t in aliases else None
+            if tgt is None and isinstance(a.get("wa_jid"), str):
+                t = ("whatsapp", a["wa_jid"])
+                tgt = t if t in aliases else None
+            if tgt is None and a.get("cfv_person_id") is not None:   # aynı ingest'in person.id'si (kalıcı değil)
+                ms = by_pid.get(a["cfv_person_id"], [])
+                tgt = min(ms, key=lambda m: (rank.get(m[0], 9), m)) if ms else None
             if tgt is None:
                 continue
             yon = re.sub(r"[^a-z0-9]+", "_", str(a.get("yontem") or "").lower()).strip("_") or "bilinmiyor"
