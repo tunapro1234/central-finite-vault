@@ -1207,7 +1207,7 @@ function kKart(x) {
   const alt = x.tur === 'alias' ? `${ks.length ? `<b>${ks.join(' · ')}</b> · ` : ''}${esc(x.yontem)} · %${Math.round(x.guven * 100)}`
     : `aday <b>${esc(x.a.group || x.a.name)}</b>${x.tur === 'instagram' && o.gorunen_ad ? ` · ${esc(o.gorunen_ad)}` : ''}${x.tur === 'instagram' && o.dm ? ` · ${fmtN(o.dm)} DM` : ''}${ks.length ? ` · <b>${ks.join(' · ')}</b>` : ''}${ay}`;
   const pair = esc(JSON.stringify({ a: { kind: x.a.kind, alias: x.a.alias }, b: { kind: x.b.kind, alias: x.b.alias } }));
-  return `<div class="kcard k-${x.tur}"><div class="ketki"><b>${fmtN(x.etki)}</b><small>olay</small></div>${gor}
+  return `<div class="kcard k-${x.tur}"><div class="ketki">${x.tur === 'yuz' && o.yuz_sayisi ? `<b>${fmtN(o.yuz_sayisi)}</b><small>yüz</small>` : `<b>${fmtN(Math.round(x.etki))}</b><small>olay</small>`}</div>${gor}
     <div class="kbil"><div class="nm">${esc(kBaslik(x))}</div><div class="meta">${alt}</div></div>
     <div class="acts"><button class="ok" data-decide="same" data-pair='${pair}'>Aynı</button>
     <button class="bad" data-decide="different" data-pair='${pair}'>Farklı</button></div></div>`;

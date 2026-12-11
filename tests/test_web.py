@@ -558,8 +558,10 @@ def test_kuyruk_etkiye_gore_ve_karar_geri_al(store, monkeypatch):
     K = kuyruk.kartlar(store)
     turler = {x["tur"] for x in K["items"]}
     assert {"yuz", "instagram", "alias"} <= turler
-    skor = [x["etki"] * x["guven"] for x in K["items"]]
-    assert skor == sorted(skor, reverse=True)
+    for t in ("yuz", "instagram", "alias"):          # her tür kendi içinde olay × güven sırasında
+        skor = [x["etki"] * x["guven"] for x in K["items"] if x["tur"] == t]
+        assert skor == sorted(skor, reverse=True)
+    assert {x["tur"] for x in K["items"][:12]} >= {"yuz", "alias"}   # harmanlı: bir tür ötekini dibe itmez
     assert K["sayilar"]["yuz"] == len(kuyruk.kartlar(store, "yuz")["items"])
     y = next(x for x in K["items"] if x["tur"] == "yuz")
     assert y["b"]["kind"] == "yuz" and y["ozet"]["kirpik"] and y["a"]["person"] is not None

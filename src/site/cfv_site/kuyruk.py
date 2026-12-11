@@ -12,6 +12,7 @@ Yüz/rehber/Instagram verisi yalnız oturumlu /zaman eşleşmeler sekmesinde; Bu
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -50,7 +51,7 @@ def _kimlik_adaylar(p: Path) -> list[dict]:
             o = json.loads(oz) if oz else {}
         except ValueError:
             o = {}
-        out.append({"id": f"k{i}", "tur": tur, "a": (ak, aa), "b": (bk, ba), "etki": int(etki or 0),
+        out.append({"id": f"k{i}", "tur": tur, "a": (ak, aa), "b": (bk, ba), "etki": round(float(etki or 0), 2),
                     "guven": float(guven or 0), "yontem": yontem or "", "ozet": o if isinstance(o, dict) else {}})
     return out
 
@@ -68,7 +69,7 @@ def sentetik_adaylar(m) -> list[dict]:
         if i % 3 != 2:
             k = f"S{i + 1:03d}"
             n = 4 + (i * 7) % 40
-            out.append({"id": f"s{i}", "tur": "yuz", "a": a, "b": ("yuz", k), "etki": top + n, "guven": 0.55 + (i % 4) / 10,
+            out.append({"id": f"s{i}", "tur": "yuz", "a": a, "b": ("yuz", k), "etki": round(n * math.log(2 + top), 2), "guven": 0.55 + (i % 4) / 10,
                         "yontem": "takvim+wa", "ozet": {"kume": k, "yuz_sayisi": n, "ilk_ay": ilk, "son_ay": son,
                                                         "aday_ad": ad, "kirpik": [f"{k}/{j}.jpg" for j in range(1, 1 + min(6, n))]}})
         else:
@@ -162,6 +163,13 @@ def kartlar(store, tur: str = "hepsi") -> dict:
                     "karar": d["verdict"], "karar_id": d["id"], "at": d["at"]})
     sayilar = {t: sum(1 for x in items if x["tur"] == t) for t in TURLER}
     items.sort(key=lambda x: (-x["etki"] * x["guven"], -x["etki"], x["id"]))   # olay × güven: zayıf öneri üste çıkmaz
+    # türlerin etki ölçeği farklı (yüz: yuz_sayisi × log(2+olay), diğerleri olay sayısı): "hepsi"de her tür kendi
+    # sırasıyla, oranlı harmanlanır; böylece bir tür ötekini dibe itmez
+    n_tur, sira = {t: sum(1 for x in items if x["tur"] == t) or 1 for t in TURLER}, {}
+    for x in items:
+        sira[x["tur"]] = sira.get(x["tur"], 0) + 1
+        x["_r"] = (sira[x["tur"]] - 0.5) / n_tur.get(x["tur"], 1)
+    items.sort(key=lambda x: (x.pop("_r"), x["id"]))
     son.sort(key=lambda x: x["at"], reverse=True)
     if tur != "hepsi":
         items = [x for x in items if x["tur"] == tur]
