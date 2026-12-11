@@ -354,3 +354,11 @@ def test_instagram_aday(conn):
     assert (tur, ak, aa, bk, ba) == ("instagram", "contacts", "G1", "instagram", "ece.ak")
     assert json.loads(oz) == {"kullanici": "ece.ak", "gorunen_ad": "Ece Ak", "dm": 2,
                               "ilk_ay": "2026-03", "son_ay": "2026-04"}
+
+
+def test_yuz_esleme(tmp_path):
+    (tmp_path / "esleme.jsonl").write_text('{"eski":"k00001","yeni":"k00002"}\nbozuk\n{"eski":"k00002","yeni":"k00003"}\n')
+    m = kimlik.yuz_esleme(tmp_path)
+    assert m == {"k00001": "k00003", "k00002": "k00003"}
+    eff = {kimlik._pair(("contacts", "G1"), ("yuz", "k00001")): {"id": 1, "verdict": "same", "at": "2026-12-01"}}
+    assert list(kimlik.remap_yuz(eff, m)) == [kimlik._pair(("contacts", "G1"), ("yuz", "k00003"))]

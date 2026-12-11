@@ -906,6 +906,40 @@ def yuz_dir() -> Path:
     return Path(os.environ["CFV_YUZ"]) if os.environ.get("CFV_YUZ") else db.data_dir() / "processed" / "yuz"
 
 
+def yuz_esleme(path: Path | None = None) -> dict[str, str]:
+    """cfv-photos yeniden kümelemede değişen küme kimlikleri: yuz/esleme.jsonl {"eski","yeni"} (yalnız eklenir), zincir çözülür."""
+    f = (path or yuz_dir()) / "esleme.jsonl"
+    m: dict[str, str] = {}
+    if f.is_file():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and isinstance(r.get("eski"), str) and isinstance(r.get("yeni"), str):
+                m[r["eski"]] = r["yeni"]
+    for a in list(m):
+        seen, b = {a}, m[a]
+        while b in m and b not in seen:
+            seen.add(b)
+            b = m[b]
+        m[a] = b
+    return m
+
+
+def remap_yuz(effective: dict, esleme: dict[str, str]) -> dict:
+    """Eski küme kimliğine verilmiş kararları yeni kimliğe taşır (aynı çiftte daha yeni karar varsa o kalır)."""
+    if not esleme:
+        return effective
+    out: dict = {}
+    for pair, d in sorted(effective.items(), key=lambda kv: (kv[1]["at"] or "", kv[1]["id"])):
+        a, b = pair
+        a = (a[0], esleme.get(a[1], a[1])) if a[0] == YUZ_KIND else a
+        b = (b[0], esleme.get(b[1], b[1])) if b[0] == YUZ_KIND else b
+        out[_pair(a, b)] = d
+    return out
+
+
 def _live_uid(u: str, merged: dict[str, str]) -> str:
     seen = set()
     while u in merged and merged[u] and u not in seen:
@@ -1099,7 +1133,7 @@ def run(conn: sqlite3.Connection, kimlik: Path | None = None, *, write_health: b
     k = open_kimlik(kimlik)
     try:
         migrated = sync_decisions(k, site_decisions_path())
-        effective = effective_decisions(k)
+        effective = remap_yuz(effective_decisions(k), yuz_esleme())
         cands, root_of, ev = compute_all(aliases, conn, kendi, stats, effective)
         yal, ycands, ymeta = load_yuz(k, aliases, stats=stats)
         cands = list(cands) + ycands
